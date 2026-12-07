@@ -1,0 +1,173 @@
+import { Suspense, useMemo, useRef, useState } from 'react'
+import { Canvas, useFrame, useThree } from '@react-three/fiber'
+import { Environment, Lightformer, PerformanceMonitor } from '@react-three/drei'
+import { Physics, useRapier } from '@react-three/rapier'
+import { Bloom, EffectComposer, HueSaturation, N8AO, ToneMapping, Vignette } from '@react-three/postprocessing'
+import { ToneMappingMode } from 'postprocessing'
+import * as THREE from 'three'
+import { useClock } from '../lib/clock'
+import { CHRISTMAS, currentDay } from '../lib/config'
+import { player } from '../lib/runtime'
+import { grownSegments, useGame } from '../lib/store'
+import { BranchPath } from './BranchPath'
+import { CameraDirector } from './CameraDirector'
+import { Forest } from './Forest'
+import { Ground } from './Ground'
+import { MapView } from './MapView'
+import { Pois } from './Pois'
+import { Player } from './Player'
+import { Multiplayer } from './Players'
+import { Presents } from './Presents'
+import { HAZE, Sky, SUN_DIR } from './Sky'
+import { Mountains } from './Mountains'
+import { Snow } from './Snow'
+import { Spawn } from './Spawn'
+import { ChristmasTree } from './Tree'
+
+/**
+ * Low evening sun whose shadow box follows the player, so shadows stay crisp wherever you walk.
+ * It sits a bit higher than the glow in the sky, so shadows are long but not endless.
+ */
+function Sunlight() {
+  const light = useRef<THREE.DirectionalLight>(null)
+  const dir = useMemo(() => new THREE.Vector3(SUN_DIR.x, 0.42, SUN_DIR.z).normalize(), [])
+  useFrame(() => {
+    const l = light.current!
+    const st = useGame.getState()
+    const focus = st.phase === 'ready' && st.mode === 'play' ? player.pos : new THREE.Vector3(0, 10, 0)
+    // snap to texel-sized steps to avoid shimmering edges
+    const snap = 0.5
+    const fx = Math.round(focus.x / snap) * snap
+    const fz = Math.round(focus.z / snap) * snap
+    l.target.position.set(fx, 0, fz)
+    l.position.set(fx + dir.x * 180, dir.y * 180, fz + dir.z * 180)
+    l.target.updateMatrixWorld()
+  })
+  return (
+    <directionalLight
+      ref={light}
+      color="#ffbf8c"
+      intensity={2.7}
+      castShadow
+      shadow-mapSize={[4096, 4096]}
+      shadow-camera-left={-85}
+      shadow-camera-right={85}
+      shadow-camera-top={85}
+      shadow-camera-bottom={-85}
+      shadow-camera-near={10}
+      shadow-camera-far={460}
+      shadow-bias={-0.0004}
+      shadow-normalBias={0.06}
+      shadow-radius={4}
+    />
+  )
+}
+
+function DevPhysicsHandle() {
+  const { world, rapier } = useRapier()
+  const { scene } = useThree()
+  if (import.meta.env.DEV) Object.assign((window as unknown as { __codemas: object }).__codemas ?? {}, { world, rapier, scene })
+  return null
+}
+
+/** Flips worldReady after the first frames render, so the loading screen can fade. */
+function ReadySignal() {
+  const frames = useRef(0)
+  useFrame(() => {
+    frames.current++
+    if (frames.current === 3) useGame.setState({ worldReady: true })
+  })
+  return null
+}
+
+function Scene({ highQuality }: { highQuality: boolean }) {
+  const date = useClock(30)
+  const progress = useGame((s) => s.progress)
+  const solves = useGame((s) => s.solves)
+  const profile = useGame((s) => s.profile)
+  const phase = useGame((s) => s.phase)
+  const growing = useGame((s) => s.growing)
+
+  const solvedEarly = Object.keys(solves).filter((d) => Number(d) <= 11).length
+  const grown = useMemo(
+    () => grownSegments(profile?.id ?? '', growing ? Math.max(0, solvedEarly - 1) : solvedEarly, null),
+    [profile?.id, solvedEarly, growing],
+  )
+  // Lights on the tree: a few always on, more as everyone solves (eases toward fully lit around ~2,500 solves).
+  const litFraction = 0.14 + 0.86 * (1 - Math.exp(-progress.solves / 900))
+  const starLit = date.getTime() >= CHRISTMAS.getTime()
+  const day = currentDay(date)
+
+  return (
+    <>
+      <color attach="background" args={[HAZE]} />
+      <fogExp2 attach="fog" args={[HAZE, 0.0022]} />
+      {/* shadows take the cool sky colour; snow bounces light back up */}
+      <hemisphereLight args={['#7f8fe0', '#e4dcef', 0.85]} />
+      <Sunlight />
+      <Environment resolution={256} frames={1}>
+        <Lightformer form="rect" intensity={2.4} color="#ffc69a" position={[-8, 3, -10]} scale={[16, 5, 1]} />
+        <Lightformer form="rect" intensity={1.2} color="#8fa2ff" position={[0, 14, 0]} rotation-x={Math.PI / 2} scale={[30, 30, 1]} />
+        <Lightformer form="ring" intensity={3} color="#fff1d6" position={[8, 10, 6]} scale={4} />
+        <Lightformer form="rect" intensity={0.8} color="#ece8f6" position={[0, -6, 0]} rotation-x={-Math.PI / 2} scale={[30, 30, 1]} />
+      </Environment>
+
+      <Sky />
+      <Mountains />
+      <Snow intensity={Math.min(1, 0.15 + day / 12)} />
+
+      <Physics gravity={[0, -26, 0]}>
+        <Ground />
+        <Forest />
+        <ChristmasTree litFraction={litFraction} starLit={starLit} />
+        <BranchPath grown={grown} growing={growing} />
+        <Presents topReady={grown.size >= 11 && !growing} />
+        <Spawn />
+        <Pois />
+        {phase === 'ready' && <Player />}
+        <DevPhysicsHandle />
+      </Physics>
+      {phase === 'ready' && <Multiplayer />}
+
+      <CameraDirector />
+      <ReadySignal />
+      <MapView />
+
+      <EffectComposer multisampling={highQuality ? 4 : 0} enableNormalPass={false}>
+        {highQuality ? <N8AO aoRadius={2} intensity={1.1} distanceFalloff={0.8} halfRes quality="performance" color="#3b3f7a" /> : <></>}
+        <Bloom mipmapBlur intensity={0.9} luminanceThreshold={0.9} luminanceSmoothing={0.25} radius={0.8} />
+        <HueSaturation saturation={0.14} />
+        <Vignette offset={0.3} darkness={0.42} />
+        <ToneMapping mode={ToneMappingMode.ACES_FILMIC} />
+      </EffectComposer>
+    </>
+  )
+}
+
+export function World() {
+  const [highQuality, setHighQuality] = useState(true)
+  const [dpr, setDpr] = useState(1.5)
+  return (
+    <Canvas
+      id="world"
+      shadows
+      dpr={dpr}
+      gl={{ antialias: false, powerPreference: 'high-performance', stencil: false }}
+      camera={{ fov: 72, near: 0.1, far: 2200, position: [0, 30, 90] }}
+      onCreated={({ gl }) => {
+        gl.toneMapping = THREE.NoToneMapping // the ToneMapping effect does it after bloom
+      }}
+    >
+      <PerformanceMonitor
+        onDecline={() => {
+          setDpr(1)
+          setHighQuality(false)
+        }}
+        onIncline={() => setDpr(Math.min(2, window.devicePixelRatio))}
+      />
+      <Suspense fallback={null}>
+        <Scene highQuality={highQuality} />
+      </Suspense>
+    </Canvas>
+  )
+}

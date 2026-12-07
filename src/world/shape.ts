@@ -1,0 +1,119 @@
+import * as THREE from 'three'
+import { clockPos, PLAY_RADIUS, POIS, POI_RING, SPAWN, TREE } from '../lib/config'
+
+export const smoothstep = (a: number, b: number, x: number) => {
+  const t = Math.min(1, Math.max(0, (x - a) / (b - a)))
+  return t * t * (3 - 2 * t)
+}
+
+/** Deterministic pseudo-random generator, so the forest is the same for every player. */
+export function rng(seed: number) {
+  let s = seed >>> 0
+  return () => {
+    s = (s + 0x6d2b79f5) >>> 0
+    let t = s
+    t = Math.imul(t ^ (t >>> 15), t | 1)
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61)
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296
+  }
+}
+
+// --- Terrain -----------------------------------------------------------------------------------------------
+const POI_XZ = POIS.map((p) => clockPos(p.hour))
+
+/** Ground height: soft snow drifts on the play area, flattened at plazas, rising into hills at the edge. */
+export function groundHeight(x: number, z: number): number {
+  const r = Math.hypot(x, z)
+  let h = 0.38 * Math.sin(x * 0.075 + 1.3) * Math.cos(z * 0.068) + 0.22 * Math.sin(x * 0.19 + z * 0.16) + 0.1 * Math.sin(z * 0.43 - x * 0.31)
+  let flat = smoothstep(20, 30, r) // tree clearing
+  for (const [px, pz] of POI_XZ) flat *= smoothstep(14, 22, Math.hypot(x - px, z - pz))
+  flat *= smoothstep(10, 18, Math.hypot(x - SPAWN.x, z - (SPAWN.z - 6)))
+  h *= flat
+  const a = Math.atan2(z, x)
+  const hill = smoothstep(PLAY_RADIUS - 6, PLAY_RADIUS + 70, r)
+  const ridge = 0.72 + 0.18 * Math.sin(a * 5 + 0.7) + 0.1 * Math.sin(a * 13 + 2.1)
+  h += hill * hill * 46 * ridge
+  return h
+}
+
+/** 0..1, how much a ground point is on a trodden path (spokes from the clearing to each POI, plus a ring). */
+export function pathMask(x: number, z: number): number {
+  const r = Math.hypot(x, z)
+  const ring = r > 24 ? smoothstep(2.6, 1.2, Math.abs(r - 46)) : 0
+  let spoke = 0
+  if (r > 22 && r < POI_RING - 6) {
+    const a = Math.atan2(x, -z) // clockwise from 12 o'clock
+    const step = Math.PI / 6
+    const lateral = Math.abs(Math.sin(a - Math.round(a / step) * step) * r)
+    spoke = smoothstep(2.1, 0.9, lateral) * smoothstep(22, 27, r) * smoothstep(POI_RING - 6, POI_RING - 12, r)
+  }
+  return Math.max(spoke, ring)
+}
+
+// --- Tree --------------------------------------------------------------------------------------------------
+export const TIERS = Array.from({ length: 8 }, (_, i) => {
+  const radius = TREE.baseRadius * (1 - i / 8.6)
+  const yBase = TREE.skirtBottom + i * 4.6
+  const top = i === 7 ? TREE.height : yBase + radius * 1.35
+  return { radius, yBase, top }
+})
+
+/** Smooth outer envelope of the tree's cone of tiers (all scallops fit inside it). */
+export function treeEnvelope(y: number): number {
+  const t = (TREE.height - y) / (TREE.height - TREE.skirtBottom)
+  return Math.max(0, TREE.baseRadius * Math.min(1, t)) * 1.09
+}
+
+/** Radius of the tree surface at height y (largest tier there), for placing lights and ornaments. */
+export function treeSurface(y: number): number {
+  let r = 0
+  for (const t of TIERS) {
+    if (y < t.yBase || y > t.top) continue
+    r = Math.max(r, t.radius * ((t.top - y) / (t.top - t.yBase)))
+  }
+  return r
+}
+
+// --- Branch staircase (grows one segment per solved day; complete = path to the star for Day 12) ----------
+export const RAMP = {
+  segments: 11,
+  width: 3.6,
+  thickness: 0.8,
+  startY: 0.05,
+  endY: TREE.height - 2.2,
+  slope: (11.5 * Math.PI) / 180,
+  startAngle: Math.PI * 0.62, // begins near 5 o'clock, close to spawn
+}
+
+export const rampRadius = (y: number) => Math.max(treeEnvelope(Math.max(y, TREE.skirtBottom)), 0.8) + RAMP.width / 2 + 0.9
+
+/** Points along the whole spiral: angle increases so the walking slope stays constant at every radius. */
+export const RAMP_PATH = (() => {
+  const pts: { y: number; angle: number; r: number }[] = []
+  const steps = 1400
+  let angle = RAMP.startAngle
+  const dy = (RAMP.endY - RAMP.startY) / steps
+  for (let i = 0; i <= steps; i++) {
+    const y = RAMP.startY + i * dy
+    const r = rampRadius(y)
+    pts.push({ y, angle, r })
+    angle += dy / (r * Math.tan(RAMP.slope))
+  }
+  return pts
+})()
+
+export function rampPoint(u: number): { pos: THREE.Vector3; angle: number; r: number } {
+  // u in [0, 1] over the whole spiral
+  const f = Math.min(1, Math.max(0, u)) * (RAMP_PATH.length - 1)
+  const i = Math.floor(f)
+  const a = RAMP_PATH[i]
+  const b = RAMP_PATH[Math.min(i + 1, RAMP_PATH.length - 1)]
+  const t = f - i
+  const angle = a.angle + (b.angle - a.angle) * t
+  const r = a.r + (b.r - a.r) * t
+  const y = a.y + (b.y - a.y) * t
+  // angle measured clockwise from 12 o'clock, like the clock layout
+  return { pos: new THREE.Vector3(Math.sin(angle) * r, y, -Math.cos(angle) * r), angle, r }
+}
+
+export const TOP_PLATFORM = { y: RAMP.endY, radius: 5.2 }

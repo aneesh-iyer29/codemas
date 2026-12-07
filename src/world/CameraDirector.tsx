@@ -1,0 +1,83 @@
+import { useRef } from 'react'
+import { useFrame, useThree } from '@react-three/fiber'
+import * as THREE from 'three'
+import { player } from '../lib/runtime'
+import { useGame } from '../lib/store'
+import { RAMP, rampPoint } from './shape'
+import { GROW_SECONDS } from './BranchPath'
+
+const MAP_HEIGHT = 300
+// a camera (not a plain Object3D) so lookAt points its -Z at the target, like the real camera
+const tmpObj = new THREE.PerspectiveCamera()
+const tmpQ = new THREE.Quaternion()
+const tmpP = new THREE.Vector3()
+
+/** Owns the camera: first person, the top-down map, the branch-growing cinematic, and the landing orbit. */
+export function CameraDirector() {
+  const { camera, scene } = useThree()
+  const cam = camera as THREE.PerspectiveCamera
+  const last = useRef<string>('')
+  const blend = useRef(1)
+
+  useFrame((_, dt) => {
+    const st = useGame.getState()
+    const key = st.phase !== 'ready' ? 'attract' : st.mode
+    if (key !== last.current) {
+      last.current = key
+      blend.current = 0
+    }
+    blend.current = Math.min(1, blend.current + dt / 1.1)
+    const ease = 1 - Math.pow(1 - blend.current, 3)
+    const fog = scene.fog as THREE.FogExp2 | null
+    const t = performance.now() / 1000
+
+    let fov = 72
+    let fogDensity = 0.0022
+    if (key === 'attract') {
+      const a = t * 0.05 + 2.4
+      tmpP.set(Math.sin(a) * 58, 30 + Math.sin(t * 0.13) * 4, Math.cos(a) * 58)
+      tmpObj.position.copy(tmpP)
+      tmpObj.up.set(0, 1, 0)
+      // aim a little left of the tree so it sits to the right of the landing card
+      tmpObj.lookAt(-Math.cos(a) * 16, 22, Math.sin(a) * 16)
+      fov = 58
+    } else if (key === 'map') {
+      tmpP.set(0, MAP_HEIGHT, 0.01)
+      tmpObj.position.copy(tmpP)
+      tmpObj.up.set(0, 0, -1) // 12 o'clock at the top of the screen
+      tmpObj.lookAt(0, 0, 0)
+      fov = 50
+      fogDensity = 0
+    } else if (key === 'cinematic' && st.growing) {
+      const g = st.growing
+      const p = Math.min(1, (performance.now() - g.start) / 1000 / GROW_SECONDS)
+      const tip = rampPoint((g.segment + p) / RAMP.segments).pos
+      const mid = rampPoint((g.segment + 0.5) / RAMP.segments)
+      const a = mid.angle + 0.5 - p * 0.9
+      tmpP.set(Math.sin(a) * 60, mid.pos.y + 10, -Math.cos(a) * 60)
+      tmpObj.position.copy(tmpP)
+      tmpObj.up.set(0, 1, 0)
+      tmpObj.lookAt(tip.x * 0.6, tip.y, tip.z * 0.6)
+      fov = 50
+      if ((performance.now() - g.start) / 1000 > GROW_SECONDS + 1.3) st.finishGrowing()
+    } else {
+      tmpObj.position.copy(player.pos)
+      tmpObj.up.set(0, 1, 0)
+      tmpObj.rotation.set(player.pitch, player.yaw, 0, 'YXZ')
+    }
+
+    if (ease >= 1) {
+      cam.position.copy(tmpObj.position)
+      cam.quaternion.copy(tmpObj.quaternion)
+    } else {
+      cam.position.lerp(tmpObj.position, ease)
+      tmpQ.copy(tmpObj.quaternion)
+      cam.quaternion.slerp(tmpQ, ease)
+    }
+    cam.fov += (fov - cam.fov) * Math.min(1, dt * 4)
+    cam.updateProjectionMatrix()
+    if (fog) fog.density += (fogDensity - fog.density) * Math.min(1, dt * 3)
+  })
+
+  return null
+}

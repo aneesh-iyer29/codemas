@@ -1,0 +1,183 @@
+import { create } from 'zustand'
+import { backend } from './backend'
+import { poiById } from './config'
+import { chime } from './audio'
+import type { AuthUser, Profile, Progress, QuestionMeta, Solve } from './types'
+
+export type Mode = 'play' | 'map' | 'cinematic'
+export type Modal =
+  | null
+  | { kind: 'present'; day: number }
+  | { kind: 'leaderboard' }
+  | { kind: 'board' }
+  | { kind: 'profile' }
+
+export type Prompt = { id: string; label: string } | null
+export type Toast = { id: number; title: string; body?: string; tone?: 'gold' | 'green' | 'plain' }
+
+type State = {
+  phase: 'loading' | 'signed-out' | 'onboarding' | 'ready'
+  user: AuthUser | null
+  profile: Profile | null
+  questions: QuestionMeta[]
+  solves: Record<number, Solve>
+  visited: string[]
+  progress: Progress
+  mode: Mode
+  modal: Modal
+  prompt: Prompt
+  locked: boolean
+  muted: boolean
+  toasts: Toast[]
+  /** Branch segment currently growing in the cinematic, with its start time (performance.now()). */
+  growing: { segment: number; start: number } | null
+  remoteCount: number
+  worldReady: boolean
+
+  boot(): Promise<void>
+  setUser(u: AuthUser | null): Promise<void>
+  setProfile(p: Profile): void
+  refresh(): Promise<void>
+  setMode(m: Mode): void
+  openModal(m: Modal): void
+  closeModal(): void
+  setPrompt(p: Prompt): void
+  setLocked(l: boolean): void
+  toggleMute(): void
+  toast(t: Omit<Toast, 'id'>): void
+  visit(poi: string): void
+  recordSolve(day: number, score: number): void
+  finishGrowing(): void
+}
+
+let toastId = 0
+
+export const useGame = create<State>((set, get) => ({
+  phase: 'loading',
+  user: null,
+  profile: null,
+  questions: [],
+  solves: {},
+  visited: [],
+  progress: { solves: 0, solvers: 0, players: 0 },
+  mode: 'play',
+  modal: null,
+  prompt: null,
+  locked: false,
+  muted: localStorage.getItem('codemas:muted') === '1',
+  toasts: [],
+  growing: null,
+  remoteCount: 0,
+  worldReady: false,
+
+  async boot() {
+    backend.onAuthChange((u) => void get().setUser(u))
+    await get().setUser(await backend.getUser())
+  },
+
+  async setUser(user) {
+    if (!user) {
+      set({ user: null, profile: null, phase: 'signed-out', solves: {}, visited: [] })
+      void backend.globalProgress().then((progress) => set({ progress })).catch(() => {})
+      return
+    }
+    if (get().user?.id === user.id && get().phase === 'ready') return
+    set({ user })
+    const profile = await backend.getProfile().catch(() => null)
+    set({ profile, phase: profile ? 'ready' : 'onboarding' })
+    await get().refresh()
+  },
+
+  setProfile(profile) {
+    set({ profile, phase: 'ready' })
+    void get().refresh()
+  },
+
+  async refresh() {
+    const [questions, solves, visited, progress] = await Promise.all([
+      backend.listQuestions().catch(() => get().questions),
+      get().profile ? backend.mySolves().catch(() => []) : Promise.resolve([] as Solve[]),
+      get().profile ? backend.myVisits().catch(() => get().visited) : Promise.resolve([] as string[]),
+      backend.globalProgress().catch(() => get().progress),
+    ])
+    set({ questions, solves: Object.fromEntries(solves.map((s) => [s.day, s])), visited, progress })
+  },
+
+  setMode(mode) {
+    set({ mode })
+  },
+  openModal(modal) {
+    if (document.pointerLockElement) document.exitPointerLock()
+    set({ modal })
+  },
+  closeModal() {
+    set({ modal: null })
+  },
+  setPrompt(prompt) {
+    const cur = get().prompt
+    if (cur?.id === prompt?.id && cur?.label === prompt?.label) return
+    set({ prompt })
+  },
+  setLocked(locked) {
+    set({ locked })
+  },
+  toggleMute() {
+    const muted = !get().muted
+    localStorage.setItem('codemas:muted', muted ? '1' : '0')
+    set({ muted })
+  },
+  toast(t) {
+    const id = ++toastId
+    set({ toasts: [...get().toasts, { ...t, id }] })
+    setTimeout(() => set({ toasts: get().toasts.filter((x) => x.id !== id) }), 5200)
+  },
+
+  visit(poi) {
+    if (get().visited.includes(poi) || !get().profile) return
+    set({ visited: [...get().visited, poi] })
+    void backend.markVisited(poi)
+    const p = poiById(poi)
+    chime('discover')
+    if (p) get().toast({ title: `Discovered: ${p.name}`, body: 'Added to your map.', tone: 'green' })
+  },
+
+  recordSolve(day, score) {
+    const solves = { ...get().solves, [day]: { day, score, solved_at: new Date().toISOString() } }
+    const grownBefore = Object.keys(get().solves).filter((d) => Number(d) <= 11).length
+    set({ solves, progress: { ...get().progress, solves: get().progress.solves + 1 } })
+    if (day <= 11) {
+      // A branch grows: the next one in this player's personal growth order.
+      const segment = growthOrder(get().profile?.id ?? '')[grownBefore]
+      if (segment !== undefined) set({ growing: { segment, start: performance.now() }, mode: 'cinematic', modal: null })
+    }
+  },
+
+  finishGrowing() {
+    set({ growing: null, mode: 'play' })
+  },
+}))
+
+/** A stable shuffle of the 11 branch segments for each player, so branches grow in a different order for everyone. */
+export function growthOrder(seed: string): number[] {
+  let h = 2166136261
+  for (let i = 0; i < seed.length; i++) h = Math.imul(h ^ seed.charCodeAt(i), 16777619)
+  const rand = () => {
+    h = Math.imul(h ^ (h >>> 15), 2246822507)
+    h = Math.imul(h ^ (h >>> 13), 3266489909)
+    return ((h ^= h >>> 16) >>> 0) / 4294967296
+  }
+  const order = Array.from({ length: 11 }, (_, i) => i)
+  for (let i = order.length - 1; i > 0; i--) {
+    const j = Math.floor(rand() * (i + 1))
+    ;[order[i], order[j]] = [order[j], order[i]]
+  }
+  return order
+}
+
+/** Which branch segments this player has grown (one per solved day among days 1-11). */
+export function grownSegments(seed: string, solvedCount: number, growing: number | null): Set<number> {
+  const order = growthOrder(seed).slice(0, solvedCount)
+  const s = new Set(order)
+  if (growing !== null) s.add(growing)
+  return s
+}
