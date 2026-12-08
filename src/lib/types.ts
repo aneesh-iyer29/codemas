@@ -73,7 +73,8 @@ export interface Backend {
   mode: 'supabase' | 'local'
   getUser(): Promise<AuthUser | null>
   onAuthChange(cb: (user: AuthUser | null) => void): () => void
-  signIn(): Promise<void>
+  /** Supabase: Google OAuth. Local: signs in as the named test player (each name is its own account). */
+  signIn(name?: string): Promise<void>
   signOut(): Promise<void>
   getProfile(): Promise<Profile | null>
   saveProfile(p: Omit<Profile, 'id'>): Promise<Profile>

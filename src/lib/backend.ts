@@ -185,6 +185,19 @@ function localBackend(): Backend {
   const authListeners = new Set<(u: AuthUser | null) => void>()
 
   const user = (): AuthUser | null => read<AuthUser | null>('user', null)
+  /** A local test account: the same name always maps to the same player (and its saved progress). */
+  const localUser = (raw: string): AuthUser => {
+    const name = raw.trim().slice(0, 24) || 'tester'
+    const slug = name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'tester'
+    return { id: `local-${slug}`, name, email: `${slug}@localhost.test` }
+  }
+  // ?as=name signs straight in as that test player (handy for testing two players in two tabs)
+  const as = new URLSearchParams(location.search).get('as')
+  if (as) {
+    const u = localUser(as)
+    write('lastName', u.name)
+    write('user', u)
+  }
   const meta = (day: number): QuestionMeta => {
     const q = DEMO_QUESTIONS[day]
     return {
@@ -206,10 +219,9 @@ function localBackend(): Backend {
       authListeners.add(cb)
       return () => authListeners.delete(cb)
     },
-    async signIn() {
-      const id = read<string | null>('uid', null) ?? crypto.randomUUID()
-      write('uid', id)
-      const u = { id, name: 'Demo Player', email: 'demo@example.com' }
+    async signIn(name?: string) {
+      const u = localUser(name ?? read<string>('lastName', 'tester'))
+      write('lastName', u.name)
       write('user', u)
       authListeners.forEach((cb) => cb(u))
     },
@@ -339,5 +351,12 @@ function localBackend(): Backend {
   }
 }
 
-export const backend: Backend =
-  SUPABASE_URL && SUPABASE_ANON_KEY ? supabaseBackend(createClient(SUPABASE_URL, SUPABASE_ANON_KEY)) : localBackend()
+/**
+ * Localhost always gets its own login (the local backend: no Google, progress in localStorage), even when
+ * Supabase keys are present, unless VITE_LOCAL_SUPABASE=1 opts back in to the real backend.
+ */
+export const IS_LOCALHOST =
+  typeof location !== 'undefined' && /^(localhost|127\.0\.0\.1|\[::1\]|.+\.localhost)$/.test(location.hostname)
+const useSupabase = !!(SUPABASE_URL && SUPABASE_ANON_KEY) && (!IS_LOCALHOST || import.meta.env.VITE_LOCAL_SUPABASE === '1')
+
+export const backend: Backend = useSupabase ? supabaseBackend(createClient(SUPABASE_URL!, SUPABASE_ANON_KEY!)) : localBackend()

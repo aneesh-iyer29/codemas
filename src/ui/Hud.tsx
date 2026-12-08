@@ -160,7 +160,7 @@ export function Hud() {
         </div>
       )}
       <Toasts />
-      {backend.mode === 'local' && <div className="demo-badge" title="No Supabase keys set. Progress is saved in this browser only.">Local demo</div>}
+      {backend.mode === 'local' && <div className="demo-badge" title="Localhost login: progress is saved in this browser only.">Localhost</div>}
     </div>
   )
 }
