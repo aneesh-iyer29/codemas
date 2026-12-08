@@ -1,10 +1,10 @@
-import { useEffect, useMemo, useRef } from 'react'
+import { useMemo, useRef } from 'react'
 import { useFrame } from '@react-three/fiber'
 import { Billboard, Text } from '@react-three/drei'
 import * as THREE from 'three'
 import { CylinderCollider, RigidBody } from '@react-three/rapier'
 import { clockPos, DISCOVER_RADIUS, faceTreeYaw, POIS, POI_RING, type Poi } from '../lib/config'
-import { player, registerInteractable } from '../lib/runtime'
+import { player } from '../lib/runtime'
 import { useGame } from '../lib/store'
 import { groundHeight } from './shape'
 import { Rushmore } from './Rushmore'
@@ -61,14 +61,14 @@ function Plaza({ poi, discovered }: { poi: Poi; discovered: boolean }) {
 }
 
 /** The floating marker over each POI: a "?" until discovered, then a small gold diamond. */
-function Marker({ discovered, hasQuestion }: { discovered: boolean; hasQuestion: boolean }) {
+function Marker({ discovered }: { discovered: boolean }) {
   const ref = useRef<THREE.Group>(null)
   const glow = useGlowTexture()
   useFrame(({ clock }) => {
     ref.current!.position.y = 11 + Math.sin(clock.elapsedTime * 1.4) * 0.4
     ref.current!.rotation.y = clock.elapsedTime * 0.8
   })
-  const color = hasQuestion ? '#ffd36b' : discovered ? '#9fd8ff' : '#f3ead6'
+  const color = discovered ? '#9fd8ff' : '#f3ead6'
   return (
     <group ref={ref}>
       {discovered ? (
@@ -90,53 +90,8 @@ function Marker({ discovered, hasQuestion }: { discovered: boolean; hasQuestion:
   )
 }
 
-/** A glowing scroll on a pedestal: the hidden question for a day whose present only gave a hint. */
-function HiddenScroll({ day, origin }: { day: number; origin: THREE.Vector3 }) {
-  const ref = useRef<THREE.Group>(null)
-  const glow = useGlowTexture()
-  useEffect(
-    () =>
-      registerInteractable({
-        id: `scroll-${day}`,
-        pos: origin.clone().add(new THREE.Vector3(0, 1.4, 0)),
-        radius: 3.5,
-        label: () => (useGame.getState().solves[day] ? `Reread the Day ${day} cipher` : `Read the hidden Day ${day} cipher`),
-        action: () => useGame.getState().openModal({ kind: 'present', day }),
-      }),
-    [day, origin],
-  )
-  useFrame(({ clock }) => {
-    ref.current!.position.y = 1.55 + Math.sin(clock.elapsedTime * 2) * 0.08
-    ref.current!.rotation.y = clock.elapsedTime * 0.6
-  })
-  return (
-    <group>
-      <mesh position={[0, 0.5, 0]} castShadow>
-        <cylinderGeometry args={[0.45, 0.6, 1, 8]} />
-        <meshStandardMaterial color="#7c7f8a" roughness={0.8} />
-      </mesh>
-      <group ref={ref}>
-        <mesh rotation={[0, 0, Math.PI / 2]}>
-          <cylinderGeometry args={[0.16, 0.16, 0.9, 16]} />
-          <meshStandardMaterial color="#f1e2b8" emissive="#c89b3c" emissiveIntensity={0.6} roughness={0.7} />
-        </mesh>
-        {[-0.5, 0.5].map((x) => (
-          <mesh key={x} position={[x, 0, 0]} rotation={[0, 0, Math.PI / 2]}>
-            <cylinderGeometry args={[0.2, 0.2, 0.08, 12]} />
-            <meshStandardMaterial color="#8a1d2c" roughness={0.5} />
-          </mesh>
-        ))}
-      </group>
-      <sprite position={[0, 1.6, 0]} scale={2.6}>
-        <spriteMaterial map={glow} color="#ffd36b" transparent opacity={0.6} depthWrite={false} blending={THREE.AdditiveBlending} />
-      </sprite>
-    </group>
-  )
-}
-
 export function Pois() {
   const visited = useGame((s) => s.visited)
-  const questions = useGame((s) => s.questions)
   const visit = useGame((s) => s.visit)
   const centers = useMemo(() => POIS.map(poiCenter), [])
 
@@ -156,22 +111,15 @@ export function Pois() {
       {POIS.map((p, i) => {
         const c = centers[i]
         const discovered = visited.includes(p.id)
-        const q = questions.find((x) => x.poi === p.id)
         const yaw = faceTreeYaw(p.hour)
-        const scrollOrigin = c.clone().add(new THREE.Vector3(Math.sin(yaw) * 3, 0, Math.cos(yaw) * 3))
         if (p.id === 'rushmore') {
           const [rx, rz] = clockPos(p.hour, POI_RING + 18)
           return (
             <group key={p.id}>
               <Rushmore position={[rx, groundHeight(rx, rz) - 0.5, rz]} yaw={yaw} />
               <group position={c}>
-                <Marker discovered={discovered} hasQuestion={!!q} />
+                <Marker discovered={discovered} />
               </group>
-              {q && (
-                <group position={scrollOrigin}>
-                  <HiddenScroll day={q.day} origin={scrollOrigin} />
-                </group>
-              )}
             </group>
           )
         }
@@ -184,13 +132,8 @@ export function Pois() {
               </RigidBody>
             </group>
             <group position={c}>
-              <Marker discovered={discovered} hasQuestion={!!q} />
+              <Marker discovered={discovered} />
             </group>
-            {q && (
-              <group position={scrollOrigin}>
-                <HiddenScroll day={q.day} origin={scrollOrigin} />
-              </group>
-            )}
           </group>
         )
       })}

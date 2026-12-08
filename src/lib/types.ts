@@ -17,15 +17,19 @@ export type Profile = {
 
 export type AuthUser = { id: string; email?: string; name?: string }
 
+/** Where a day's envelope lies, in metres in the frame of a POI ("spawn", "tree", or an id from config). */
+export type HideSpot = { poi: string; x: number; y: number; z: number; top?: boolean }
+
 export type QuestionMeta = {
   day: number
   title: string
-  present_text: string
-  poi: string | null
+  clue: string
+  hide: HideSpot
   release_at: string
 }
 
-export type Question = { day: number; title: string; prompt: string }
+/** Handed out once the envelope is found. `pdf` is a ready-to-open link to the printable version, if any. */
+export type Question = { day: number; title: string; prompt: string; pdf: string | null }
 
 export type Solve = { day: number; solved_at: string; score: number }
 
@@ -71,6 +75,8 @@ export interface Backend {
   saveProfile(p: Omit<Profile, 'id'>): Promise<Profile>
   listQuestions(): Promise<QuestionMeta[]>
   getQuestion(day: number): Promise<Question>
+  findQuestion(day: number): Promise<void>
+  myFinds(): Promise<number[]>
   submitAnswer(day: number, guess: string): Promise<SubmitResult>
   mySolves(): Promise<Solve[]>
   myVisits(): Promise<string[]>

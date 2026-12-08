@@ -8,6 +8,7 @@ export type Mode = 'play' | 'map' | 'cinematic'
 export type Modal =
   | null
   | { kind: 'present'; day: number }
+  | { kind: 'question'; day: number }
   | { kind: 'leaderboard' }
   | { kind: 'board' }
   | { kind: 'profile' }
@@ -22,6 +23,8 @@ type State = {
   questions: QuestionMeta[]
   solves: Record<number, Solve>
   visited: string[]
+  /** Days whose hidden envelope this player has picked up. */
+  finds: number[]
   progress: Progress
   mode: Mode
   modal: Modal
@@ -31,6 +34,10 @@ type State = {
   toasts: Toast[]
   /** Branch segment currently growing in the cinematic, with its start time (performance.now()). */
   growing: { segment: number; start: number } | null
+  /** A just-solved day's gift flying home to the tree, with its start time (performance.now()). */
+  recovering: { day: number; start: number } | null
+  /** Branch to grow once the gift has landed. */
+  pendingSegment: number | null
   remoteCount: number
   worldReady: boolean
 
@@ -46,8 +53,10 @@ type State = {
   toggleMute(): void
   toast(t: Omit<Toast, 'id'>): void
   visit(poi: string): void
+  find(day: number): Promise<void>
   recordSolve(day: number, score: number): void
   finishGrowing(): void
+  finishRecovering(): void
 }
 
 let toastId = 0
@@ -59,6 +68,7 @@ export const useGame = create<State>((set, get) => ({
   questions: [],
   solves: {},
   visited: [],
+  finds: [],
   progress: { solves: 0, solvers: 0, players: 0 },
   mode: 'play',
   modal: null,
@@ -67,6 +77,8 @@ export const useGame = create<State>((set, get) => ({
   muted: localStorage.getItem('codemas:muted') === '1',
   toasts: [],
   growing: null,
+  recovering: null,
+  pendingSegment: null,
   remoteCount: 0,
   worldReady: false,
 
@@ -77,7 +89,7 @@ export const useGame = create<State>((set, get) => ({
 
   async setUser(user) {
     if (!user) {
-      set({ user: null, profile: null, phase: 'signed-out', solves: {}, visited: [] })
+      set({ user: null, profile: null, phase: 'signed-out', solves: {}, visited: [], finds: [] })
       void backend.globalProgress().then((progress) => set({ progress })).catch(() => {})
       return
     }
@@ -94,13 +106,14 @@ export const useGame = create<State>((set, get) => ({
   },
 
   async refresh() {
-    const [questions, solves, visited, progress] = await Promise.all([
+    const [questions, solves, visited, progress, finds] = await Promise.all([
       backend.listQuestions().catch(() => get().questions),
       get().profile ? backend.mySolves().catch(() => []) : Promise.resolve([] as Solve[]),
       get().profile ? backend.myVisits().catch(() => get().visited) : Promise.resolve([] as string[]),
       backend.globalProgress().catch(() => get().progress),
+      get().profile ? backend.myFinds().catch(() => get().finds) : Promise.resolve([] as number[]),
     ])
-    set({ questions, solves: Object.fromEntries(solves.map((s) => [s.day, s])), visited, progress })
+    set({ questions, solves: Object.fromEntries(solves.map((s) => [s.day, s])), visited, progress, finds })
   },
 
   setMode(mode) {
@@ -141,15 +154,35 @@ export const useGame = create<State>((set, get) => ({
     if (p) get().toast({ title: `Discovered: ${p.name}`, body: 'Added to your map.', tone: 'green' })
   },
 
+  async find(day) {
+    if (!get().finds.includes(day)) {
+      await backend.findQuestion(day)
+      set({ finds: [...get().finds, day] })
+      chime('discover')
+      get().toast({ title: `Found the Day ${day} question`, body: 'Solve it any time from its present, too.', tone: 'gold' })
+    }
+    get().openModal({ kind: 'question', day })
+  },
+
   recordSolve(day, score) {
     const solves = { ...get().solves, [day]: { day, score, solved_at: new Date().toISOString() } }
     const grownBefore = Object.keys(get().solves).filter((d) => Number(d) <= 11).length
-    set({ solves, progress: { ...get().progress, solves: get().progress.solves + 1 } })
-    if (day <= 11) {
-      // A branch grows: the next one in this player's personal growth order.
-      const segment = growthOrder(get().profile?.id ?? '')[grownBefore]
-      if (segment !== undefined) set({ growing: { segment, start: performance.now() }, mode: 'cinematic', modal: null })
-    }
+    // First the gift is carried home to the tree; then (days 1-11) the next branch in this player's order grows.
+    const segment = day <= 11 ? growthOrder(get().profile?.id ?? '')[grownBefore] : undefined
+    set({
+      solves,
+      progress: { ...get().progress, solves: get().progress.solves + 1 },
+      recovering: { day, start: performance.now() },
+      pendingSegment: segment ?? null,
+      mode: 'cinematic',
+      modal: null,
+    })
+  },
+
+  finishRecovering() {
+    const segment = get().pendingSegment
+    if (segment !== null) set({ recovering: null, pendingSegment: null, growing: { segment, start: performance.now() } })
+    else set({ recovering: null, mode: 'play' })
   },
 
   finishGrowing() {

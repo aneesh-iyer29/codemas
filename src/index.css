@@ -70,25 +70,21 @@ kbd, .key {
 
 /* ---------- loading ---------- */
 .loading {
-  position: fixed; inset: 0; z-index: 100; overflow: hidden; background: #141b3d;
+  position: fixed; inset: 0; z-index: 100; overflow: hidden; background: #e7a07e;
   transition: opacity 0.9s cubic-bezier(0.4, 0, 0.2, 1);
 }
 .loading.leaving { opacity: 0; pointer-events: none; }
-.loading-sky {
-  position: absolute; inset: 0;
-  /* the same blue hour as the world: ink overhead, haze, then a low warm sun at the horizon */
-  background: linear-gradient(180deg, #111939 0%, #222c63 26%, #48508f 42%, #a596c4 52%, #eab397 60%, #f6cfa2 66%);
-}
+.loading-scene { position: absolute; inset: 0; width: 100%; height: 100%; }
+.loading-photo { position: absolute; inset: 0; background-size: cover; background-position: center; }
 .loading-snow { position: absolute; inset: 0; width: 100%; height: 100%; }
-.loading-ridges { position: absolute; inset: 0; width: 100%; height: 100%; }
 .loading-center {
-  position: absolute; left: 0; right: 0; top: 30%; display: grid; justify-items: center; gap: 18px;
+  position: absolute; left: 0; right: 0; top: 13%; display: grid; justify-items: center; gap: 14px;
   transition: transform 0.9s cubic-bezier(0.4, 0, 0.2, 1), filter 0.9s;
 }
 .loading.leaving .loading-center { transform: translateY(-14px) scale(1.04); filter: blur(6px); }
 .decode {
   margin: 0; display: flex; font: 800 clamp(64px, 10vw, 132px)/1 var(--font-display); letter-spacing: 0.01em;
-  color: #fff; text-shadow: 0 6px 40px rgb(10 14 40 / 0.45);
+  color: #fff; text-shadow: 0 4px 30px rgb(90 30 40 / 0.45), 0 2px 6px rgb(60 20 30 / 0.3);
 }
 .decode .cell { position: relative; display: inline-block; }
 .decode .final { visibility: hidden; }
@@ -98,7 +94,7 @@ kbd, .key {
   font: 500 0.56em/1 var(--font-mono); color: rgb(255 255 255 / 0.42); letter-spacing: 0;
 }
 @keyframes lock { from { transform: translateY(-0.12em); color: var(--gold); filter: blur(3px); } }
-.loading-step { margin: 0; font: 650 17px var(--font-ui); color: rgb(238 242 251 / 0.78); letter-spacing: 0.01em; min-height: 1.5em; }
+.loading-step { margin: 0; font: 700 17px var(--font-ui); color: rgb(255 248 240 / 0.92); text-shadow: 0 1px 8px rgb(90 30 40 / 0.4); letter-spacing: 0.01em; min-height: 1.5em; }
 
 /* ---------- landing / onboarding ---------- */
 .landing, .onboarding, .desktop-only {
@@ -270,6 +266,13 @@ kbd, .key {
 .hint-card p { margin: 6px 0 0; }
 .hint-label { font-size: 13.5px; font-weight: 700; color: var(--gold); }
 .loading-line { color: var(--muted); padding: 18px 0; }
+.clue-card {
+  margin: 4px 0 16px; padding: 20px 22px; border-radius: 14px; background: #f3ead6; color: #2b2116;
+  box-shadow: 0 1px 0 rgb(255 255 255 / 0.4) inset, 0 10px 30px rgb(0 0 0 / 0.25); transform: rotate(-0.4deg);
+}
+.clue-card .hint-label { color: #9e1b32; }
+.clue-text { margin: 8px 0 0; font: 400 18px/1.55 var(--font-mono); text-wrap: pretty; }
+.question-tools { display: flex; gap: 10px; margin: 0 0 14px; flex-wrap: wrap; }
 .answer-row { display: flex; gap: 10px; }
 .answer-row input { flex: 1; font-family: var(--font-mono); letter-spacing: 0.06em; text-transform: uppercase; height: 48px; }
 .answer-row input::placeholder { text-transform: none; letter-spacing: 0; font-family: var(--font-ui); }

@@ -2,7 +2,7 @@ import { createClient, type SupabaseClient } from '@supabase/supabase-js'
 import { now, setNow } from './clock'
 import { releaseAt, DAYS } from './config'
 import type {
-  AuthUser, Avatar, Backend, LeaderRow, PlayerState, Profile, Progress, Question, QuestionMeta, Solve,
+  AuthUser, Avatar, Backend, HideSpot, LeaderRow, PlayerState, Profile, Progress, QuestionMeta, Solve,
   SubmitResult, WorldLink,
 } from './types'
 import { DEFAULT_AVATAR } from './types'
@@ -20,7 +20,7 @@ export function scoreFor(release: Date, solved: Date): number {
 function friendlyError(e: { message?: string; code?: string } | null): Error {
   const msg = e?.message ?? 'Something went wrong'
   if (e?.code === '23505' || /duplicate key/.test(msg)) return new Error('USERNAME_TAKEN')
-  for (const known of ['USERNAME_NOT_ALLOWED', 'NOT_RELEASED', 'NOT_VISITED', 'RATE_LIMITED', 'NO_PROFILE', 'NOT_SIGNED_IN', 'NO_ANSWER_SET']) {
+  for (const known of ['USERNAME_NOT_ALLOWED', 'NOT_RELEASED', 'NOT_FOUND', 'RATE_LIMITED', 'NO_PROFILE', 'NOT_SIGNED_IN', 'NO_ANSWER_SET']) {
     if (msg.includes(known)) return new Error(known)
   }
   return new Error(msg)
@@ -66,14 +66,30 @@ function supabaseBackend(sb: SupabaseClient): Backend {
       return data as Profile
     },
     async listQuestions() {
-      const { data, error } = await sb.from('questions').select('day, title, present_text, poi, release_at').order('day')
+      const { data, error } = await sb.from('questions').select('day, title, clue, hide, release_at').order('day')
       if (error) throw friendlyError(error)
       return data as QuestionMeta[]
     },
     async getQuestion(day) {
       const { data, error } = await sb.rpc('get_question', { p_day: day })
       if (error) throw friendlyError(error)
-      return data as Question
+      const q = data as { day: number; title: string; prompt: string; pdf_path: string | null }
+      let pdf: string | null = null
+      if (q.pdf_path) {
+        // the bucket is private: storage only signs this after a find (see can_read_question_file)
+        const { data: signed } = await sb.storage.from('questions').createSignedUrl(q.pdf_path, 3600, { download: `codemas-day-${day}.pdf` })
+        pdf = signed?.signedUrl ?? null
+      }
+      return { day: q.day, title: q.title, prompt: q.prompt, pdf }
+    },
+    async findQuestion(day) {
+      const { error } = await sb.rpc('find_question', { p_day: day })
+      if (error) throw friendlyError(error)
+    },
+    async myFinds() {
+      const { data, error } = await sb.rpc('my_finds')
+      if (error) throw friendlyError(error)
+      return ((data ?? []) as number[]).map(Number)
     },
     async submitAnswer(day, guess) {
       const { data, error } = await sb.rpc('submit_answer', { p_day: day, p_guess: guess })
@@ -129,26 +145,26 @@ function supabaseBackend(sb: SupabaseClient): Backend {
 // players (BroadcastChannel), so the whole world can be tried before Supabase is set up.
 // Pretend it's another day with ?asof=2026-12-18T18:00:00Z (defaults to Day 3, Dec 16 1pm ET).
 // ---------------------------------------------------------------------------------------------------------
-const DEMO_QUESTIONS: Record<number, { title: string; present: string; poi: string | null; prompt?: string; answer: string }> = {
+const DEMO_QUESTIONS: Record<number, { title: string; clue: string; hide: HideSpot; prompt: string; pdf?: string; answer: string }> = {
   1: {
     title: 'Day 1: First Light',
-    present:
-      'Every Codebuster starts somewhere. Decode this Caesar shift to begin:\n\nPHUUB FRGHPDV',
-    poi: null,
+    clue: 'Before you go anywhere, check in at town hall. Someone left a letter on the doorstep.',
+    hide: { poi: 'spawn', x: -12.6, y: 0, z: -24.4 },
+    prompt: 'Every Codebuster starts somewhere. Decode this Caesar shift to begin:\n\nPHUUB FRGHPDV',
     answer: 'MERRY CODEMAS',
   },
   2: {
     title: 'Day 2: Carved in Stone',
-    present:
-      'This present only holds a note: "Four faces keep watch at twelve o\'clock. Look at their feet."',
-    poi: 'rushmore',
+    clue: 'Four faces keep watch at twelve o\'clock. Look around their feet.',
+    hide: { poi: 'rushmore', x: 6, y: 0, z: 9 },
     prompt: 'Atbash, like the faces looking back at you:\n\nHMLDUOZPV',
     answer: 'SNOWFLAKE',
   },
   3: {
     title: 'Day 3: Bacon for Breakfast',
-    present: 'Baconian, letters A and B:\n\nAABBB AABAA ABABA ABABA ABBBA',
-    poi: null,
+    clue: 'Not every present is under the tree. Walk around it and look between the boxes.',
+    hide: { poi: 'tree', x: -7, y: 0, z: 11.5 },
+    prompt: 'Baconian, letters A and B:\n\nAABBB AABAA ABABA ABABA ABBBA',
     answer: 'HELLO',
   },
 }
@@ -174,8 +190,8 @@ function localBackend(): Backend {
     return {
       day,
       title: q?.title ?? `Day ${day}`,
-      present_text: q?.present ?? 'This present is still being wrapped. Check back at noon!',
-      poi: q?.poi ?? null,
+      clue: q?.clue ?? 'This present is still being wrapped. Check back at noon!',
+      hide: q?.hide ?? (day === 12 ? { poi: 'tree', x: 0, y: 0, z: 2.6, top: true } : { poi: 'tree', x: 0, y: 0, z: 14 }),
       release_at: releaseAt(day).toISOString(),
     }
   }
@@ -219,19 +235,24 @@ function localBackend(): Backend {
     },
     async getQuestion(day) {
       if (!released(day)) throw new Error('NOT_RELEASED')
+      if (!read<number[]>('finds:' + user()?.id, []).includes(day)) throw new Error('NOT_FOUND')
       const q = DEMO_QUESTIONS[day]
-      const m = meta(day)
-      if (m.poi) {
-        const visits = read<string[]>('visits:' + user()?.id, [])
-        if (!visits.includes(m.poi)) throw new Error('NOT_VISITED')
-        return { day, title: m.title, prompt: q?.prompt ?? m.present_text }
-      }
-      return { day, title: m.title, prompt: m.present_text }
+      return { day, title: meta(day).title, prompt: q?.prompt ?? 'This puzzle hasn’t been written yet.', pdf: q?.pdf ?? null }
+    },
+    async findQuestion(day) {
+      if (!released(day)) throw new Error('NOT_RELEASED')
+      const k = 'finds:' + user()?.id
+      const f = read<number[]>(k, [])
+      if (!f.includes(day)) write(k, [...f, day])
+    },
+    async myFinds() {
+      return read<number[]>('finds:' + user()?.id, [])
     },
     async submitAnswer(day, guess) {
       const u = user()
       if (!u) throw new Error('NOT_SIGNED_IN')
       if (!released(day)) throw new Error('NOT_RELEASED')
+      if (!read<number[]>('finds:' + u.id, []).includes(day)) throw new Error('NOT_FOUND')
       const solves = read<Solve[]>('solves:' + u.id, [])
       const prior = solves.find((s) => s.day === day)
       if (prior) return { correct: true, already: true, score: prior.score }

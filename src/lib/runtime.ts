@@ -14,6 +14,9 @@ export const player = {
 
 export const keys = new Set<string>()
 
+/** Where the gift being carried home is right now, so the camera can follow it. Written by HiddenGifts. */
+export const flight = { active: false, pos: new THREE.Vector3(), target: new THREE.Vector3() }
+
 export type Remote = { state: PlayerState; last: number; pos: THREE.Vector3; yaw: number }
 export const remotes = new Map<string, Remote>()
 

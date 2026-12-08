@@ -22,6 +22,7 @@ import { FOG_DENSITY, HAZE, Sky, SUN_DIR } from './Sky'
 import { Mountains } from './Mountains'
 import { Snow } from './Snow'
 import { Spawn } from './Spawn'
+import { HiddenGifts } from './HiddenGifts'
 import { ChristmasTree } from './Tree'
 
 /**
@@ -123,6 +124,7 @@ function Scene({ highQuality }: { highQuality: boolean }) {
         <BranchPath grown={grown} growing={growing} />
         <Presents topReady={grown.size >= 11 && !growing} />
         <Spawn />
+        <HiddenGifts />
         <Pois />
         {phase === 'ready' && <Player />}
         <DevPhysicsHandle />

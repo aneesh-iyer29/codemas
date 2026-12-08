@@ -1,15 +1,19 @@
 -- Placeholder questions: one per day, released at noon US Eastern, Dec 14 to Dec 25 2026.
 -- Edit the rows in the Supabase dashboard (Table editor -> questions / answers) as each puzzle is written.
---   present_text : shown when the present under the tree is opened (the question, or a hint)
---   poi          : null = the question is in the present; otherwise the POI id from src/lib/config.ts
---                  (e.g. 'rushmore', 'poi-1' ... 'poi-11') where the question is hidden
---   prompt       : the hidden question, when poi is set
-insert into public.questions (day, title, present_text, poi, prompt, release_at)
+--   clue     : what the present under the tree says. It should point players to where the envelope is hidden
+--   hide     : where the envelope lies, {"poi": "poi-3", "x": 2.5, "y": 0, "z": -4} in metres in that POI's
+--              frame (+z toward the tree, +x to its right; y is height above the ground). poi can be any id in
+--              src/lib/config.ts, "spawn", or "tree" (the tree's centre, unrotated)
+--   prompt   : the question, shown in the pop-up once the envelope is found
+--   pdf_path : optional printable version, uploaded to the private `questions` storage bucket
+--              (Storage -> questions -> upload 'day-01.pdf', then put 'day-01.pdf' here)
+insert into public.questions (day, title, clue, hide, prompt, release_at)
 select d,
        'Day ' || d,
        'This present is still being wrapped. Check back at noon!',
-       null,
-       null,
+       case when d = 12 then '{"poi": "tree", "x": 0, "y": 0, "z": 2.6, "top": true}'::jsonb
+            else jsonb_build_object('poi', 'tree', 'x', 0, 'y', 0, 'z', 14) end,
+       '',
        make_timestamptz(2026, 12, 13 + d, 12, 0, 0, 'America/New_York')
 from generate_series(1, 12) as d
 on conflict (day) do nothing;

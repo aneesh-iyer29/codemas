@@ -10,7 +10,7 @@ import { groundHeight, TOP_PLATFORM } from './shape'
 import { useGlowTexture } from './Sky'
 import { wrappingPaper } from './textures'
 
-const WRAPS: [string, string][] = [
+export const WRAPS: [string, string][] = [
   ['#b3203a', '#f2d27a'], ['#1f6b4a', '#f4e9d0'], ['#2b4f9e', '#e8c766'], ['#f1ece1', '#c8213a'],
   ['#7b2d8f', '#f2d27a'], ['#c46a1d', '#f8f1e2'], ['#165a6e', '#f3b5c4'], ['#d9a520', '#9e1b32'],
   ['#9e1b32', '#e6e6ef'], ['#3c7d3c', '#d94a5a'], ['#24305e', '#d8b765'], ['#f2d27a', '#b3203a'],
@@ -23,6 +23,16 @@ export function presentPosition(day: number): { pos: THREE.Vector3; size: number
   const x = Math.sin(a) * r
   const z = -Math.cos(a) * r
   return { pos: new THREE.Vector3(x, groundHeight(x, z) - 0.05, z), size: 1.3 + ((day * 37) % 5) * 0.12, yaw: a + 0.4 * Math.sin(day * 3) }
+}
+
+/** Where a day's recovered gift sits once it has been carried home: just inside that day's present. */
+export function recoveredPosition(day: number): THREE.Vector3 {
+  if (day === 12) return new THREE.Vector3(1.9, TOP_PLATFORM.y, 2.2)
+  const a = Math.PI + (day - 1) * ((Math.PI * 2) / 11) + 0.16
+  const r = (day % 2 ? 12.6 : 10.4) - 2.4
+  const x = Math.sin(a) * r
+  const z = -Math.cos(a) * r
+  return new THREE.Vector3(x, groundHeight(x, z) - 0.05, z)
 }
 
 const fmtTime = (d: Date) =>

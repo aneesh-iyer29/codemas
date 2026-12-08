@@ -50,19 +50,26 @@ create trigger profiles_clean_username
 -- ---------------------------------------------------------------------------
 -- Questions and answers
 -- ---------------------------------------------------------------------------
+-- Every day has two halves: the present under the tree gives a CLUE, which leads to an envelope hidden
+-- somewhere in the world (HIDE). Picking it up records a find; only then is the question (PROMPT, plus an
+-- optional printable PDF in the private `questions` storage bucket) handed out.
 create table public.questions (
-  day           int primary key check (day between 1 and 12),
-  title         text not null,
-  present_text  text not null,  -- what the present shows: the question itself, or a hint toward a POI
-  poi           text,           -- set when the real question is hidden at a POI (see src/lib/config.ts ids)
-  prompt        text,           -- the hidden question, only used when poi is set
-  release_at    timestamptz not null
+  day         int primary key check (day between 1 and 12),
+  title       text not null,
+  clue        text not null,  -- shown when the present is opened
+  hide        jsonb not null default '{"poi": "tree", "x": 0, "y": 0, "z": 14}',
+                              -- where the envelope lies: {"poi": id, "x", "y", "z"} in metres, in the POI's
+                              -- own frame (+z points at the tree, +x to its right). poi is a POI id from
+                              -- src/lib/config.ts, or "spawn", or "tree" (the origin, unrotated)
+  prompt      text not null default '',  -- the question text shown in the pop-up
+  pdf_path    text,           -- optional: file name in the private `questions` bucket, e.g. 'day-01.pdf'
+  release_at  timestamptz not null
 );
 alter table public.questions enable row level security;
 create policy "released questions are public" on public.questions for select using (release_at <= now());
--- `prompt` is never readable directly; get_question() hands it out after the POI was visited.
+-- `prompt` and `pdf_path` are never readable directly; get_question() hands them out after a find.
 revoke select on public.questions from anon, authenticated;
-grant  select (day, title, present_text, poi, release_at) on public.questions to anon, authenticated;
+grant  select (day, title, clue, hide, release_at) on public.questions to anon, authenticated;
 
 create table public.answers (
   day     int primary key references public.questions (day) on delete cascade,
@@ -104,6 +111,16 @@ alter table public.visits enable row level security;
 create policy "read own visits"   on public.visits for select using (auth.uid() = user_id);
 create policy "insert own visits" on public.visits for insert with check (auth.uid() = user_id);
 
+-- A find: the player picked up that day's hidden envelope. Written only through find_question().
+create table public.finds (
+  user_id   uuid not null references public.profiles (id) on delete cascade,
+  day       int  not null references public.questions (day) on delete cascade,
+  found_at  timestamptz not null default now(),
+  primary key (user_id, day)
+);
+alter table public.finds enable row level security;
+create policy "read own finds" on public.finds for select using (auth.uid() = user_id);
+
 -- ---------------------------------------------------------------------------
 -- Scoring. PLACEHOLDER decay until the real formula is decided: change only this function and every
 -- score on the leaderboard is recalculated, because scores are derived from timestamps, never stored.
@@ -133,6 +150,7 @@ begin
 
   select * into q from questions where day = p_day and release_at <= now();
   if not found then raise exception 'NOT_RELEASED'; end if;
+  if not exists (select 1 from finds where user_id = uid and day = p_day) then raise exception 'NOT_FOUND'; end if;
 
   select * into s from solves where user_id = uid and day = p_day;
   if found then
@@ -156,21 +174,47 @@ begin
   return jsonb_build_object('correct', false);
 end $$;
 
--- The question text. For a question hidden at a POI, the player must have visited that POI.
+-- Record that the player picked up a day's envelope. Idempotent.
+create or replace function public.find_question(p_day int) returns void
+language plpgsql security definer set search_path = public as $$
+begin
+  if auth.uid() is null then raise exception 'NOT_SIGNED_IN'; end if;
+  if not exists (select 1 from profiles where id = auth.uid()) then raise exception 'NO_PROFILE'; end if;
+  if not exists (select 1 from questions where day = p_day and release_at <= now()) then raise exception 'NOT_RELEASED'; end if;
+  insert into finds (user_id, day) values (auth.uid(), p_day) on conflict do nothing;
+end $$;
+
+create or replace function public.my_finds() returns setof int
+language sql stable security definer set search_path = public as $$
+  select day from finds where user_id = auth.uid() order by day
+$$;
+
+-- The question itself, once the player has found it.
 create or replace function public.get_question(p_day int) returns jsonb
 language plpgsql stable security definer set search_path = public as $$
 declare q public.questions;
 begin
   select * into q from questions where day = p_day and release_at <= now();
   if not found then raise exception 'NOT_RELEASED'; end if;
-  if q.poi is null then
-    return jsonb_build_object('day', q.day, 'title', q.title, 'prompt', q.present_text);
+  if not exists (select 1 from finds where user_id = auth.uid() and day = p_day) then
+    raise exception 'NOT_FOUND';
   end if;
-  if not exists (select 1 from visits where user_id = auth.uid() and poi = q.poi) then
-    raise exception 'NOT_VISITED';
-  end if;
-  return jsonb_build_object('day', q.day, 'title', q.title, 'prompt', coalesce(q.prompt, q.present_text));
+  return jsonb_build_object('day', q.day, 'title', q.title, 'prompt', q.prompt, 'pdf_path', q.pdf_path);
 end $$;
+
+-- Printable PDFs live in a private bucket. A player can read one only after finding that day's envelope.
+insert into storage.buckets (id, name, public) values ('questions', 'questions', false) on conflict (id) do nothing;
+
+create or replace function public.can_read_question_file(p_name text) returns boolean
+language sql stable security definer set search_path = public as $$
+  select exists (
+    select 1 from questions q join finds f on f.day = q.day and f.user_id = auth.uid()
+    where q.pdf_path = p_name and q.release_at <= now()
+  )
+$$;
+
+create policy "found question pdfs" on storage.objects for select to authenticated
+  using (bucket_id = 'questions' and public.can_read_question_file(name));
 
 create or replace function public.my_solves() returns table (day int, solved_at timestamptz, score int)
 language sql stable security definer set search_path = public as $$
@@ -223,4 +267,6 @@ grant execute on function public.leaderboard()     to anon, authenticated;
 grant execute on function public.global_progress() to anon, authenticated;
 revoke execute on function public.submit_answer(int, text) from anon;
 revoke execute on function public.get_question(int)        from anon;
+revoke execute on function public.find_question(int)       from anon;
+revoke execute on function public.my_finds()               from anon;
 revoke execute on function public.my_solves()              from anon;

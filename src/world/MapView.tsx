@@ -44,6 +44,7 @@ export function MapView() {
   const mode = useGame((s) => s.mode)
   const visited = useGame((s) => s.visited)
   const questions = useGame((s) => s.questions)
+  const finds = useGame((s) => s.finds)
   const matRef = useRef<THREE.ShaderMaterial>(null)
   const fogRef = useRef<THREE.Mesh>(null)
   const meRef = useRef<HTMLDivElement>(null)
@@ -91,7 +92,7 @@ export function MapView() {
         <>
           {POIS.map((p, i) => {
             const known = visited.includes(p.id)
-            const hasQ = questions.some((q) => q.poi === p.id)
+            const hasQ = questions.some((q) => q.hide.poi === p.id && finds.includes(q.day))
             return (
               <Html key={p.id} position={[centers[i].x, 72, centers[i].z]} center zIndexRange={[20, 10]}>
                 <div className={`map-label ${known ? 'known' : 'unknown'} ${hasQ && known ? 'has-q' : ''}`}>

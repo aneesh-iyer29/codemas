@@ -1,10 +1,11 @@
 import { useRef } from 'react'
 import { useFrame, useThree } from '@react-three/fiber'
 import * as THREE from 'three'
-import { player } from '../lib/runtime'
+import { flight, player } from '../lib/runtime'
 import { useGame } from '../lib/store'
 import { RAMP, rampPoint } from './shape'
 import { GROW_SECONDS } from './BranchPath'
+import { RECOVER_SECONDS } from './HiddenGifts'
 import { FOG_DENSITY } from './Sky'
 
 const MAP_HEIGHT = 660
@@ -12,6 +13,8 @@ const MAP_HEIGHT = 660
 const tmpObj = new THREE.PerspectiveCamera()
 const tmpQ = new THREE.Quaternion()
 const tmpP = new THREE.Vector3()
+const away = new THREE.Vector3()
+const look = new THREE.Vector3()
 
 /** Owns the camera: first person, the top-down map, the branch-growing cinematic, and the landing orbit. */
 export function CameraDirector() {
@@ -22,7 +25,7 @@ export function CameraDirector() {
 
   useFrame((_, dt) => {
     const st = useGame.getState()
-    const key = st.phase !== 'ready' ? 'attract' : st.mode
+    const key = st.phase !== 'ready' ? 'attract' : st.mode === 'cinematic' && st.recovering ? 'recover' : st.mode
     if (key !== last.current) {
       last.current = key
       blend.current = 0
@@ -49,6 +52,30 @@ export function CameraDirector() {
       tmpObj.lookAt(0, 0, 0)
       fov = 50
       fogDensity = 0
+    } else if (key === 'recover' && st.recovering) {
+      // follow the gift home: close on the lock bursting, then chase it over the world, then watch it land
+      const e = (performance.now() - st.recovering.start) / 1000
+      away.copy(flight.pos).sub(flight.target).setY(0)
+      if (away.lengthSq() < 1) away.set(0, 0, 1)
+      away.normalize()
+      const dist = THREE.MathUtils.lerp(6, 12, THREE.MathUtils.smoothstep(e, 1.2, 2.2))
+      tmpP.copy(flight.pos).addScaledVector(away, dist)
+      tmpP.y = flight.pos.y + THREE.MathUtils.lerp(2.2, 5, THREE.MathUtils.smoothstep(e, 1.2, 2.2))
+      if (e > 3.4) {
+        // settle on a view of the tree's base as it lands
+        const k = THREE.MathUtils.smoothstep(e, 3.4, 4.0)
+        const landing = look.copy(flight.target).addScaledVector(away.set(flight.target.x, 0, flight.target.z).normalize(), 14)
+        landing.y = flight.target.y + 4
+        tmpP.lerp(landing, k)
+      }
+      tmpObj.position.copy(tmpP)
+      tmpObj.up.set(0, 1, 0)
+      tmpObj.lookAt(look.copy(flight.pos).setY(flight.pos.y + 0.4))
+      fov = 55
+      if (e > RECOVER_SECONDS + 0.5) {
+        flight.active = false
+        st.finishRecovering()
+      }
     } else if (key === 'cinematic' && st.growing) {
       const g = st.growing
       const p = Math.min(1, (performance.now() - g.start) / 1000 / GROW_SECONDS)

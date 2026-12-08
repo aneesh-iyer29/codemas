@@ -80,6 +80,7 @@ function TopBar() {
 function MapPanel() {
   const visited = useGame((s) => s.visited)
   const questions = useGame((s) => s.questions)
+  const finds = useGame((s) => s.finds)
   const found = POIS.filter((p) => visited.includes(p.id)).length
   return (
     <aside className="map-panel">
@@ -92,12 +93,12 @@ function MapPanel() {
           .sort((a, b) => a.hour - b.hour)
           .map((p) => {
             const known = p.id === 'spawn' || visited.includes(p.id)
-            const q = questions.find((x) => x.poi === p.id)
+            const q = questions.find((x) => x.hide.poi === p.id && finds.includes(x.day))
             return (
               <li key={p.id} className={known ? 'known' : ''}>
                 <span className="hour">{p.hour}:00</span>
                 <span className="name">{known ? p.name : '???'}</span>
-                {q && known && <span className="tag">Day {q.day} cipher</span>}
+                {q && known && <span className="tag">Day {q.day} found here</span>}
               </li>
             )
           })}
@@ -125,6 +126,7 @@ function Toasts() {
 
 export function Hud() {
   const mode = useGame((s) => s.mode)
+  const recovering = useGame((s) => s.recovering)
   const modal = useGame((s) => s.modal)
   const locked = useGame((s) => s.locked)
   const prompt = useGame((s) => s.prompt)
@@ -150,7 +152,11 @@ export function Hud() {
         </button>
       )}
       {mode === 'map' && <MapPanel />}
-      {mode === 'cinematic' && <div className="cinematic-caption">A new branch grows toward the star…</div>}
+      {mode === 'cinematic' && (
+        <div className="cinematic-caption" key={recovering ? 'r' : 'g'}>
+          {recovering ? `The Day ${recovering.day} gift comes home` : 'A new branch grows toward the star'}
+        </div>
+      )}
       <Toasts />
       {backend.mode === 'local' && <div className="demo-badge" title="No Supabase keys set. Progress is saved in this browser only.">Local demo</div>}
     </div>

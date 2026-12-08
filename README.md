@@ -21,7 +21,7 @@ The map is a clock face seen from above, with 12 o'clock to the north (-Z).
 
 | Where | What |
 |---|---|
-| Centre | The tree, in a clearing about a sixth of the map across. Presents for days 1–11 sit in the hollow under its lowest branches; Day 12 waits on a platform below the star |
+| Centre | The tree, in a clearing about a sixth of the map across. Each day's present (holding that day's clue) sits in the hollow under its lowest branches, and recovered gifts pile up beside them; Day 12 waits on a platform below the star |
 | 6 o'clock | Spawn plaza: the town hall (its notice counts down to launch, then to each day), boards for how it works, scoring, controls and the top players, all inside a fence with a gate toward the tree |
 | 12 o'clock | Mount Rushmore (friends' faces: see below) |
 | 1–5, 7–11 | Placeholder plazas for the other POIs |
@@ -52,6 +52,10 @@ Image-to-3D tools (Meshy, Tripo, Hunyuan3D) can make a head from a few photos. G
 
 ## Look
 
+The loading screen is a painted sunset over a sea of clouds (`src/ui/Loading.tsx`). Put a photo at
+`public/loading.jpg` to show that instead.
+
+
 Painterly cel shading: `src/world/toon.ts` patches three.js's standard lighting once at startup (two soft
 light bands, cool shadows, warm rim light), so every material picks it up. Blue-hour sky and haze are in
 `src/world/Sky.tsx` (the fog colour matches the horizon so far mountains melt into the sky). All textures are
@@ -66,17 +70,37 @@ painted on canvases at startup (`src/world/textures.ts`), and all sound is synth
 3. Authentication → URL configuration: site URL `https://codemas.aneeshiyer.com`; also allow `http://localhost:5199`.
 4. Copy the project URL and anon key into `.env.local` (see `.env.example`) and into Vercel's environment variables.
 
+### How a day plays
+
+1. At noon ET the day's present under the tree opens. It holds only a **clue**.
+2. The clue leads to a **locked gift** hidden somewhere in the world (a POI, the spawn plaza, or around the
+   tree). It only glints once you're within a few metres, so players have to actually search.
+3. Picking it up opens the **question** pop-up: the cipher, a PDF to download or print, and the answer box.
+   The question can be reopened later from the day's present.
+4. Solving it unlocks the gift; it flies home and lands under the tree (then a branch grows). After all 12
+   days, every recovered gift is piled under the tree.
+
 ### Writing a day's puzzle
 
 In the Table editor:
 
-- `questions`: `title`; `present_text` (what the present shows); `poi` (leave empty if the question is in
-  the present, or a POI id such as `rushmore`, `poi-3` if the present is only a hint and the real question is
-  hidden there); `prompt` (the hidden question, when `poi` is set). `release_at` is already noon ET.
+- `questions`
+  - `title`, and `clue`: what the present says. Point players at the hiding place.
+  - `hide`: where the gift lies, e.g. `{"poi": "poi-3", "x": 2.5, "y": 0, "z": -4}`. Metres in that place's own
+    frame: +z points toward the tree, +x to its right, y is height above the ground. `poi` is any id in
+    `src/lib/config.ts`, `"spawn"`, or `"tree"` (the tree's centre, unrotated). Day 12 uses `"top": true`
+    to sit on the platform under the star.
+  - `prompt`: the question text shown in the pop-up.
+  - `pdf_path` (optional): upload the printable version to the private `questions` storage bucket
+    (Storage → questions), then put its file name here, e.g. `day-01.pdf`. Without one, the pop-up offers
+    a clean print view of `prompt` instead (which can also be saved as a PDF).
+  - `release_at` is already noon ET.
 - `answers`: the answer. Matching ignores case, spaces and punctuation.
 
 Answers never reach the browser: `submit_answer()` checks them in the database, with a limit of 10 guesses
-a minute. A POI-hidden question is only handed out to players who have visited that POI.
+a minute. The question and its PDF are only handed out to players who have found that day's gift, and you
+can't submit an answer before finding it. To try a hiding spot locally, edit `DEMO_QUESTIONS` in
+`src/lib/backend.ts` and run the demo.
 
 ### Scoring
 
