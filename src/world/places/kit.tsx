@@ -5,7 +5,8 @@
  *   - +X is to the right when facing the tree
  * Pois.tsx places and rotates the whole group, so never use world coordinates in here.
  */
-import { useMemo } from 'react'
+import { useMemo, useRef } from 'react'
+import { useFrame } from '@react-three/fiber'
 import { Text } from '@react-three/drei'
 import * as THREE from 'three'
 import { CuboidCollider, CylinderCollider } from '@react-three/rapier'
@@ -160,4 +161,21 @@ export function NameSign({ text, position, rotation = [0, 0, 0], width = 4 }: { 
       <CuboidCollider args={[width / 2, 1.3, 0.15]} position={[0, 1.3, 0]} />
     </group>
   )
+}
+
+/**
+ * Wrap small props (clutter, interior bits, decorations) in <Detail>: they're hidden while the camera is
+ * more than `range` metres away, which keeps the far side of the world cheap. Big silhouettes (buildings,
+ * towers, cliffs) stay outside it so places still read from a distance. Colliders inside keep working.
+ */
+export function Detail({ range = 110, children }: { range?: number; children: React.ReactNode }) {
+  const ref = useRef<THREE.Group>(null)
+  const tmp = useMemo(() => new THREE.Vector3(), [])
+  useFrame(({ camera }) => {
+    const g = ref.current
+    if (!g) return
+    g.getWorldPosition(tmp)
+    g.visible = tmp.distanceToSquared(camera.position) < range * range
+  })
+  return <group ref={ref}>{children}</group>
 }
