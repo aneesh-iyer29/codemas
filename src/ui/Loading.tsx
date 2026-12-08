@@ -1,27 +1,54 @@
 import { useEffect, useState } from 'react'
 import { useGame } from '../lib/store'
 
-/** The loading screen: the sunset photo (public/loading.jpg) with the title over it. */
+const WORD = 'CODEMAS'
+const ALPHA = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ'
+const reduced = typeof matchMedia !== 'undefined' && matchMedia('(prefers-reduced-motion: reduce)').matches
+
+/**
+ * The sunset photo (public/loading.jpg) with the title arriving as a cipher: each letter cycles through
+ * random ones until it locks in. The last letter waits for the world, so the reveal ends when it's ready.
+ */
 export function Loading() {
   // ?holdload in dev keeps this screen up for design review
   const hold = import.meta.env.DEV && location.search.includes('holdload')
   const ready = useGame((s) => s.worldReady) && !hold
+  const [locked, setLocked] = useState(reduced ? WORD.length : 0)
+  const [noise, setNoise] = useState(() => WORD.split(''))
   const [leaving, setLeaving] = useState(false)
   const [gone, setGone] = useState(false)
 
   useEffect(() => {
-    if (!ready) return
-    const id = setTimeout(() => setLeaving(true), 400)
+    if (reduced) return
+    const id = setInterval(() => setNoise(WORD.split('').map(() => ALPHA[Math.floor(Math.random() * 26)])), 60)
+    return () => clearInterval(id)
+  }, [])
+  useEffect(() => {
+    if (locked >= WORD.length) return
+    if (locked === WORD.length - 1 && !ready) return
+    const id = setTimeout(() => setLocked((n) => n + 1), locked === 0 ? 420 : 190)
     return () => clearTimeout(id)
-  }, [ready])
+  }, [locked, ready])
+  const done = locked >= WORD.length && ready
+  useEffect(() => {
+    if (!done) return
+    const id = setTimeout(() => setLeaving(true), 600)
+    return () => clearTimeout(id)
+  }, [done])
 
   if (gone) return null
   return (
     <div className={`loading ${leaving ? 'leaving' : ''}`} onTransitionEnd={(e) => leaving && e.target === e.currentTarget && setGone(true)} role="status" aria-live="polite">
       <div className="loading-photo" />
       <div className="loading-center">
-        <h1 className="loading-title">Codemas</h1>
-        <p className="loading-step">{ready ? 'Ready' : 'Loading…'}</p>
+        <h1 className="decode" aria-label="Codemas">
+          {WORD.split('').map((ch, i) => (
+            <span key={i} className={`cell ${i < locked ? 'on' : ''}`} aria-hidden>
+              {i < locked ? ch : noise[i]}
+            </span>
+          ))}
+        </h1>
+        <p className="loading-step">{done ? 'Ready' : 'Loading…'}</p>
       </div>
     </div>
   )

@@ -46,7 +46,6 @@ export function Landing() {
           {busy ? 'Opening Google…' : backend.mode === 'local' ? 'Enter the demo' : 'Sign in with Google'}
         </button>
         {err && <p className="error">{err}</p>}
-        <p className="fine">Made for desktop: keyboard and mouse.</p>
       </div>
     </div>
   )
