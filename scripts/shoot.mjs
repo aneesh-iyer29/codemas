@@ -259,7 +259,10 @@ async function main() {
       let line = `${file}   camera ${cam.pos.map((n) => n.toFixed(0)).join(',')} → ${cam.look.map((n) => n.toFixed(0)).join(',')}`
       if (flag('calls')) {
         const dc = await evaluate(`window.__codemas.drawCalls(${JSON.stringify(part)})`)
-        if (dc) line += `   draw calls ${dc.total.calls} (this part ${dc.part.calls}), triangles ${(dc.total.triangles / 1e6).toFixed(2)}M (this part ${(dc.part.triangles / 1e6).toFixed(2)}M)`
+        if (dc) {
+          const parts = Object.entries(dc.groups).map(([k, g]) => `${k} ${g.calls} calls / ${(g.triangles / 1000).toFixed(0)}k tris`).join(', ')
+          line += `\n      whole frame ${dc.total.calls} draw calls, ${(dc.total.triangles / 1e6).toFixed(2)}M tris (main + shadow pass); of which ${parts}`
+        }
         await evaluate('window.__codemas.frames(3)')
       }
       shots.push(line)

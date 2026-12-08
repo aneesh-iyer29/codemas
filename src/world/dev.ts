@@ -472,10 +472,14 @@ if (import.meta.env.DEV && typeof window !== 'undefined') {
       const all = measure()
       if (!part) return all
       const groups = partGroups(scene, part)
-      groups.forEach((g) => (g.obj.visible = false))
-      const without = measure()
-      groups.forEach((g) => (g.obj.visible = true))
-      return { total: all, withoutPart: without, part: { calls: all.calls - without.calls, triangles: all.triangles - without.triangles } }
+      const each: Record<string, { calls: number; triangles: number }> = {}
+      for (const g of groups) {
+        g.obj.visible = false
+        const without = measure()
+        g.obj.visible = true
+        each[g.label] = { calls: all.calls - without.calls, triangles: all.triangles - without.triangles }
+      }
+      return { total: all, groups: each }
     },
     /** What a part costs (draw calls if all visible, triangles, colliders, lights, texts) and, for sectors, a coverage map. */
     census(part: string | number) {
