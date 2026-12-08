@@ -220,6 +220,9 @@ kbd, .key {
 .loading-step { margin: 0; font: 700 17px var(--font-ui); color: rgb(255 248 240 / 0.92); text-shadow: 0 1px 8px rgb(90 30 40 / 0.4); letter-spacing: 0.01em; min-height: 1.5em; }
 
 /* ---------- HUD ---------- */
+/* Glass straight over the world can have the darkest pines behind it, so its secondary text takes a little
+   more ink there to stay above 4.5:1 (4.4:1 at 0.56 over a pine, 5:1 at 0.6). */
+.menu-panel, .map-panel, .map-label, .toast { --text-2: rgb(0 0 0 / 0.6); }
 .hud { position: fixed; inset: 0; pointer-events: none; z-index: 5; }
 .hud > * { pointer-events: auto; }
 /* The world itself is the play button while the mouse is free. */
@@ -302,8 +305,14 @@ kbd, .key {
 .cinematic-caption {
   position: absolute; left: 50%; bottom: 72px; translate: -50% 0; white-space: nowrap;
   font: 600 26px/1.2 var(--font-display); letter-spacing: -0.015em; color: #fff;
-  text-shadow: 0 1px 2px rgb(0 0 0 / 0.45), 0 0 18px rgb(0 0 0 / 0.3);
+  text-shadow: 0 1px 2px rgb(0 0 0 / 0.5), 0 0 12px rgb(0 0 0 / 0.25);
   animation: rise 0.8s ease-out both; pointer-events: none;
+}
+/* The caption stays text only; a film-style shade along the bottom edge keeps white type readable over snow. */
+.hud.mode-cinematic::before {
+  content: ''; position: absolute; inset: auto 0 0; height: 300px; pointer-events: none;
+  background: linear-gradient(to top, rgb(16 20 36 / 0.48), rgb(16 20 36 / 0.36) 28%, rgb(16 20 36 / 0.15) 58%, rgb(16 20 36 / 0.04) 84%, transparent);
+  animation: fade 0.8s ease-out both;
 }
 /* Above the modal scrim, so news that arrives with a window (a found question) isn't buried under it. */
 .toasts {
@@ -319,7 +328,7 @@ kbd, .key {
 .toast.green .toast-mark { background: var(--pine); color: #fff; }
 .toast-text { display: grid; text-align: left; }
 .toast strong { font-weight: 600; font-size: 13.5px; line-height: 1.3; }
-.toast-text span { font-size: 12.5px; line-height: 1.3; color: rgb(0 0 0 / 0.6); }
+.toast-text span { font-size: 12.5px; line-height: 1.3; color: var(--text-2); }
 @keyframes rise { from { opacity: 0; transform: translateY(6px); } }
 @keyframes toast {
   0% { opacity: 0; transform: translateY(-8px) scale(0.96); }
@@ -477,7 +486,7 @@ kbd, .key {
 .field input::placeholder, .answer-row input::placeholder { color: rgb(0 0 0 / 0.42); }
 .field input:focus, .answer-row input:focus { background: #fff; box-shadow: inset 0 0 0 1px var(--focus), 0 0 0 3.5px rgb(244 197 106 / 0.5); }
 .field input[aria-invalid='true'] { box-shadow: inset 0 0 0 1px var(--danger); }
-.hint { color: var(--text-2); font-size: 12px; }
+.hint { color: var(--text-2); font-size: 12px; text-wrap: pretty; }
 .swatches { border: 0; padding: 0; margin: 0; min-width: 0; }
 .swatches legend { font-weight: 600; font-size: 13px; margin-bottom: 8px; padding: 0; }
 .swatch-row { display: flex; gap: 9px; flex-wrap: wrap; padding: 2px; }
@@ -508,7 +517,7 @@ kbd, .key {
   .leaderboard th { background: var(--solid-2); -webkit-backdrop-filter: none; backdrop-filter: none; }
 }
 @media (prefers-contrast: more) {
-  :root { --text-2: rgb(0 0 0 / 0.74); --text-3: rgb(0 0 0 / 0.58); --separator: rgb(0 0 0 / 0.22); --fill: rgb(0 0 0 / 0.08); --fill-2: rgb(0 0 0 / 0.14); }
+  :root, .menu-panel, .map-panel, .map-label, .toast { --text-2: rgb(0 0 0 / 0.74); --text-3: rgb(0 0 0 / 0.58); --separator: rgb(0 0 0 / 0.22); --fill: rgb(0 0 0 / 0.08); --fill-2: rgb(0 0 0 / 0.14); }
   .lg, .lg-window { background: var(--solid); -webkit-backdrop-filter: none; backdrop-filter: none; box-shadow: 0 0 0 1px var(--text-2), var(--lg-shadow); }
   .lg-sheen::before, .lg-lens::after { display: none; }
 }
