@@ -28,6 +28,7 @@ import { Details } from './Details'
 import { Sectors } from './sectors'
 import { Center } from './Center'
 import { Safe } from './Safe'
+import { SHADOW_FOCUS, SHADOW_HALF } from './sunFocus'
 import { shows } from '../lib/devflags'
 import './dev'
 
@@ -54,6 +55,7 @@ function Sunlight() {
     const fz = Math.round(focus.z / snap) * snap
     l.target.position.set(fx, 0, fz)
     l.position.set(fx + dir.x * 180, dir.y * 180, fz + dir.z * 180)
+    SHADOW_FOCUS.set(fx, 0, fz)
     l.target.updateMatrixWorld()
   })
   return (
@@ -63,10 +65,10 @@ function Sunlight() {
       intensity={2.7}
       castShadow
       shadow-mapSize={[4096, 4096]}
-      shadow-camera-left={-85}
-      shadow-camera-right={85}
-      shadow-camera-top={85}
-      shadow-camera-bottom={-85}
+      shadow-camera-left={-SHADOW_HALF}
+      shadow-camera-right={SHADOW_HALF}
+      shadow-camera-top={SHADOW_HALF}
+      shadow-camera-bottom={-SHADOW_HALF}
       shadow-camera-near={10}
       shadow-camera-far={460}
       shadow-bias={-0.0004}
