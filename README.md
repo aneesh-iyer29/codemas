@@ -129,9 +129,11 @@ button returns with it).
 
 ### Scoring
 
-`codemas_score()` in the migration is the single place the formula lives. It's a placeholder for now:
-1000 base + (1000 − minutes since release, never below 0); solves more than 24h late get 500 base.
-Scores are calculated from timestamps, never stored, so changing the function recalculates the whole leaderboard.
+`codemas_score()` in the migration is the single place the formula lives: a solve is worth 1000 points at the
+noon release and 1 point less for every 3 minutes after it, never below 0 (so nothing after 50 hours).
+`scoreFor()` in `src/lib/backend.ts` mirrors it for the local demo and for the "worth N points now" line in the
+question window. Scores are calculated from timestamps, never stored, so changing the function recalculates the
+whole leaderboard.
 
 ### Usernames
 

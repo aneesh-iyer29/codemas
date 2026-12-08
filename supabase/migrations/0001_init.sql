@@ -122,15 +122,13 @@ alter table public.finds enable row level security;
 create policy "read own finds" on public.finds for select using (auth.uid() = user_id);
 
 -- ---------------------------------------------------------------------------
--- Scoring. PLACEHOLDER decay until the real formula is decided: change only this function and every
--- score on the leaderboard is recalculated, because scores are derived from timestamps, never stored.
---   on time (within 24h of noon release): 1000 base + (1000 - minutes since release), bonus floored at 0
---   late (after the next day's release):  500 base, no time bonus
+-- Scoring: a solve is worth 1000 points at the noon release and 1 point less for every 3 minutes after it,
+-- never below 0 (so nothing 50 hours after release). Change only this function and every score on the
+-- leaderboard is recalculated, because scores are derived from timestamps, never stored.
 -- ---------------------------------------------------------------------------
 create or replace function public.codemas_score(release_at timestamptz, solved_at timestamptz) returns int
 language sql immutable as $$
-  select case when solved_at - release_at > interval '24 hours' then 500 else 1000 end
-       + greatest(0, 1000 - floor(extract(epoch from (solved_at - release_at)) / 60)::int)
+  select greatest(0, 1000 - floor(greatest(0, extract(epoch from (solved_at - release_at))) / 180)::int)
 $$;
 
 -- ---------------------------------------------------------------------------

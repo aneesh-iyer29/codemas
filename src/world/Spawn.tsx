@@ -563,10 +563,10 @@ export function Spawn() {
           w={W}
           title="Scoring"
           lines={[
-            'Solve on the day for 1,000 points.',
-            'Speed bonus: up to 1,000 more, losing',
-            'one point every minute after noon.',
-            'Missed a day? It still counts, for 500.',
+            'Each cipher is worth 1,000 points',
+            'the moment it drops at noon ET,',
+            'then loses 1 point every 3 minutes,',
+            'down to 0 after 50 hours.',
             'Wrong guesses are free. Guess away.',
           ]}
         />

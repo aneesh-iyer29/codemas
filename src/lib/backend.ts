@@ -10,11 +10,14 @@ import { DEFAULT_AVATAR } from './types'
 const SUPABASE_URL = import.meta.env.VITE_SUPABASE_URL as string | undefined
 const SUPABASE_ANON_KEY = import.meta.env.VITE_SUPABASE_ANON_KEY as string | undefined
 
-/** Same placeholder formula as codemas_score() in the migration; only used by the local demo. */
+/**
+ * 1000 points at release, 1 less for every 3 minutes after it, never below 0. The same formula as codemas_score()
+ * in the migration, which is what really scores a solve; this one runs the local demo and shows what a solve is
+ * worth right now.
+ */
 export function scoreFor(release: Date, solved: Date): number {
-  const ms = solved.getTime() - release.getTime()
-  const base = ms > 24 * 3600_000 ? 500 : 1000
-  return base + Math.max(0, 1000 - Math.floor(ms / 60_000))
+  const ms = Math.max(0, solved.getTime() - release.getTime())
+  return Math.max(0, 1000 - Math.floor(ms / 180_000))
 }
 
 function friendlyError(e: { message?: string; code?: string } | null): Error {
@@ -304,10 +307,10 @@ function localBackend(): Backend {
         early,
       })
       const rows: LeaderRow[] = [
-        fake('frostbyte', '#3b6fb6', [1958, 1871, 1702], 3, [1, 2]),
-        fake('vigenere_vibes', '#7a4fb0', [1903, 1612], 1, [3]),
-        fake('patristocrat', '#2f8f6f', [1720, 0, 1544], 0, []),
-        fake('mistletoe_hill', '#d0743c', [1490], 0, []),
+        fake('frostbyte', '#3b6fb6', [987, 962, 915], 3, [1, 2]),
+        fake('vigenere_vibes', '#7a4fb0', [971, 884], 1, [3]),
+        fake('patristocrat', '#2f8f6f', [920, 0, 851], 0, []),
+        fake('mistletoe_hill', '#d0743c', [806], 0, []),
       ]
       if (prof) {
         rows.push({

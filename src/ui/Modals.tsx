@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { backend } from '../lib/backend'
+import { backend, scoreFor } from '../lib/backend'
 import { chime } from '../lib/audio'
 import { formatCountdown, useClock } from '../lib/clock'
 import { DAYS, dayDateLabel, POIS, REFERENCE_PDF, releaseAt } from '../lib/config'
@@ -205,7 +205,8 @@ function QuestionModal({ day }: { day: number }) {
       {!solve && elapsed > 0 && question && (
         <footer className="modal-foot">
           <span className="timer">
-            Released <span className="mono">{formatCountdown(elapsed)}</span> ago. Points drop as time passes.
+            Released <span className="mono">{formatCountdown(elapsed)}</span> ago. Worth{' '}
+            <span className="mono">{scoreFor(releaseAt(day), date).toLocaleString()}</span> points now, 1 less every 3 minutes.
           </span>
         </footer>
       )}
@@ -272,8 +273,8 @@ export function LeaderboardTable({ compact }: { compact?: boolean }) {
               </td>
               {!compact &&
                 DAYS.map((d) => (
-                  <td key={d} className={`num day-col ${r.scores[d] ? '' : 'empty'}`}>
-                    {r.scores[d] ? r.scores[d].toLocaleString() : '·'}
+                  <td key={d} className={`num day-col ${r.scores[d] !== undefined ? '' : 'empty'}`}>
+                    {r.scores[d] !== undefined ? r.scores[d].toLocaleString() : '·'}
                   </td>
                 ))}
               <td className="num total">{r.total.toLocaleString()}</td>
@@ -291,7 +292,7 @@ function LeaderboardModal() {
     <Modal title="Leaderboard" eyebrow="Codemas 2026" onClose={close} wide>
       <LeaderboardTable />
       <p className="fine">
-        Score per day = base points + a time bonus that shrinks the longer you take after the noon release. Late solves still count, for fewer points.
+        Each day’s cipher is worth 1,000 points at the noon release and loses 1 point every 3 minutes until you solve it, down to 0 after 50 hours.
         ⚡ first solver · 🌅 solved within an hour · 🧭 found every site · 🎄 all 12 days
       </p>
     </Modal>
