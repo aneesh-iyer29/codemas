@@ -361,8 +361,9 @@ function LeaderboardTable() {
               </td>
               {DAYS.map((d) =>
                 r.scores[d] !== undefined ? (
+                  // a day is worth at most four digits: without the separator, twelve of them fit across
                   <td key={d} className="num day-col">
-                    {r.scores[d].toLocaleString()}
+                    {r.scores[d]}
                   </td>
                 ) : (
                   <td key={d} className="num day-col empty">

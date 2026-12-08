@@ -383,7 +383,8 @@ kbd, .key {
 .modal-scrim[data-state='closed']::before { animation: fade-out 140ms cubic-bezier(0.4, 0, 1, 1) forwards; }
 .modal-scrim[data-state='closed'] .modal { animation: window-out 140ms cubic-bezier(0.4, 0, 1, 1) forwards; }
 .modal {
-  width: min(560px, 100%); max-height: calc(100vh - 64px); display: flex; flex-direction: column;
+  /* min-width 0: as a grid item the window would otherwise grow to fit a wide table, past the screen's edge */
+  width: min(560px, 100%); min-width: 0; max-height: calc(100vh - 64px); display: flex; flex-direction: column;
   animation: pop 0.34s var(--ease-panel) backwards, fade 0.16s ease-out backwards;
 }
 .modal:focus { outline: none; }
@@ -442,9 +443,12 @@ kbd, .key {
 .leaderboard th.num, .leaderboard .rank { font-family: var(--font); }
 /* Courier's bold cut: its regular strokes are too thin to hold their contrast at this size */
 .leaderboard td.day-col { font-size: 13px; font-weight: 700; color: var(--text-2); }
-/* one width for every day (room for 2,500 in Courier bold), so the grid stays even as days fill in; the
-   Codebuster column takes the rest */
-.leaderboard th.day-col, .leaderboard td.day-col { width: 52px; min-width: 52px; padding-left: 6px; padding-right: 6px; }
+/* one width for every day (room for four digits in Courier bold), so the grid stays even as days fill in and all
+   twelve fit beside a long name in a 900px window; the Codebuster column takes the rest */
+.leaderboard th.day-col, .leaderboard td.day-col { width: 44px; min-width: 44px; padding-left: 6px; padding-right: 6px; }
+@media (max-width: 1099px) {
+  .leaderboard th.day-col, .leaderboard td.day-col { width: 40px; min-width: 40px; padding-left: 4px; padding-right: 4px; }
+}
 .leaderboard th.total-col, .leaderboard td.total { width: 76px; }
 .leaderboard td.empty { font-weight: 400; color: var(--text-2); }
 .leaderboard .total { font-weight: 700; color: var(--text); }
