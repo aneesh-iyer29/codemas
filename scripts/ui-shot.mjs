@@ -15,7 +15,7 @@
  * Other flags: --base http://localhost:5200, --out <dir>, --size 1440x900, --asof 2026-12-16T18:00:00Z
  * (the pretend time: Day 3, an hour after release), --timeout 180 (s), --keep.
  *
- * Needs a dev server and Google Chrome. At most 2 of these browsers run at once (CODEMAS_UI_SLOTS).
+ * Needs a dev server and Google Chrome. At most 1 of these browsers runs at a time (CODEMAS_UI_SLOTS).
  */
 import { spawn } from 'node:child_process'
 import fs from 'node:fs'
@@ -44,7 +44,7 @@ const ASOF = opt('asof', '2026-12-16T18:00:00Z')
 const TIMEOUT = Number(opt('timeout', '180')) * 1000
 const stamp = new Date().toISOString().replace(/[-:]/g, '').replace(/\..*/, '').replace('T', '-')
 const OUT = path.resolve(opt('out', path.join(os.tmpdir(), 'codemas-ui-shots', stamp)))
-const SLOTS = Number(process.env.CODEMAS_UI_SLOTS || 2)
+const SLOTS = Number(process.env.CODEMAS_UI_SLOTS || 1)
 const LOCKDIR = process.env.CODEMAS_UI_LOCKDIR || path.join(os.tmpdir(), 'codemas-ui-shoot')
 const CHROME = process.env.CHROME_PATH || '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'
 const PLAYER = 'uiqa'
