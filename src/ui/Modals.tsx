@@ -242,13 +242,19 @@ function QuestionModal({ day }: { day: number }) {
       {!solve && elapsed > 0 && question && (
         <footer className="modal-foot">
           <span className="timer">
-            Released {formatCountdown(elapsed)} ago. Worth {scoreFor(releaseAt(day), date).toLocaleString()} points now, 1 less every 3
-            minutes.
+            Released {formatCountdown(elapsed)} ago. {worthNow(scoreFor(releaseAt(day), date))}
           </span>
         </footer>
       )}
     </Modal>
   )
+}
+
+/** What a solve is worth right now: 1,000 for solving, plus the speed bonus while any of it is left. */
+function worthNow(points: number) {
+  return points > 1000
+    ? `Worth ${points.toLocaleString()} points now: 1,000 for solving, plus a bonus that drops a point a minute.`
+    : `Worth ${points.toLocaleString()} points.`
 }
 
 function Solved({ score }: { score: number }) {
@@ -333,7 +339,7 @@ function LeaderboardModal() {
     <Modal title="Leaderboard" onClose={close} wide>
       <LeaderboardTable />
       <p className="fine">
-        Each day’s cipher is worth 1,000 points at the noon release and loses 1 point every 3 minutes until you solve it, down to 0 after 50 hours.
+        Every solve is worth 1,000 points, plus a speed bonus: 1,500 at the noon release, a point less each minute, gone after 25 hours.
       </p>
       <ul className="legend" aria-label="Badges">
         <li>⚡ First to solve a day</li>
@@ -356,7 +362,7 @@ function BoardModal() {
           <ol className="steps">
             <li>Every day from Dec 14 to Dec 25, a new present appears under the tree at <strong>noon Eastern</strong>.</li>
             <li>Open it. It holds either a cipher or a note pointing to where the cipher is hidden. Points start falling the moment it releases.</li>
-            <li>Days build on each other: some answers help you crack the next one.</li>
+            <li>Days 1 to 11 stand on their own, so solve them in any order. Day 12 brings them all together.</li>
             <li>Each solve grows a branch on the tree. Grow all 11 and climb to the star for the last present.</li>
             <li>Walk to the sites around the clock to reveal them on your map.</li>
           </ol>
