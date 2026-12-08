@@ -1,0 +1,5 @@
+# Only the script is tracked in this folder. A photo, a crop or a debug render dropped here
+# (they show the owner's face) can never be staged. Photos and renders live in ~/codemas-portrait/.
+*
+!.gitignore
+!make_portrait.py
