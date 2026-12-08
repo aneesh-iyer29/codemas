@@ -17,10 +17,6 @@ export function Landing() {
           Codemas
           <em>Twelve Days of Codebusters</em>
         </h1>
-        <p>
-          Twelve ciphers hidden around a snowy world. Each one builds on the last. Solve fast for more points, grow the tree, and climb to the
-          star on Christmas Day.
-        </p>
         {next && (
           <div className="landing-count">
             <span className="muted">Day {next.day} unwraps in</span>
