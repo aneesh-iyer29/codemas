@@ -1,8 +1,9 @@
 /**
- * Pure helpers for biome terrain/colour functions. Biome files must import only from here and 'three'
- * (shape.ts imports the biomes, so importing shape/frame/config from a biome file would be circular).
+ * Pure helpers for biome terrain/colour functions. Biome files must import only from here, 'three' and
+ * lib/config (shape.ts and frame.ts import the biomes, so importing those from a biome file is circular).
  */
 import type * as THREE from 'three'
+import { PLAY_RADIUS } from '../../../lib/config'
 
 export const smoothstep = (a: number, b: number, x: number) => {
   const t = Math.min(1, Math.max(0, (x - a) / (b - a)))
@@ -37,22 +38,41 @@ export function fbm(x: number, z: number, octaves = 4) {
 /** Ridged noise in [0, 1]: sharp crests, good for mountain ridges and pressure ridges. */
 export const ridged = (x: number, z: number, octaves = 4) => 1 - Math.abs(fbm(x, z, octaves))
 
+/** A density 0..1 for the whole sector, or per point (x, z, r, off) so e.g. a lake or a ski run stays clear. */
+export type Density = number | ((x: number, z: number, r: number, off: number) => number)
+
 /**
  * A biome: everything about how a sector's ground looks and is shaped.
  *  - height(x, z, r, off): extra metres added to the base terrain at world (x, z). `r` is the distance from
- *    the tree, `off` the angular offset (radians) from the sector's centre line (−15°…+15°). The POI pad,
- *    spawn town, tree clearing and the sector-border blend are handled for you by the caller.
+ *    the tree, `off` the angular offset (radians) from the sector's centre line (−15°…+15°, and up to ±20°
+ *    when blending across a border). The POI pad, spawn town, tree clearing and the sector-border blend
+ *    are handled for you by the caller; the edge hills (edgeHill) are added on top afterwards.
  *  - color(x, z, r, off, out): write the ground colour at (x, z) into `out` (full colour, not a tint).
  *  - pines: 0..1, how much of the shared default pine forest grows here (0 = none, 1 = full).
  *  - rocks: 0..1, how many of the shared grey snowy boulders appear here.
  *  - pineTint: optional colour multiplied onto those shared pines (e.g. frosted blue, dusted pink).
  */
 export type Biome = {
-  pines: number
-  rocks: number
+  pines: Density
+  rocks: Density
   pineTint?: string
   height: (x: number, z: number, r: number, off: number) => number
   color: (x: number, z: number, r: number, off: number, out: THREE.Color) => void
+}
+
+/** Evaluate a Density at a point. */
+export const densityAt = (d: Density, x: number, z: number, r: number, off: number) => (typeof d === 'number' ? d : d(x, z, r, off))
+
+/**
+ * The hills that ring the world past the walkable land: 0 inside r ≈ 550, rising ~95 m by r ≈ 730.
+ * shape.ts adds this on top of everything (a biome can cancel part of it, e.g. to open a gap to the sea).
+ */
+export function edgeHill(x: number, z: number, r = Math.hypot(x, z)) {
+  if (r <= PLAY_RADIUS - 10) return 0
+  const a = Math.atan2(z, x)
+  const hill = smoothstep(PLAY_RADIUS - 10, PLAY_RADIUS + 170, r)
+  const ridge = 0.72 + 0.18 * Math.sin(a * 5 + 0.7) + 0.1 * Math.sin(a * 13 + 2.1)
+  return hill * hill * 95 * ridge
 }
 
 /** The plain snow every biome starts from: soft white with gentle blue shading in hollows. */

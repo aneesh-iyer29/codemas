@@ -1,5 +1,6 @@
-import { sectorOf } from './sectors/frame'
+import { sectorOf, sectorOffset } from './sectors/frame'
 import { BIOMES } from './sectors/biomes'
+import { densityAt } from './sectors/biomes/util'
 import { useLayoutEffect, useMemo, useRef } from 'react'
 import * as THREE from 'three'
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js'
@@ -94,6 +95,12 @@ export function makePineGeometry(seed = 3, far = false) {
 type Placed = { x: number; z: number; s: number; rot: number }
 
 
+/** How much of the shared pine forest / boulders the biome under (x, z) wants there (0..1). */
+function biomeDensity(kind: 'pines' | 'rocks', x: number, z: number) {
+  const hour = sectorOf(x, z)
+  return densityAt(BIOMES[hour][kind], x, z, Math.hypot(x, z), sectorOffset(hour, x, z))
+}
+
 function placeTrees(): Placed[] {
   const rand = rng(1225)
   const out: Placed[] = []
@@ -120,7 +127,7 @@ function placeTrees(): Placed[] {
     const x = Math.cos(a) * d
     const z = Math.sin(a) * d
     const s = 0.9 + rand() * 1.1 + (d > PLAY_RADIUS ? 0.5 : 0)
-    if (rand() > BIOMES[sectorOf(x, z)].pines) continue
+    if (rand() > biomeDensity('pines', x, z)) continue
     if (!blocked(x, z, 3.2 * s)) out.push({ x, z, s, rot: rand() * Math.PI * 2 })
   }
   // scattered groves inside the ring
@@ -136,7 +143,7 @@ function placeTrees(): Placed[] {
       const x = cx + (rand() - 0.5) * 18
       const z = cz + (rand() - 0.5) * 18
       const s = 0.7 + rand() * 0.8
-      if (rand() > BIOMES[sectorOf(x, z)].pines) continue
+      if (rand() > biomeDensity('pines', x, z)) continue
       if (!blocked(x, z, 4.5 * s)) out.push({ x, z, s, rot: rand() * Math.PI * 2 })
     }
   }
@@ -187,7 +194,7 @@ function Rocks() {
       const x = Math.cos(a) * d
       const z = Math.sin(a) * d
       if (pathMask(x, z) > 0.05) continue
-      if (rand() > BIOMES[sectorOf(x, z)].rocks) continue
+      if (rand() > biomeDensity('rocks', x, z)) continue
       if (POIS.some((p) => { const [px, pz] = clockPos(p.hour); return Math.hypot(x - px, z - pz) < 64 })) continue
       if (Math.hypot(x - SPAWN.x, z - (SPAWN.z - 12)) < 64) continue
       if (z > 0 && z < SPAWN.z && Math.abs(x) < 12 + z * 0.12) continue

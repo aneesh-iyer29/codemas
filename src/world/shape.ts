@@ -1,6 +1,7 @@
 import { BIOMES } from './sectors/biomes'
+import { edgeHill } from './sectors/biomes/util'
 import * as THREE from 'three'
-import { CLEARING_RADIUS, clockPos, PLAY_RADIUS, POIS, POI_RING, SPAWN, TREE } from '../lib/config'
+import { CLEARING_RADIUS, clockPos, POIS, POI_RING, SPAWN, TREE } from '../lib/config'
 
 export const smoothstep = (a: number, b: number, x: number) => {
   const t = Math.min(1, Math.max(0, (x - a) / (b - a)))
@@ -62,11 +63,7 @@ export function groundHeight(x: number, z: number): number {
   }
   h *= free
   h -= BASIN_DEPTH * (1 - smoothstep(5, 21, r)) // a soft hollow under the tree where the presents sit
-  const a = Math.atan2(z, x)
-  const hill = smoothstep(PLAY_RADIUS - 10, PLAY_RADIUS + 170, r)
-  const ridge = 0.72 + 0.18 * Math.sin(a * 5 + 0.7) + 0.1 * Math.sin(a * 13 + 2.1)
-  h += hill * hill * 95 * ridge
-  return h
+  return h + edgeHill(x, z, r)
 }
 
 export const RING_PATH = CLEARING_RADIUS + 8
