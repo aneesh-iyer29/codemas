@@ -86,10 +86,10 @@ In the Table editor:
 
 - `questions`
   - `title`, and `clue`: what the present says. Point players at the hiding place.
-  - `hide`: where the gift lies, e.g. `{"poi": "poi-3", "x": 2.5, "y": 0, "z": -4}`. Metres in that place's own
-    frame: +z points toward the tree, +x to its right, y is height above the ground. `poi` is any id in
-    `src/lib/config.ts`, `"spawn"`, or `"tree"` (the tree's centre, unrotated). Day 12 uses `"top": true`
-    to sit on the platform under the star.
+  - `hide`: where the gift lies. Use a named spot: `{"poi": "library", "spot": "armchair"}`. Optional
+    `x`/`y`/`z` nudge it in metres (+z toward the tree, +x to its right, y up). Without `spot`, x/y/z are
+    positions in that place's frame. `poi` can also be `"spawn"` or `"tree"` (the tree's centre,
+    unrotated); Day 12 uses `{"poi": "tree", "x": 0, "y": 0, "z": 2.6, "top": true}` for the star platform.
   - `prompt`: the question text shown in the pop-up.
   - `pdf_path` (optional): upload the printable version to the private `questions` storage bucket
     (Storage → questions), then put its file name here, e.g. `day-01.pdf`. Without one, the pop-up offers
@@ -101,6 +101,31 @@ Answers never reach the browser: `submit_answer()` checks them in the database, 
 a minute. The question and its PDF are only handed out to players who have found that day's gift, and you
 can't submit an answer before finding it. To try a hiding spot locally, edit `DEMO_QUESTIONS` in
 `src/lib/backend.ts` and run the demo.
+
+### Hiding spots
+
+Each place lives in `src/world/places/` and lists its spots in `SPOTS`.
+
+| Clock | `poi` | `spot` ids |
+|---|---|---|
+| 1 | `lake` (Frozen Lake) | `fishing-hole`, `hut-bench`, `skate-rack` |
+| 2 | `mill` (The Old Mill) | `wheel`, `sacks`, `cart` |
+| 3 | `ski` (Ski Lodge) | `chair`, `ski-rack`, `deck` |
+| 4 | `library` (Cozy Library) | `shelf`, `armchair`, `book-return` |
+| 5 | `station` (Train Station) | `luggage-cart`, `cab` |
+| 7 | `springs` (Hot Springs) | `waterfall`, `boulder-crack`, `towel-rack` |
+| 8 | `lighthouse` (Lighthouse) | `lamp-room`, `lobster-trap`, `rowboat` |
+| 9 | `observatory` (Observatory) | `telescope`, `map-drawer`, `tripod` |
+| 10 | `bakery` (Gingerbread Bakery) | `oven`, `flour-barrel`, `counter` |
+| 11 | `castle` (Ice Castle) | `throne`, `fountain`, `gate` |
+| 12 | `rushmore` (Mount Rushmore) | `plaque`, `crack`, `boulder` |
+
+In dev, `__codemas.spot('bakery', 'oven')` in the console gives a spot's world position.
+
+### Sound
+
+Sound is switched off for now. Set `SOUND_ENABLED = true` in `src/lib/audio.ts` to bring it back (the mute
+button returns with it).
 
 ### Scoring
 

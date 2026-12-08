@@ -18,7 +18,11 @@ export type Profile = {
 export type AuthUser = { id: string; email?: string; name?: string }
 
 /** Where a day's envelope lies, in metres in the frame of a POI ("spawn", "tree", or an id from config). */
-export type HideSpot = { poi: string; x: number; y: number; z: number; top?: boolean }
+/**
+ * Where a day's locked gift is hidden. `poi` is a POI id, 'spawn' or 'tree'. Prefer a named `spot` from
+ * that POI's list (see README); x/y/z then nudge it. Without `spot`, x/y/z are POI-local coordinates.
+ */
+export type HideSpot = { poi: string; spot?: string; x?: number; y?: number; z?: number; top?: boolean }
 
 export type QuestionMeta = {
   day: number

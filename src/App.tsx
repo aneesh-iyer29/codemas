@@ -8,7 +8,7 @@ import { useGame } from './lib/store'
 import { interactables, keys, player } from './lib/runtime'
 import { startAudio } from './lib/audio'
 
-if (import.meta.env.DEV) Object.assign(window, { __codemas: { player, interactables, useGame } })
+if (import.meta.env.DEV) { const w = window as unknown as { __codemas?: object }; w.__codemas = { ...w.__codemas, player, interactables, useGame } }
 
 const isDesktop = () => window.matchMedia('(pointer: fine)').matches && window.innerWidth >= 900
 

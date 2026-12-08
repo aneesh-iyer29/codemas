@@ -1,6 +1,6 @@
 import { useEffect } from 'react'
 import { backend } from '../lib/backend'
-import { setMuted, startAudio } from '../lib/audio'
+import { setMuted, SOUND_ENABLED, startAudio } from '../lib/audio'
 import { formatCountdown, useClock } from '../lib/clock'
 import { currentDay, nextRelease, POIS } from '../lib/config'
 import { useGame } from '../lib/store'
@@ -59,13 +59,15 @@ function TopBar() {
         <button className="chip-btn" onClick={() => openModal({ kind: 'leaderboard' })}>
           Scores <Key>L</Key>
         </button>
-        <button className="chip-btn icon" onClick={toggleMute} aria-label={muted ? 'Unmute sound' : 'Mute sound'} aria-pressed={!muted}>
-          {muted ? (
-            <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden><path d="M4 9h4l5-4v14l-5-4H4zM17 9l4 6M21 9l-4 6" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" /></svg>
-          ) : (
-            <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden><path d="M4 9h4l5-4v14l-5-4H4zM17 8.5a5 5 0 010 7M19.5 6a8.5 8.5 0 010 12" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" /></svg>
-          )}
-        </button>
+        {SOUND_ENABLED && (
+          <button className="chip-btn icon" onClick={toggleMute} aria-label={muted ? 'Unmute sound' : 'Mute sound'} aria-pressed={!muted}>
+            {muted ? (
+              <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden><path d="M4 9h4l5-4v14l-5-4H4zM17 9l4 6M21 9l-4 6" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" /></svg>
+            ) : (
+              <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden><path d="M4 9h4l5-4v14l-5-4H4zM17 8.5a5 5 0 010 7M19.5 6a8.5 8.5 0 010 12" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" /></svg>
+            )}
+          </button>
+        )}
         {profile && (
           <button className="chip-btn profile" onClick={() => openModal({ kind: 'profile' })} aria-label="Edit profile">
             <span className="dot" style={{ background: profile.avatar.coat }} />

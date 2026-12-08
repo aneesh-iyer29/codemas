@@ -78,10 +78,13 @@ function startWind(c: AudioContext) {
   lfo.start()
 }
 
+/** Master switch: sound is off for everyone while this is false. Flip it to true to bring it back. */
+export const SOUND_ENABLED = false
+
 /** Call from a user gesture (click/keypress); browsers block audio before that. */
 export function startAudio(isMuted: boolean) {
   muted = isMuted
-  if (started) return
+  if (!SOUND_ENABLED || started) return
   started = true
   ctx = new AudioContext()
   master = ctx.createGain()

@@ -10,13 +10,23 @@ import { poiCenter } from './Pois'
 import { useGlowTexture } from './Sky'
 import { recoveredPosition, WRAPS } from './Presents'
 import { wrappingPaper } from './textures'
+import { POI_BUILDS } from './places'
 
 const Y = new THREE.Vector3(0, 1, 0)
 
 /** World position (and facing) of a hiding spot given in a POI's frame: +z toward the tree, +x to its right. */
+/** Resolves a named spot (if any) to POI-local coordinates; x/y/z then act as offsets. */
+export function resolveSpot(h: HideSpot) {
+  const named = h.spot ? POI_BUILDS[h.poi]?.spots.find((s) => s.id === h.spot) : undefined
+  if (h.spot && !named) console.warn(`[codemas] unknown hiding spot ${h.poi}/${h.spot}`)
+  return { x: (named?.x ?? 0) + (h.x ?? 0), y: (named?.y ?? 0) + (h.y ?? 0), z: (named?.z ?? 0) + (h.z ?? 0), named: !!named }
+}
+
 export function hideWorld(h: HideSpot): { pos: THREE.Vector3; yaw: number } {
+  const s = resolveSpot(h)
   let origin = new THREE.Vector3()
   let yaw = 0
+  let poiFrame = false
   if (h.poi === 'spawn') {
     origin.set(SPAWN.x, 0, SPAWN.z)
     yaw = Math.PI // local +z points north at the tree
@@ -25,11 +35,14 @@ export function hideWorld(h: HideSpot): { pos: THREE.Vector3; yaw: number } {
     if (p) {
       origin = poiCenter(p)
       yaw = faceTreeYaw(p.hour)
+      poiFrame = true
     }
   }
-  const off = new THREE.Vector3(h.x, 0, h.z).applyAxisAngle(Y, yaw)
-  const pos = origin.setY(0).add(off)
-  pos.y = (h.top ? TOP_PLATFORM.y : groundHeight(pos.x, pos.z)) + h.y
+  const off = new THREE.Vector3(s.x, 0, s.z).applyAxisAngle(Y, yaw)
+  const pos = origin.clone().setY(0).add(off)
+  // POI models are built on a flat pad at the centre's height, so spot heights are relative to that
+  const base = h.top ? TOP_PLATFORM.y : poiFrame ? origin.y : groundHeight(pos.x, pos.z)
+  pos.y = base + s.y
   return { pos, yaw }
 }
 
@@ -189,4 +202,17 @@ export function HiddenGifts() {
       ))}
     </group>
   )
+}
+
+// dev: __codemas.spot('lake', 'hut-bench') → world position of a hiding spot; __codemas.poi('lake') → POI centre/yaw
+if (import.meta.env.DEV && typeof window !== 'undefined') {
+  const w = window as unknown as { __codemas?: Record<string, unknown> }
+  w.__codemas = {
+    ...w.__codemas,
+    spot: (poi: string, spot?: string) => hideWorld({ poi, spot }),
+    poi: (id: string) => {
+      const p = poiById(id)!
+      return { c: poiCenter(p), yaw: faceTreeYaw(p.hour) }
+    },
+  }
 }

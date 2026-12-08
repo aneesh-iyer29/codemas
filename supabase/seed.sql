@@ -1,10 +1,9 @@
 -- Placeholder questions: one per day, released at noon US Eastern, Dec 14 to Dec 25 2026.
 -- Edit the rows in the Supabase dashboard (Table editor -> questions / answers) as each puzzle is written.
---   clue     : what the present under the tree says. It should point players to where the envelope is hidden
---   hide     : where the envelope lies, {"poi": "poi-3", "x": 2.5, "y": 0, "z": -4} in metres in that POI's
---              frame (+z toward the tree, +x to its right; y is height above the ground). poi can be any id in
---              src/lib/config.ts, "spawn", or "tree" (the tree's centre, unrotated)
---   prompt   : the question, shown in the pop-up once the envelope is found
+--   clue     : what the present under the tree says. It should point players to where the gift is hidden
+--   hide     : where the locked gift lies, as a named spot: {"poi": "library", "spot": "armchair"}. See the
+--              "Hiding spots" table in README.md. Optional x/y/z nudge it in metres (+z toward the tree)
+--   prompt   : the question, shown in the pop-up once the gift is found
 --   pdf_path : optional printable version, uploaded to the private `questions` storage bucket
 --              (Storage -> questions -> upload 'day-01.pdf', then put 'day-01.pdf' here)
 insert into public.questions (day, title, clue, hide, prompt, release_at)

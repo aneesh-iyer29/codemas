@@ -156,7 +156,7 @@ const DEMO_QUESTIONS: Record<number, { title: string; clue: string; hide: HideSp
   2: {
     title: 'Day 2: Carved in Stone',
     clue: 'Four faces keep watch at twelve o\'clock. Look around their feet.',
-    hide: { poi: 'rushmore', x: 6, y: 0, z: 9 },
+    hide: { poi: 'rushmore', spot: 'plaque' },
     prompt: 'Atbash, like the faces looking back at you:\n\nHMLDUOZPV',
     answer: 'SNOWFLAKE',
   },

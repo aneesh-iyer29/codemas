@@ -1,3 +1,4 @@
+import type { HidingSpot } from './places/kit'
 import { Suspense, useMemo } from 'react'
 import { Text, useGLTF } from '@react-three/drei'
 import * as THREE from 'three'
@@ -12,6 +13,16 @@ import { rng } from './shape'
  */
 export const RUSHMORE_FACES: string[] = [
   // '/models/rushmore/face-1.glb',
+]
+
+/**
+ * Hiding places, in the POI frame Pois.tsx uses (centre of the clearing in front, +Z toward the tree).
+ * The cliff itself sits 18 m further out, so its local z is shifted by −18 here.
+ */
+export const RUSHMORE_SPOTS: HidingSpot[] = [
+  { id: 'plaque', label: 'Behind the plaque', x: 2.6, y: 0, z: 14.3 - 18 },
+  { id: 'crack', label: 'In a crack at the base of the cliff', x: -11, y: 0, z: 8.7 - 18 },
+  { id: 'boulder', label: 'Beside the boulder at the east end', x: 24, y: 0, z: 9.4 - 18 },
 ]
 
 const FACE_SPOTS: { x: number; y: number; z: number; tilt: number; scale: number }[] = [

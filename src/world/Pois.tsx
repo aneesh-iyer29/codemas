@@ -9,6 +9,7 @@ import { useGame } from '../lib/store'
 import { groundHeight } from './shape'
 import { Rushmore } from './Rushmore'
 import { useGlowTexture } from './Sky'
+import { POI_BUILDS } from './places'
 
 export const poiCenter = (p: Poi) => {
   const [x, z] = clockPos(p.hour)
@@ -117,6 +118,19 @@ export function Pois() {
           return (
             <group key={p.id}>
               <Rushmore position={[rx, groundHeight(rx, rz) - 0.5, rz]} yaw={yaw} />
+              <group position={c}>
+                <Marker discovered={discovered} />
+              </group>
+            </group>
+          )
+        }
+        const Build = POI_BUILDS[p.id]?.Component
+        if (Build) {
+          return (
+            <group key={p.id}>
+              <group position={c} rotation={[0, yaw, 0]}>
+                <Build />
+              </group>
               <group position={c}>
                 <Marker discovered={discovered} />
               </group>

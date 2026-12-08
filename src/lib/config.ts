@@ -40,17 +40,20 @@ export type Poi = {
 }
 
 // 11 points of interest at every clock hour except 6 (spawn). Names stay "???" on a player's map until
-// they walk into one. Unbuilt ones show a placeholder plaza; swap `built` once a POI model exists.
+// they walk into one. Each has named hiding places for a day's locked gift (see src/world/pois).
 export const POIS: Poi[] = [
+  { id: 'lake', hour: 1, name: 'Frozen Lake', blurb: 'A skating rink, an ice-fishing camp and a warming hut.', built: true },
+  { id: 'mill', hour: 2, name: 'The Old Mill', blurb: 'A waterwheel frozen mid-turn beside a stone mill.', built: true },
+  { id: 'ski', hour: 3, name: 'Ski Lodge', blurb: 'A chairlift that stopped for the season, and a lodge.', built: true },
+  { id: 'library', hour: 4, name: 'Cozy Library', blurb: 'Warm windows, tall shelves and an armchair by the fire.', built: true },
+  { id: 'station', hour: 5, name: 'Train Station', blurb: 'A little steam train waiting at a snowy platform.', built: true },
+  { id: 'springs', hour: 7, name: 'Hot Springs', blurb: 'Steaming pools under a small waterfall.', built: true },
+  { id: 'lighthouse', hour: 8, name: 'Lighthouse', blurb: 'A striped lighthouse on a frozen cliff.', built: true },
+  { id: 'observatory', hour: 9, name: 'Observatory', blurb: 'A domed telescope pointed at the winter sky.', built: true },
+  { id: 'bakery', hour: 10, name: 'Gingerbread Bakery', blurb: 'A bakery that might be made of what it sells.', built: true },
+  { id: 'castle', hour: 11, name: 'Ice Castle', blurb: 'Glassy towers, a throne and a frozen fountain.', built: true },
   { id: 'rushmore', hour: 12, name: 'Mount Rushmore', blurb: 'Four familiar faces, carved in snowy granite.', built: true },
-  ...[1, 2, 3, 4, 5, 7, 8, 9, 10, 11].map((h) => ({
-    id: `poi-${h}`,
-    hour: h,
-    name: `Site ${h}`,
-    blurb: 'Still under construction. Check back soon.',
-    built: false,
-  })),
-].sort((a, b) => a.hour - b.hour)
+]
 
 export const poiById = (id: string | null | undefined) => POIS.find((p) => p.id === id)
 
