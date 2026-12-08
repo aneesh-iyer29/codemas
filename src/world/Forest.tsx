@@ -162,7 +162,7 @@ function PineGroup({ trees, seed, far = false }: { trees: Placed[]; seed: number
     ref.current!.computeBoundingSphere()
   }, [trees])
   return (
-    <instancedMesh ref={ref} args={[geometry, undefined, trees.length]} castShadow receiveShadow>
+    <instancedMesh ref={ref} args={[geometry, undefined, trees.length]} castShadow receiveShadow name="pines">
       <meshStandardMaterial vertexColors map={pineAtlas()} roughness={0.92} />
     </instancedMesh>
   )
@@ -209,7 +209,7 @@ function Rocks() {
   }, [rocks])
   return (
     <>
-      <instancedMesh ref={ref} args={[geometry, material, rocks.length]} castShadow receiveShadow />
+      <instancedMesh ref={ref} args={[geometry, material, rocks.length]} castShadow receiveShadow name="rocks" />
       <RigidBody type="fixed" colliders={false}>
         {rocks.filter((r) => r.s > 1.2).map((r, i) => (
           <CylinderCollider key={i} args={[r.s * 0.5, r.s * 0.9]} position={[r.x, groundHeight(r.x, r.z) + r.s * 0.3, r.z]} />
@@ -230,7 +230,7 @@ export function Forest() {
   const colliders = trees.filter((t) => Math.hypot(t.x, t.z) < PLAY_RADIUS + 20)
 
   return (
-    <>
+    <group name="forest">
       <PineGroup trees={groups[0]} seed={3} />
       <PineGroup trees={groups[1]} seed={11} />
       <PineGroup trees={groups[2]} seed={5} far />
@@ -240,6 +240,6 @@ export function Forest() {
           <CylinderCollider key={i} args={[3, 0.6 * t.s]} position={[t.x, groundHeight(t.x, t.z) + 3, t.z]} />
         ))}
       </RigidBody>
-    </>
+    </group>
   )
 }

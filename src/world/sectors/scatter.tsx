@@ -104,6 +104,63 @@ export function alongPath(hour: number, r0: number, r1: number, step: number, si
   return out
 }
 
+/** Up to `n` points in a disc (clusters: a hamlet, a grove, a rock garden), skipping blocked ground. */
+export function scatterDisc(cx: number, cz: number, radius: number, seed: number, n: number, o: { spacing?: number; ignoreBlocked?: boolean; pad?: number; filter?: (x: number, z: number) => boolean; tries?: number } = {}) {
+  const rand = rng(seed)
+  const out: Spot[] = []
+  const tries = n * (o.tries ?? 12)
+  for (let i = 0; i < tries && out.length < n; i++) {
+    const a = rand() * Math.PI * 2
+    const d = Math.sqrt(rand()) * radius
+    const x = cx + Math.cos(a) * d, z = cz + Math.sin(a) * d
+    const t = rand(), u = rand()
+    if (!o.ignoreBlocked && blocked(x, z, o.pad ?? 0)) continue
+    if (o.filter && !o.filter(x, z)) continue
+    if (o.spacing && out.some((p) => (p.x - x) ** 2 + (p.z - z) ** 2 < o.spacing! ** 2)) continue
+    const r = Math.hypot(x, z)
+    out.push({ x, y: groundHeight(x, z), z, r, off: 0, t, u })
+  }
+  return out
+}
+
+/** Points every `step` m along a polyline of [x, z] pairs, `side` m to its left (−) or right (+). */
+export function scatterAlong(pts: [number, number][], step: number, side = 0, jitter = 0, seed = 1) {
+  const rand = rng(seed)
+  const out: Spot[] = []
+  let next = 0 // distance into the current segment of the next point
+  for (let i = 0; i < pts.length - 1; i++) {
+    const [ax, az] = pts[i], [bx, bz] = pts[i + 1]
+    const len = Math.hypot(bx - ax, bz - az)
+    if (len < 1e-6) continue
+    const dx = (bx - ax) / len, dz = (bz - az) / len
+    let d = next
+    for (; d < len; d += step) {
+      const j = (rand() * 2 - 1) * jitter
+      const x = ax + dx * d - dz * (side + j), z = az + dz * d + dx * (side + j)
+      out.push({ x, y: groundHeight(x, z), z, r: Math.hypot(x, z), off: 0, t: rand(), u: rand() })
+    }
+    next = d - len
+  }
+  return out
+}
+
+/** Ground height with a lift, as a position triple. */
+export const onGround = (x: number, z: number, lift = 0): V3 => [x, groundHeight(x, z) + lift, z]
+
+/** Terrain slope at (x, z) in degrees (0 = flat). Use it to keep buildings and ponds on level ground. */
+export function slopeAt(x: number, z: number) {
+  const e = 1
+  const gx = (groundHeight(x + e, z) - groundHeight(x - e, z)) / (2 * e)
+  const gz = (groundHeight(x, z + e) - groundHeight(x, z - e)) / (2 * e)
+  return (Math.atan(Math.hypot(gx, gz)) * 180) / Math.PI
+}
+
+/** Yaw (rotation about Y) that turns a prop's local +Z from (x, z) toward (tx, tz). */
+export const yawToward = (x: number, z: number, tx: number, tz: number) => Math.atan2(tx - x, tz - z)
+
+/** Yaw that turns a prop's local +Z toward the tree (the centre of the world). */
+export const yawToTree = (x: number, z: number) => Math.atan2(-x, -z)
+
 // ---------------------------------------------------------------------------------------------------------
 // Instances
 
@@ -165,6 +222,7 @@ export function InstancedProps({
   receiveShadow = true,
   cull,
   cell = 140,
+  name,
 }: {
   geometry: THREE.BufferGeometry
   material: THREE.Material
@@ -173,6 +231,8 @@ export function InstancedProps({
   receiveShadow?: boolean
   cull?: number
   cell?: number
+  /** a short label for the dev census (e.g. 'reeds', 'fence'); names starting with 'air' skip the float check */
+  name?: string
 }) {
   const chunks = useMemo(() => {
     if (!cull) return [{ cx: 0, cz: 0, items }]
@@ -198,7 +258,7 @@ export function InstancedProps({
     }
   })
   return (
-    <group ref={group}>
+    <group ref={group} name={name}>
       {chunks.map((c, i) => (
         <Chunk key={i} geometry={geometry} material={material} items={c.items} castShadow={castShadow} receiveShadow={receiveShadow} />
       ))}
@@ -292,6 +352,7 @@ export function PropInstances({
   cull,
   cell,
   snow = true,
+  name,
 }: {
   prop: Prop
   items: Item[]
@@ -300,19 +361,21 @@ export function PropInstances({
   cell?: number
   /** false = use the bare material (no snow on top faces) */
   snow?: boolean
+  /** a short label for the dev census; names starting with 'air' skip the float check */
+  name?: string
 }) {
   return (
     <>
-      {prop.solid && <InstancedProps geometry={prop.solid} material={snow ? propMaterial() : propMaterialBare()} items={items} castShadow={castShadow} cull={cull} cell={cell} />}
-      {prop.glow && <InstancedProps geometry={prop.glow} material={glowMaterial()} items={items} receiveShadow={false} cull={cull} cell={cell} />}
+      {prop.solid && <InstancedProps name={name} geometry={prop.solid} material={snow ? propMaterial() : propMaterialBare()} items={items} castShadow={castShadow} cull={cull} cell={cell} />}
+      {prop.glow && <InstancedProps name={name && `${name}~glow`} geometry={prop.glow} material={glowMaterial()} items={items} receiveShadow={false} cull={cull} cell={cell} />}
     </>
   )
 }
 
 /** A single built prop as plain meshes (for one-off landmarks). */
-export function PropMesh({ prop, position = [0, 0, 0], rotation = [0, 0, 0], scale = 1, castShadow = true, snow = true }: { prop: Prop; position?: V3; rotation?: V3; scale?: number | V3; castShadow?: boolean; snow?: boolean }) {
+export function PropMesh({ prop, position = [0, 0, 0], rotation = [0, 0, 0], scale = 1, castShadow = true, snow = true, name }: { prop: Prop; position?: V3; rotation?: V3; scale?: number | V3; castShadow?: boolean; snow?: boolean; name?: string }) {
   return (
-    <group position={position} rotation={rotation} scale={scale}>
+    <group position={position} rotation={rotation} scale={scale} name={name}>
       {prop.solid && <mesh geometry={prop.solid} material={snow ? propMaterial() : propMaterialBare()} castShadow={castShadow} receiveShadow />}
       {prop.glow && <mesh geometry={prop.glow} material={glowMaterial()} />}
     </group>

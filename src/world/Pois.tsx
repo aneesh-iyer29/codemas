@@ -11,6 +11,7 @@ import { Rushmore } from './Rushmore'
 import { useGlowTexture } from './Sky'
 import { POI_BUILDS } from './places'
 import { Safe } from './Safe'
+import { shows } from '../lib/devflags'
 
 export const poiCenter = (p: Poi) => {
   const [x, z] = clockPos(p.hour)
@@ -111,13 +112,14 @@ export function Pois() {
   return (
     <group>
       {POIS.map((p, i) => {
+        if (!shows(p.hour)) return null
         const c = centers[i]
         const discovered = visited.includes(p.id)
         const yaw = faceTreeYaw(p.hour)
         if (p.id === 'rushmore') {
           const [rx, rz] = clockPos(p.hour, POI_RING + 18)
           return (
-            <group key={p.id}>
+            <group key={p.id} name="poi-rushmore">
               <Safe name="POI rushmore">
                 <Rushmore position={[rx, groundHeight(rx, rz) - 0.5, rz]} yaw={yaw} />
               </Safe>
@@ -130,7 +132,7 @@ export function Pois() {
         const Build = POI_BUILDS[p.id]?.Component
         if (Build) {
           return (
-            <group key={p.id}>
+            <group key={p.id} name={`poi-${p.id}`}>
               <group position={c} rotation={[0, yaw, 0]}>
                 <Safe name={`POI ${p.id}`}>
                   <Build />

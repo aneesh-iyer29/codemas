@@ -6,6 +6,7 @@ import { CLEARING_RADIUS, PLAY_RADIUS } from '../lib/config'
 import { BIOMES } from './sectors/biomes'
 import { snow } from './sectors/biomes/util'
 import { snowNormal } from './textures'
+import { SHOT } from '../lib/devflags'
 
 const SIZE = 2 * (PLAY_RADIUS + 320)
 const SEG = 440
@@ -93,7 +94,7 @@ export function Ground() {
     <>
       <mesh geometry={geometry} material={material} receiveShadow />
       <RigidBody type="fixed" colliders={false}>
-        <TrimeshCollider args={[vertices, indices]} />
+        {!SHOT && <TrimeshCollider args={[vertices, indices]} />}
         {walls.map((w, i) => (
           <CuboidCollider key={i} args={[1, 40, (2 * Math.PI * (PLAY_RADIUS + 34)) / 120 / 2 + 0.5]} position={w.pos} rotation={w.rot} />
         ))}

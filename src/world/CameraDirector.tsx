@@ -98,16 +98,20 @@ export function CameraDirector() {
       tmpObj.rotation.set(player.pitch, player.yaw, 0, 'YXZ')
     }
 
-    // dev: __codemas.cam = { pos: [x, y, z], look: [x, y, z] } pins the camera (for reviewing the world)
-    const devCam = import.meta.env.DEV ? (window as unknown as { __codemas?: { cam?: { pos: number[]; look: number[] } | null } }).__codemas?.cam : null
+    // dev: __codemas.cam = { pos: [x, y, z], look: [x, y, z], fov?, fog? } pins the camera (for reviewing the
+    // world); fog is a multiplier on the normal fog (the landing orbit uses 0.55)
+    const devCam = import.meta.env.DEV
+      ? (window as unknown as { __codemas?: { cam?: { pos: number[]; look: number[]; fov?: number; fog?: number } | null } }).__codemas?.cam
+      : null
     if (devCam) {
       tmpObj.position.set(devCam.pos[0], devCam.pos[1], devCam.pos[2])
       tmpObj.up.set(0, 1, 0)
       tmpObj.lookAt(devCam.look[0], devCam.look[1], devCam.look[2])
       cam.position.copy(tmpObj.position)
       cam.quaternion.copy(tmpObj.quaternion)
-      cam.fov = 60
+      cam.fov = devCam.fov ?? 60
       cam.updateProjectionMatrix()
+      if (fog) fog.density = FOG_DENSITY * (devCam.fog ?? 1)
       return
     }
 

@@ -28,6 +28,7 @@ import { Details } from './Details'
 import { Sectors } from './sectors'
 import { Center } from './Center'
 import { Safe } from './Safe'
+import { shows } from '../lib/devflags'
 import './dev'
 
 /**
@@ -40,7 +41,13 @@ function Sunlight() {
   useFrame(() => {
     const l = light.current!
     const st = useGame.getState()
-    const focus = st.phase === 'ready' && st.mode === 'play' ? player.pos : new THREE.Vector3(0, 10, 0)
+    // dev: a pinned review camera (__codemas.cam) gets shadows around whatever it looks at
+    const devCam = import.meta.env.DEV ? (window as unknown as { __codemas?: { cam?: { look: number[] } | null } }).__codemas?.cam : null
+    const focus = devCam
+      ? new THREE.Vector3(devCam.look[0], 0, devCam.look[2])
+      : st.phase === 'ready' && st.mode === 'play'
+        ? player.pos
+        : new THREE.Vector3(0, 10, 0)
     // snap to texel-sized steps to avoid shimmering edges
     const snap = 0.5
     const fx = Math.round(focus.x / snap) * snap
@@ -70,9 +77,9 @@ function Sunlight() {
 }
 
 function DevPhysicsHandle() {
-  const { world, rapier } = useRapier()
-  const { scene, gl } = useThree()
-  if (import.meta.env.DEV) Object.assign((window as unknown as { __codemas: object }).__codemas ?? {}, { world, rapier, scene, gl })
+  const { world, rapier, colliderStates } = useRapier()
+  const { scene, gl, camera } = useThree()
+  if (import.meta.env.DEV) Object.assign((window as unknown as { __codemas: object }).__codemas ?? {}, { world, rapier, colliderStates, scene, gl, camera })
   return null
 }
 
@@ -128,16 +135,28 @@ function Scene({ highQuality }: { highQuality: boolean }) {
         <ChristmasTree litFraction={litFraction} starLit={starLit} />
         <BranchPath grown={grown} growing={growing} />
         <Presents topReady={grown.size >= 11 && !growing} />
-        <Safe name="Spawn">
-          <Spawn />
-        </Safe>
+        {shows(6) && (
+          <group name="spawn">
+            <Safe name="Spawn">
+              <Spawn />
+            </Safe>
+          </group>
+        )}
         <HiddenGifts />
-        <Safe name="Center">
-          <Center />
-        </Safe>
-        <Safe name="Details">
-          <Details />
-        </Safe>
+        {shows('center') && (
+          <group name="center">
+            <Safe name="Center">
+              <Center />
+            </Safe>
+          </group>
+        )}
+        {shows('frontier') && (
+          <group name="frontier">
+            <Safe name="Details">
+              <Details />
+            </Safe>
+          </group>
+        )}
         <Sectors />
         <Pois />
         {phase === 'ready' && <Player />}

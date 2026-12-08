@@ -7,6 +7,7 @@ import { Loading } from './ui/Loading'
 import { useGame } from './lib/store'
 import { interactables, keys, player } from './lib/runtime'
 import { startAudio } from './lib/audio'
+import { SHOT } from './lib/devflags'
 
 if (import.meta.env.DEV) { const w = window as unknown as { __codemas?: object }; w.__codemas = { ...w.__codemas, player, interactables, useGame } }
 
@@ -78,6 +79,7 @@ export default function App() {
     }
   }, [])
 
+  if (SHOT) return <World />
   if (!desktop) return <DesktopOnly />
 
   return (
