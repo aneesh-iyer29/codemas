@@ -10,6 +10,7 @@ import { groundHeight } from './shape'
 import { Rushmore } from './Rushmore'
 import { useGlowTexture } from './Sky'
 import { POI_BUILDS } from './places'
+import { Safe } from './Safe'
 
 export const poiCenter = (p: Poi) => {
   const [x, z] = clockPos(p.hour)
@@ -117,7 +118,9 @@ export function Pois() {
           const [rx, rz] = clockPos(p.hour, POI_RING + 18)
           return (
             <group key={p.id}>
-              <Rushmore position={[rx, groundHeight(rx, rz) - 0.5, rz]} yaw={yaw} />
+              <Safe name="POI rushmore">
+                <Rushmore position={[rx, groundHeight(rx, rz) - 0.5, rz]} yaw={yaw} />
+              </Safe>
               <group position={c}>
                 <Marker discovered={discovered} />
               </group>
@@ -129,7 +132,9 @@ export function Pois() {
           return (
             <group key={p.id}>
               <group position={c} rotation={[0, yaw, 0]}>
-                <Build />
+                <Safe name={`POI ${p.id}`}>
+                  <Build />
+                </Safe>
               </group>
               <group position={c}>
                 <Marker discovered={discovered} />

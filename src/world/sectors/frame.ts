@@ -3,16 +3,17 @@
  * every other hour has a POI at radius POI_RING on the sector's centre line, and the whole wedge around it
  * is dressed in that POI's theme (its own climate, colours, plants and props).
  *
+ * Radii: tree clearing to 90, sectors 102 → 552, POIs at 330, hills rising from 560 up ~95 m by 730.
  * Sector `hour` spans angles (hour − 0.5)…(hour + 0.5) × 30°, measured clockwise from 12 o'clock (−Z).
  * Playable ground runs from SECTOR_INNER to SECTOR_OUTER; past that the hills rise and anything placed
  * there is backdrop (visible from the air and from far away, no colliders needed).
  */
-import { clockPos, POIS, POI_RING, SPAWN } from '../../lib/config'
+import { CLEARING_RADIUS, clockPos, PLAY_RADIUS, POIS, POI_RING, SPAWN } from '../../lib/config'
 import { groundHeight, pathMask } from '../shape'
 
-export const SECTOR_INNER = 56
-export const SECTOR_OUTER = 252
-export const BACKDROP_OUTER = 460
+export const SECTOR_INNER = CLEARING_RADIUS + 12 // 102
+export const SECTOR_OUTER = PLAY_RADIUS - 8 // 552
+export const BACKDROP_OUTER = PLAY_RADIUS + 300 // 860
 export const SECTOR_HALF = Math.PI / 12 // 15°
 
 /** Angle of a sector's centre line (radians, clockwise from −Z), as used by clockPos. */
@@ -45,7 +46,7 @@ export function sectorOffset(hour: number, x: number, z: number) {
   return d
 }
 
-const POI_XZ = POIS.map((p) => ({ id: p.id, xz: clockPos(p.hour, p.id === 'rushmore' ? POI_RING + 18 : POI_RING), r: p.id === 'rushmore' ? 60 : 50 }))
+const POI_XZ = POIS.map((p) => ({ id: p.id, xz: clockPos(p.hour, p.id === 'rushmore' ? POI_RING + 18 : POI_RING), r: p.id === 'rushmore' ? 80 : 66 }))
 
 /**
  * True where scatter shouldn't go: on a POI's pad, on a trodden path, in the spawn town or the tree
@@ -55,7 +56,7 @@ export function blocked(x: number, z: number, pad = 0) {
   const r = Math.hypot(x, z)
   if (r < SECTOR_INNER - 4 + pad) return true
   if (pathMask(x, z) > 0.25) return true
-  if (Math.hypot(x - SPAWN.x, z - SPAWN.z) < 55 + pad) return true
+  if (Math.hypot(x - SPAWN.x, z - SPAWN.z) < 80 + pad) return true
   for (const p of POI_XZ) if (Math.hypot(x - p.xz[0], z - p.xz[1]) < p.r + pad) return true
   return false
 }

@@ -1,5 +1,3 @@
-import { Details } from './Details'
-import { Sectors } from './sectors'
 import { Suspense, useMemo, useRef, useState } from 'react'
 import { Canvas, useFrame, useThree } from '@react-three/fiber'
 import { Environment, Lightformer, PerformanceMonitor } from '@react-three/drei'
@@ -26,6 +24,11 @@ import { Snow } from './Snow'
 import { Spawn } from './Spawn'
 import { HiddenGifts } from './HiddenGifts'
 import { ChristmasTree } from './Tree'
+import { Details } from './Details'
+import { Sectors } from './sectors'
+import { Center } from './Center'
+import { Safe } from './Safe'
+import './dev'
 
 /**
  * Low evening sun whose shadow box follows the player, so shadows stay crisp wherever you walk.
@@ -68,8 +71,8 @@ function Sunlight() {
 
 function DevPhysicsHandle() {
   const { world, rapier } = useRapier()
-  const { scene } = useThree()
-  if (import.meta.env.DEV) Object.assign((window as unknown as { __codemas: object }).__codemas ?? {}, { world, rapier, scene })
+  const { scene, gl } = useThree()
+  if (import.meta.env.DEV) Object.assign((window as unknown as { __codemas: object }).__codemas ?? {}, { world, rapier, scene, gl })
   return null
 }
 
@@ -125,9 +128,16 @@ function Scene({ highQuality }: { highQuality: boolean }) {
         <ChristmasTree litFraction={litFraction} starLit={starLit} />
         <BranchPath grown={grown} growing={growing} />
         <Presents topReady={grown.size >= 11 && !growing} />
-        <Spawn />
+        <Safe name="Spawn">
+          <Spawn />
+        </Safe>
         <HiddenGifts />
-        <Details />
+        <Safe name="Center">
+          <Center />
+        </Safe>
+        <Safe name="Details">
+          <Details />
+        </Safe>
         <Sectors />
         <Pois />
         {phase === 'ready' && <Player />}
@@ -159,7 +169,7 @@ export function World() {
       shadows
       dpr={dpr}
       gl={{ antialias: false, powerPreference: 'high-performance', stencil: false }}
-      camera={{ fov: 72, near: 0.1, far: 3000, position: [0, 30, 90] }}
+      camera={{ fov: 72, near: 0.1, far: 7000, position: [0, 30, 90] }}
       onCreated={({ gl }) => {
         gl.toneMapping = THREE.NoToneMapping // the ToneMapping effect does it after bloom
       }}
