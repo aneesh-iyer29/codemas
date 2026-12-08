@@ -9,6 +9,7 @@
  *   node scripts/shoot.mjs --part 7 --census --terrain --calls --views none   numbers only, no pictures
  *   node scripts/shoot.mjs --part center | frontier       the clearing, or the hills and backdrop
  *
+ * --spots puts a magenta gift-sized marker on each of the POI's hiding spots and photographs it from 6 m.
  * Other flags: --with 6,8 (also render these parts), --out <dir>, --size 1280x720, --hour <h> (for --cam on
  * center/frontier), --base http://localhost:5199, --timeout 180 (s), --keep (leave the browser running).
  *
@@ -269,6 +270,20 @@ async function main() {
     } catch (e) {
       shots.push(`${v.label}: FAILED ${e.message}`)
     }
+  }
+  if (flag('spots') && isSector) {
+    // a magenta gift-sized marker on every hiding spot of this part's POI, each framed from 6 m toward the tree
+    const spots = await evaluate(`window.__codemas.markSpots(${hour})`)
+    fs.mkdirSync(OUT, { recursive: true })
+    for (const s of spots ?? []) {
+      await evaluate(`window.__codemas.view(null, ${JSON.stringify(s.cam)})`)
+      await evaluate('window.__codemas.frames(14)')
+      const shot = await send('Page.captureScreenshot', { format: 'jpeg', quality: 82 })
+      const file = path.join(OUT, `spot-${s.id}.jpg`)
+      fs.writeFileSync(file, Buffer.from(shot.data, 'base64'))
+      shots.push(`${file}   hiding spot "${s.id}" (${s.label}) at ${s.pos.map((n) => n.toFixed(1)).join(',')}`)
+    }
+    if (!spots?.length) shots.push('no hiding spots found for this part')
   }
   if (shots.length) console.log(`\nSHOTS\n${shots.join('\n')}`)
 

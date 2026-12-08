@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef } from 'react'
 import { useFrame } from '@react-three/fiber'
 import * as THREE from 'three'
-import { faceTreeYaw, poiById, SPAWN } from '../lib/config'
+import { faceTreeYaw, poiById, POIS, SPAWN } from '../lib/config'
 import { flight, player, registerInteractable } from '../lib/runtime'
 import { useGame } from '../lib/store'
 import type { HideSpot } from '../lib/types'
@@ -204,15 +204,43 @@ export function HiddenGifts() {
   )
 }
 
-// dev: __codemas.spot('lake', 'hut-bench') → world position of a hiding spot; __codemas.poi('lake') → POI centre/yaw
+// dev: __codemas.spot('lake', 'hut-bench') → world position of a hiding spot; __codemas.poi('lake') → POI centre/yaw;
+// __codemas.markSpots('lake' | hour) → gift-sized magenta markers on every spot, plus a camera framing each
 if (import.meta.env.DEV && typeof window !== 'undefined') {
-  const w = window as unknown as { __codemas?: Record<string, unknown> }
+  const w = window as unknown as { __codemas?: Record<string, unknown> & { scene?: THREE.Scene } }
+  let markers: THREE.Group | null = null
   w.__codemas = {
     ...w.__codemas,
     spot: (poi: string, spot?: string) => hideWorld({ poi, spot }),
     poi: (id: string) => {
       const p = poiById(id)!
       return { c: poiCenter(p), yaw: faceTreeYaw(p.hour) }
+    },
+    markSpots: (which: string | number) => {
+      const p = typeof which === 'number' || /^\d+$/.test(String(which)) ? POIS.find((q) => q.hour === Number(which)) : poiById(String(which))
+      const scene = w.__codemas?.scene
+      if (!p || !scene) return []
+      if (markers) scene.remove(markers)
+      markers = new THREE.Group()
+      markers.name = 'air-spot-markers'
+      const box = new THREE.BoxGeometry(0.75, 0.75, 0.75).translate(0, 0.375, 0)
+      const beam = new THREE.CylinderGeometry(0.05, 0.05, 6, 6).translate(0, 3.75, 0)
+      const mat = new THREE.MeshBasicMaterial({ color: '#ff2bd6' })
+      const beamMat = new THREE.MeshBasicMaterial({ color: '#ff2bd6', transparent: true, opacity: 0.45 })
+      const yaw = faceTreeYaw(p.hour)
+      const toward = new THREE.Vector3(Math.sin(yaw), 0, Math.cos(yaw))
+      const out = (POI_BUILDS[p.id]?.spots ?? []).map((s) => {
+        const { pos } = hideWorld({ poi: p.id, spot: s.id })
+        const m = new THREE.Mesh(box, mat)
+        m.position.copy(pos)
+        const b = new THREE.Mesh(beam, beamMat)
+        b.position.copy(pos)
+        markers!.add(m, b)
+        const cam = pos.clone().addScaledVector(toward, 6).add(new THREE.Vector3(0, 2.2, 0))
+        return { id: s.id, label: s.label, pos: pos.toArray(), cam: { pos: cam.toArray(), look: pos.clone().add(new THREE.Vector3(0, 0.4, 0)).toArray(), fov: 70 } }
+      })
+      scene.add(markers)
+      return out
     },
   }
 }
