@@ -106,7 +106,7 @@ export function MapView() {
             <div className="map-label lg lg-thick lg-capsule tree">The Tree</div>
           </Html>
           <Html position={[SPAWN.x, 72, SPAWN.z + 6]} center zIndexRange={[20, 10]}>
-            <div className="map-label lg lg-thick lg-capsule known">
+            <div className="map-label lg lg-thick lg-capsule known below">
               <span className="map-hour">6</span>Spawn
             </div>
           </Html>
@@ -119,7 +119,7 @@ export function MapView() {
             <Html center zIndexRange={[30, 20]}>
               <div className="map-me" ref={meRef}>
                 <svg viewBox="0 0 24 24" width="26" height="26">
-                  <path d="M12 2 L20 21 L12 16 L4 21 Z" fill="#f4c56a" stroke="rgb(0 0 0 / 0.72)" strokeWidth="1.6" strokeLinejoin="round" />
+                  <path d="M12 2 L20 21 L12 16 L4 21 Z" fill="#0a84ff" stroke="#fff" strokeWidth="2" strokeLinejoin="round" />
                 </svg>
               </div>
             </Html>

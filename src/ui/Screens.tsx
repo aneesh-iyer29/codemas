@@ -22,7 +22,7 @@ export function Landing() {
         <TitleBlock />
         {next && (
           <p className="landing-count">
-            Day {next.day} unwraps in <span className="mono">{formatCountdown(next.at.getTime() - date.getTime())}</span>
+            Day {next.day} unwraps in <span className="tnum">{formatCountdown(next.at.getTime() - date.getTime())}</span>
           </p>
         )}
         {backend.mode === 'local' ? (
@@ -82,7 +82,7 @@ export function Landing() {
 function TitleBlock() {
   return (
     <div className="title-block">
-      <h1>Codemas</h1>
+      <h1 className="display">Codemas</h1>
       <p>Twelve Days of Codebusters</p>
     </div>
   )
@@ -92,7 +92,9 @@ export function Onboarding() {
   return (
     <div className="onboarding">
       <main className="onboarding-card lg lg-thick lg-sheen lg-lens lg-window" aria-labelledby="onboarding-title">
-        <h1 id="onboarding-title">Make your codebuster</h1>
+        <h1 id="onboarding-title" className="display">
+          Make your codebuster
+        </h1>
         <div className="onboarding-body">
           <ProfileForm submitLabel="Enter the world" />
         </div>
