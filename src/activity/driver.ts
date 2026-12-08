@@ -27,7 +27,7 @@ import {
   type QueuedEnter,
   type Running,
 } from './store'
-import { queueTeleport, runTransition, takeTeleport, teleportQueued, veilClosing, veilOpaque, type QueuedTeleport } from './transitions'
+import { queueTeleport, runTransition, takeTeleport, teleportLanded, teleportQueued, veilClosing, veilOpaque, type QueuedTeleport } from './transitions'
 import type { ActPresence, ActivityCtx, ActivityDef, ActivityInput, CameraOut, ExitReason, MotorFrame, PoseOut } from './types'
 
 /** What the tick left for Player to do this frame. */
@@ -346,6 +346,7 @@ function applyTeleport(h: PhysicsHandle, q: QueuedTeleport) {
   pose.yaw = player.yaw
   pose.pitch = player.pitch
   if (q.snap) requestCameraSnap()
+  teleportLanded(q)
 }
 
 function applyPose(r: Running) {
@@ -405,6 +406,7 @@ function applyMotor(r: Running, h: PhysicsHandle | null, dt: number, skipped: bo
     player.speed = 0
     player.moving = false
   }
+  bodyEye.copy(player.pos)
   if (motor.eye) player.pos.copy(motor.eye)
 }
 
@@ -476,6 +478,7 @@ export function activityTick(dt: number): number {
     // paused: hold the body where it is
     const t = h.body.translation()
     player.pos.set(t.x, t.y - CENTER_UP + EYE, t.z)
+    bodyEye.copy(player.pos)
     if (motor.eye) player.pos.copy(motor.eye)
   }
   return TICK_ACTIVITY
@@ -513,7 +516,7 @@ export function activityLate(cam: THREE.PerspectiveCamera) {
   }
 }
 
-/** Fills the presence `act` at send time (§2.9). Returns false with no activity running. */
+/** Fills the presence `act` (§2.9); presence polls it up to 20 times a second. Returns false with no activity running. */
 export function activityPresence(out: ActPresence): boolean {
   const r = lifecycle.running()
   if (!r) return false
@@ -521,12 +524,34 @@ export function activityPresence(out: ActPresence): boolean {
   out.ph = out.s = out.t0 = undefined
   out.o = undefined
   out.n = undefined
-  if (r.mod.presence) safe(() => r.mod.presence!(out), 'presence')
+  if (r.mod.presence) {
+    try {
+      r.mod.presence(out)
+    } catch (e) {
+      // once per run: presence is polled often
+      if (presenceThrew !== r.token) console.error(`[codemas] activity ${r.def.id} presence threw`, e)
+      presenceThrew = r.token
+    }
+  }
   return true
 }
+let presenceThrew = -1
 
 /** The body pose of the running activity (pose mode), for presence and the local avatar (F2). */
 export function activityPose(): Readonly<PoseOut> | null {
   const r = lifecycle.running()
   return r && r.def.movement === 'pose' ? pose : null
+}
+
+/** The body's eye point before a motor activity's custom eye replaces `player.pos`. */
+const bodyEye = new THREE.Vector3()
+/**
+ * Where this player's avatar stands, in the eye convention (avatar root + 1.6): the pose in pose mode, the body in
+ * motor mode (a custom `eye` doesn't move the avatar), else `player.pos`. For presence and the local avatar.
+ */
+export function avatarEye(out: THREE.Vector3): THREE.Vector3 {
+  const r = lifecycle.running()
+  if (r && r.def.movement === 'pose') return out.copy(pose.pos)
+  if (r && motor.eye) return out.copy(bodyEye)
+  return out.copy(player.pos)
 }

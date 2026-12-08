@@ -17,6 +17,7 @@ import { MapView } from './MapView'
 import { Pois } from './Pois'
 import { Player } from './Player'
 import { Multiplayer } from './Players'
+import { LocalAvatar } from './LocalAvatar'
 import { Presents } from './Presents'
 import { FOG_DENSITY, HAZE, Sky, SUN_DIR } from './Sky'
 import { Mountains } from './Mountains'
@@ -222,6 +223,7 @@ function Scene({ tier, lowAtLoad }: { tier: Quality; lowAtLoad: boolean }) {
         <DevPhysicsHandle />
       </Physics>
       {phase === 'ready' && <Multiplayer />}
+      {phase === 'ready' && <LocalAvatar />}
 
       <CameraDirector />
       <ReadySignal />

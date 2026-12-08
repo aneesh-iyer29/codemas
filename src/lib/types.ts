@@ -1,3 +1,5 @@
+import type { ActPresence } from '../activity/types'
+
 export type HatStyle = 'beanie' | 'santa' | 'earmuffs'
 
 export type Avatar = {
@@ -53,20 +55,47 @@ export type LeaderRow = {
 
 export type Progress = { solves: number; solvers: number; players: number }
 
-/** What other players see of you, sent a few times a second. */
+/**
+ * What other players see of you (FEATURES.md §2.9). The backend encodes it for the wire (centimetres, 0.01 rad, absent
+ * fields omitted) and decodes, clamps and validates what arrives. `username` and `avatar` never travel in packets:
+ * the receiving backend fills them from its roster (Supabase: presence metadata and `profile_names`; local: hellos).
+ */
 export type PlayerState = {
   id: string
   username: string
   avatar: Avatar
+  /** The avatar root + 1.6 m (the `player.pos` convention). */
   p: [number, number, number]
   yaw: number
+  /** Derived from `vel` on receive. */
   moving: boolean
+  /** Sender's clock, ms (`worldNow()` from F3). */
   t: number
+  pitch?: number
+  act?: ActPresence | null
+  /** m/s, for dead reckoning. */
+  vel?: [number, number, number]
+  /** Increments on teleports: remotes snap instead of lerping. */
+  tp?: number
+  /** Springs "toasty": whole seconds left (0–255), never a timestamp. */
+  warm?: number
+  /** One-shot effects (the castle peak). */
+  fx?: { k: string; t0: number } | null
 }
 
 export type WorldLink = {
+  /** Dropped until the link is joined (Supabase: the channel is subscribed), so nothing falls back to REST. */
   send(state: PlayerState): void
   leave(): void
+  /**
+   * A new username or avatar, said once: Supabase re-tracks the channel's presence metadata, local mode sends a hello.
+   * The link stays joined (the user id never changes on a link).
+   */
+  setMe(me: { username: string; avatar: Avatar }): void
+  /** An activity event (≤ 1 KB JSON) to everyone else: Supabase broadcast `'act'`, local `{type: 'act', n, p, f}`. */
+  emit(name: string, payload: unknown): void
+  /** Validated activity events from others. Returns the unsubscribe. */
+  onEvent(cb: (name: string, payload: unknown, from: string) => void): () => void
 }
 
 export interface Backend {

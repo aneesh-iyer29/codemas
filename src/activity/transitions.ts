@@ -63,20 +63,26 @@ export async function runTransition(spec: TransitionSpec): Promise<void> {
 }
 
 // ---- queued teleports -------------------------------------------------------------------------------------------
-export type QueuedTeleport = { feet: THREE.Vector3; yaw: number; pitch: number | null; snap: boolean }
+export type QueuedTeleport = { feet: THREE.Vector3; yaw: number; pitch: number | null; snap: boolean; bumpTp: boolean }
 let queued: QueuedTeleport | null = null
 let tp = 0
 
 /** @internal Queue a body move to these feet, applied at the top of the next tick. The latest queued move wins. */
 export function queueTeleport(feet: THREE.Vector3, yaw: number, pitch: number | null, snap: boolean, bumpTp = true) {
-  queued = { feet: feet.clone(), yaw, pitch, snap }
-  if (bumpTp) tp++
+  queued = { feet: feet.clone(), yaw, pitch, snap, bumpTp }
 }
 /** @internal driver */
 export function takeTeleport(): QueuedTeleport | null {
   const q = queued
   queued = null
   return q
+}
+/**
+ * @internal driver, as a taken move lands: bumps presence `tp` then, never at queue time, so no packet pairs the new
+ * `tp` with the old position (remotes would snap in place and then glide to the new spot).
+ */
+export function teleportLanded(q: QueuedTeleport) {
+  if (q.bumpTp) tp++
 }
 /** @internal driver: whether a teleport is already queued (an exit's own move then yields to it). */
 export function teleportQueued(): boolean {

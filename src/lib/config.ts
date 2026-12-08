@@ -83,6 +83,14 @@ export const CHRISTMAS = releaseAt(12) // the star lights up when Day 12 drops
 
 export const REFERENCE_PDF = '/codebusters-reference.pdf'
 
+/**
+ * Presence messages a second the whole project may use (FEATURES.md §2.9, addendum 15). Supabase Pro allows 500 a
+ * second as a rolling one-minute average and counts every broadcast once per sender plus once per receiver, so one
+ * `world` channel costs about N × Σ(send rates) for N players. Each client slows its own sends to keep its estimate
+ * of that total under this number: idle and seated players first, then movers. Retune at go-live.
+ */
+export const PRESENCE_BUDGET = 350
+
 // Before Day 1 the spawn plaza is fenced in. The fence only blocks people when VITE_LOCK_SPAWN=1 is set in
 // production (leave it unset while testing), or add ?lock=1 to the URL to preview the locked gate.
 export const LAUNCH = releaseAt(1)

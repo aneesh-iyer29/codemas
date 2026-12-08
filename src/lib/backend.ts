@@ -2,10 +2,12 @@ import { createClient, type SupabaseClient } from '@supabase/supabase-js'
 import { now, setNow } from './clock'
 import { releaseAt, DAYS } from './config'
 import type {
-  AuthUser, Avatar, Backend, HideSpot, LeaderRow, PlayerState, Profile, Progress, QuestionMeta, Solve,
+  AuthUser, Avatar, Backend, HatStyle, HideSpot, LeaderRow, PlayerState, Profile, Progress, QuestionMeta, Solve,
   SubmitResult, WorldLink,
 } from './types'
 import { DEFAULT_AVATAR } from './types'
+import type { ActPresence } from '../activity/types'
+import { isActivityId } from '../activity/registry'
 
 const SUPABASE_URL = import.meta.env.VITE_SUPABASE_URL as string | undefined
 const SUPABASE_ANON_KEY = import.meta.env.VITE_SUPABASE_ANON_KEY as string | undefined
@@ -35,11 +37,337 @@ function friendlyError(e: { message?: string; code?: string } | null): Error {
 }
 
 // ---------------------------------------------------------------------------------------------------------
+// The presence wire (FEATURES.md §2.9). Both backends send the same compact packets and run the same checks on
+// what arrives: every field clamped and validated, unknown activity ids dropped, each sender held to 12 messages a
+// second (a flood is ignored for 10 s). Usernames and avatars never ride in packets; each backend keeps a roster.
+// ---------------------------------------------------------------------------------------------------------
+/** A packet: position in cm, yaw and pitch in 0.01 rad, `v` in 0.1 m/s, `t` in ms. Absent fields are omitted. */
+export type WireState = {
+  i: string
+  p: [number, number, number]
+  y: number
+  h?: number
+  v?: [number, number, number]
+  a?: ActPresence
+  tp?: number
+  w?: number
+  f?: { k: string; t0: number }
+  t: number
+}
+
+/** Sender ids: user ids (uuid), local tab ids (`local-name:abcd1234`). Bots and ghosts never come off the wire. */
+const ID_RE = /^[A-Za-z0-9][A-Za-z0-9:_-]{0,47}$/
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+const KEY_RE = /^[A-Za-z0-9][A-Za-z0-9:_.-]{0,31}$/
+const HEX_RE = /^#[0-9a-f]{6}$/i
+const HATS: readonly HatStyle[] = ['beanie', 'santa', 'earmuffs']
+/** Largest activity event payload, as JSON. */
+export const EVENT_MAX_BYTES = 1024
+/** The flood gate, per sender: bursts of up to RATE_BURST pass (jitter, a tab waking up), then RATE_MAX a second. */
+const RATE_MAX = 12
+const RATE_BURST = 30
+/** A sender still being dropped a second on (MUTE_DROPS drops inside MUTE_WINDOW_MS: a flood, not a backlog) is ignored for MUTE_MS. */
+const MUTE_DROPS = 36
+const MUTE_WINDOW_MS = 3000
+const MUTE_MS = 10_000
+
+const isObj = (x: unknown): x is Record<string, unknown> => typeof x === 'object' && x !== null && !Array.isArray(x)
+const finite = (x: unknown): x is number => typeof x === 'number' && Number.isFinite(x)
+const clampN = (v: number, lo: number, hi: number) => (v < lo ? lo : v > hi ? hi : v)
+const r3 = (v: number) => Math.round(v * 1000) / 1000
+const wrapAngle = (a: number) => Math.atan2(Math.sin(a), Math.cos(a))
+const okId = (x: unknown): x is string => typeof x === 'string' && ID_RE.test(x) && !/^(bot|ghost):/.test(x)
+const okKey = (x: unknown): x is string => typeof x === 'string' && KEY_RE.test(x)
+
+/** A username for a name tag: trimmed, no control characters, at most 32 characters. */
+function cleanName(x: unknown): string {
+  // eslint-disable-next-line no-control-regex
+  return typeof x === 'string' ? x.replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]/g, '').trim().slice(0, 32) : ''
+}
+/** An avatar from presence metadata or a hello: hex colours and a known hat style, each falling back to the default. */
+function cleanAvatar(x: unknown): Avatar {
+  const a = isObj(x) ? x : {}
+  const col = (k: 'coat' | 'hat' | 'scarf' | 'skin') => (typeof a[k] === 'string' && HEX_RE.test(a[k] as string) ? (a[k] as string) : DEFAULT_AVATAR[k])
+  const hatStyle = HATS.includes(a.hatStyle as HatStyle) ? (a.hatStyle as HatStyle) : DEFAULT_AVATAR.hatStyle
+  return { coat: col('coat'), hat: col('hat'), scarf: col('scarf'), skin: col('skin'), hatStyle }
+}
+const sameAvatar = (a: Avatar, b: Avatar) =>
+  a === b || (a.coat === b.coat && a.hat === b.hat && a.scarf === b.scarf && a.skin === b.skin && a.hatStyle === b.hatStyle)
+
+/** Whether `o` passes the receivers' check: an id (a user id is 36 characters), 40 characters at most. */
+const okOwner = (x: unknown): x is string => typeof x === 'string' && x.length <= 40 && ID_RE.test(x)
+/** Sender-side slips (an `act.o` or `fx.k` receivers would reject), each warned about once. */
+const slips = new Set<string>()
+function slip(what: string, value: unknown) {
+  const key = `${what}:${String(value).slice(0, 48)}`
+  if (slips.has(key)) return
+  slips.add(key)
+  console.warn(`[codemas] presence: ${what} ${JSON.stringify(value)} isn't sent (receivers would reject it)`)
+}
+
+function packAct(a: ActPresence): ActPresence {
+  const o: ActPresence = { k: a.k }
+  if (finite(a.ph)) o.ph = r3(a.ph)
+  if (finite(a.s)) o.s = r3(a.s)
+  if (a.o !== undefined) {
+    if (okOwner(a.o)) o.o = a.o
+    else slip('act.o', a.o)
+  }
+  if (a.n && a.n.length) o.n = a.n.slice(0, 8).map((v) => (finite(v) ? r3(v) : 0))
+  if (finite(a.t0)) o.t0 = Math.round(a.t0)
+  return o
+}
+
+/** PlayerState → packet. `username`, `avatar` and `moving` stay home. */
+export function encodeState(s: PlayerState): WireState {
+  const w: WireState = {
+    i: s.id,
+    p: [Math.round(s.p[0] * 100), Math.round(s.p[1] * 100), Math.round(s.p[2] * 100)],
+    y: Math.round(wrapAngle(s.yaw) * 100),
+    t: Math.round(s.t),
+  }
+  const h = s.pitch ? Math.round(s.pitch * 100) : 0
+  if (h) w.h = h
+  if (s.vel) {
+    const v: [number, number, number] = [Math.round(s.vel[0] * 10), Math.round(s.vel[1] * 10), Math.round(s.vel[2] * 10)]
+    if (v[0] || v[1] || v[2]) w.v = v
+  }
+  if (s.act) w.a = packAct(s.act)
+  if (s.tp) w.tp = s.tp
+  const warm = s.warm ? Math.round(clampN(s.warm, 0, 255)) : 0
+  if (warm) w.w = warm
+  if (s.fx) {
+    if (okKey(s.fx.k) && finite(s.fx.t0)) w.f = { k: s.fx.k, t0: Math.round(s.fx.t0) }
+    else slip('fx.k', s.fx.k)
+  }
+  return w
+}
+
+/** A received `act`, or null when it isn't one this build can show (an unknown id, a malformed field). */
+function readAct(x: unknown): ActPresence | null {
+  if (!isObj(x) || !isActivityId(x.k)) return null
+  const a: ActPresence = { k: x.k }
+  if (x.ph !== undefined) {
+    if (!finite(x.ph)) return null
+    a.ph = clampN(x.ph, -1e6, 1e6)
+  }
+  if (x.s !== undefined) {
+    if (!finite(x.s)) return null
+    a.s = clampN(x.s, -1e6, 1e6)
+  }
+  if (x.o !== undefined) {
+    // the one longer string: an owner's user id (a uuid is 36 characters)
+    if (!okOwner(x.o)) return null
+    a.o = x.o
+  }
+  if (x.n !== undefined) {
+    if (!Array.isArray(x.n) || x.n.length > 8 || !x.n.every(finite)) return null
+    a.n = (x.n as number[]).map((v) => clampN(v, -1e6, 1e6))
+  }
+  if (x.t0 !== undefined) {
+    if (!finite(x.t0)) return null
+    a.t0 = x.t0
+  }
+  return a
+}
+
+type RosterEntry = { username: string; avatar: Avatar }
+
+/**
+ * Packet → PlayerState, clamped and validated, with the name and avatar from the roster. Null when the packet
+ * isn't one (wrong shape, non-finite numbers, a bad id).
+ */
+export function decodeState(raw: unknown, roster: (id: string) => RosterEntry | undefined): PlayerState | null {
+  if (!isObj(raw)) return null
+  const { i, p, y, h, v, a, tp, w, f, t } = raw
+  if (!okId(i) || !finite(y) || !finite(t)) return null
+  if (!Array.isArray(p) || p.length !== 3 || !p.every(finite)) return null
+  const pos: [number, number, number] = [clampN(p[0] / 100, -900, 900), clampN(p[1] / 100, -450, 400), clampN(p[2] / 100, -900, 900)]
+  let vel: [number, number, number] | undefined
+  if (v !== undefined) {
+    if (!Array.isArray(v) || v.length !== 3 || !v.every(finite)) return null
+    vel = [clampN(v[0] / 10, -80, 80), clampN(v[1] / 10, -80, 80), clampN(v[2] / 10, -80, 80)]
+  }
+  if (h !== undefined && !finite(h)) return null
+  if (tp !== undefined && !finite(tp)) return null
+  if (w !== undefined && !finite(w)) return null
+  // a bad effect drops only itself: the position still counts
+  const fx: PlayerState['fx'] = isObj(f) && okKey(f.k) && finite(f.t0) ? { k: f.k, t0: f.t0 } : null
+  const who = roster(i)
+  const st: PlayerState = {
+    id: i,
+    username: who?.username ?? '',
+    avatar: who?.avatar ?? DEFAULT_AVATAR,
+    p: pos,
+    yaw: wrapAngle(y / 100),
+    moving: !!vel && Math.hypot(vel[0], vel[2]) > 0.5,
+    t,
+    act: a === undefined ? null : readAct(a),
+    fx,
+  }
+  if (h !== undefined) st.pitch = clampN(h / 100, -1.6, 1.6)
+  if (vel) st.vel = vel
+  if (tp !== undefined) st.tp = Math.max(0, Math.floor(tp))
+  if (w !== undefined) st.warm = Math.round(clampN(w, 0, 255))
+  return st
+}
+
+/** An activity event as it arrives: `{n, p, f}`, the name and sender checked and the payload at most 1 KB. */
+function readEvent(raw: unknown): { n: string; p: unknown; f: string } | null {
+  if (!isObj(raw) || !okKey(raw.n) || !okId(raw.f)) return null
+  let size = 0
+  try {
+    size = JSON.stringify(raw.p ?? null).length
+  } catch {
+    return null
+  }
+  return size <= EVENT_MAX_BYTES ? { n: raw.n, p: raw.p ?? null, f: raw.f } : null
+}
+
+/**
+ * The flood gate (FEATURES.md §2.9): true while `id` stays at 12 messages a second or under, with bursts of up to 30
+ * let through so a jittery link or a backlog after a stall never mutes anyone. A sender that keeps flooding (36 drops
+ * inside 3 s, spread over a second or more) is ignored for 10 s.
+ */
+function rateGate() {
+  const seen = new Map<string, { tokens: number; at: number; drops: number; dropsAt: number; mute: number; last: number }>()
+  let swept = 0
+  const gate = (id: string, now: number): boolean => {
+    if (now - swept > 60_000) {
+      swept = now
+      seen.forEach((s, k) => {
+        if (now - s.last > 60_000 && now > s.mute) seen.delete(k)
+      })
+    }
+    let s = seen.get(id)
+    if (!s) seen.set(id, (s = { tokens: RATE_BURST, at: now, drops: 0, dropsAt: now, mute: 0, last: now }))
+    s.last = now
+    if (now < s.mute) return false
+    s.tokens = Math.min(RATE_BURST, s.tokens + ((now - s.at) / 1000) * RATE_MAX)
+    s.at = now
+    if (s.tokens >= 1) {
+      s.tokens -= 1
+      return true
+    }
+    if (!s.drops || now - s.dropsAt > MUTE_WINDOW_MS) {
+      s.drops = 0
+      s.dropsAt = now
+    }
+    if (++s.drops >= MUTE_DROPS && now - s.dropsAt >= 1000) {
+      s.mute = now + MUTE_MS
+      s.drops = 0
+    }
+    return false
+  }
+  gate.forget = (id: string) => seen.delete(id)
+  return gate
+}
+
+/** Event listeners for one link. */
+function eventHub() {
+  const subs = new Set<(name: string, payload: unknown, from: string) => void>()
+  return {
+    on(cb: (name: string, payload: unknown, from: string) => void) {
+      subs.add(cb)
+      return () => {
+        subs.delete(cb)
+      }
+    },
+    fire(name: string, payload: unknown, from: string) {
+      subs.forEach((cb) => {
+        try {
+          cb(name, payload, from)
+        } catch (e) {
+          console.error('[codemas] activity event handler threw', e)
+        }
+      })
+    },
+  }
+}
+
+/** Whether a payload fits an activity event (≤ 1 KB of JSON). */
+function eventFits(payload: unknown): boolean {
+  try {
+    return JSON.stringify(payload ?? null).length <= EVENT_MAX_BYTES
+  } catch {
+    return false
+  }
+}
+
+// ---------------------------------------------------------------------------------------------------------
 // Supabase (production)
 // ---------------------------------------------------------------------------------------------------------
+/**
+ * The id → username cache for name tags in Supabase mode, filled by the `profile_names(p_ids uuid[])` RPC (0002):
+ * names that passed the username checks, never what a packet says. Unknown ids are batched (64 a call, about once a
+ * second); ids in a failed call wait 30 s before they're asked for again.
+ */
+function profileNames(sb: SupabaseClient) {
+  const names = new Map<string, string>()
+  const wanted = new Set<string>()
+  const asked = new Set<string>()
+  const retries = new Set<ReturnType<typeof setTimeout>>()
+  let timer: ReturnType<typeof setTimeout> | null = null
+  let stopped = false
+  const failed = (ids: string[]) => {
+    // they stay asked (so packets don't re-queue them) until the retry (0002 may not be applied yet)
+    const t = setTimeout(() => {
+      retries.delete(t)
+      ids.forEach((id) => {
+        asked.delete(id)
+        want(id)
+      })
+    }, 30_000)
+    retries.add(t)
+  }
+  const flush = () => {
+    timer = null
+    if (stopped) return
+    const ids = [...wanted].slice(0, 64)
+    if (!ids.length) return
+    ids.forEach((id) => {
+      wanted.delete(id)
+      asked.add(id)
+    })
+    void Promise.resolve(sb.rpc('profile_names', { p_ids: ids })).then(
+      ({ data, error }) => {
+        if (stopped) return
+        if (error) return failed(ids)
+        for (const row of (data ?? []) as { id?: unknown; username?: unknown }[]) {
+          if (typeof row.id === 'string') names.set(row.id, cleanName(row.username))
+        }
+        if (wanted.size && !timer) timer = setTimeout(flush, 1000)
+      },
+      () => {
+        if (!stopped) failed(ids)
+      },
+    )
+  }
+  const want = (id: string) => {
+    if (stopped || names.has(id) || asked.has(id) || wanted.has(id) || !UUID_RE.test(id)) return
+    wanted.add(id)
+    if (!timer) timer = setTimeout(flush, 250)
+  }
+  return {
+    get: (id: string) => names.get(id),
+    want,
+    stop() {
+      stopped = true
+      if (timer) clearTimeout(timer)
+      retries.forEach(clearTimeout)
+      retries.clear()
+    },
+  }
+}
+
 function supabaseBackend(sb: SupabaseClient): Backend {
   const toUser = (u: { id: string; email?: string; user_metadata?: Record<string, unknown> } | null | undefined): AuthUser | null =>
     u ? { id: u.id, email: u.email, name: (u.user_metadata?.full_name as string) ?? (u.user_metadata?.name as string) } : null
+  /**
+   * The last world channel's removal. `sb.channel('world')` hands back a channel that is still closing, so a new join
+   * waits for the old one to finish leaving.
+   */
+  let leaving: Promise<unknown> = Promise.resolve()
 
   return {
     mode: 'supabase',
@@ -130,18 +458,88 @@ function supabaseBackend(sb: SupabaseClient): Backend {
       return data as Progress
     },
     joinWorld(me, onState, onLeave) {
-      const ch = sb.channel('world', { config: { broadcast: { self: false }, presence: { key: me.id } } })
-      ch.on('broadcast', { event: 'pos' }, ({ payload }) => onState(payload as PlayerState))
-      ch.on('presence', { event: 'leave' }, ({ key }) => onLeave(key))
-      ch.subscribe((status) => {
-        if (status === 'SUBSCRIBED') void ch.track({ username: me.username })
-      })
+      const gate = rateGate()
+      const hub = eventHub()
+      /** Who's in the channel's presence: packets and events count only from them (a rotating fake id gets nowhere). */
+      const members = new Set<string>()
+      /** Avatars from presence metadata; names only from profile_names, never from what a client says. */
+      const avatars = new Map<string, Avatar>()
+      const names = profileNames(sb)
+      const roster = (id: string): RosterEntry | undefined => {
+        const avatar = avatars.get(id)
+        const username = names.get(id)
+        return avatar || username ? { username: username ?? '', avatar: avatar ?? DEFAULT_AVATAR } : undefined
+      }
+      const from = (id: unknown): id is string => okId(id) && id !== me.id && members.has(id)
+      let meta = { username: me.username, avatar: me.avatar }
+      let ch: ReturnType<SupabaseClient['channel']> | null = null
+      /** Subscribed: sends go over the socket. Before that (and after a drop) they're skipped, never sent over REST. */
+      let joined = false
+      let left = false
+      const open = () => {
+        if (left) return
+        // Private: only signed-in players may join, send and receive (the realtime.messages policies in 0002).
+        const c = sb.channel('world', { config: { private: true, broadcast: { self: false }, presence: { key: me.id } } })
+        ch = c
+        c.on('presence', { event: 'sync' }, () => {
+          const state = c.presenceState() as unknown as Record<string, { avatar?: unknown }[]>
+          members.clear()
+          for (const key of Object.keys(state)) {
+            if (!okId(key) || key === me.id) continue
+            members.add(key)
+            avatars.set(key, cleanAvatar(state[key][0]?.avatar))
+            names.want(key)
+          }
+        })
+        c.on('presence', { event: 'leave' }, ({ key, currentPresences }) => {
+          // a re-track (a new avatar) or a second tab under the same account leaves the key present
+          if (!okId(key) || key === me.id || currentPresences?.length) return
+          members.delete(key)
+          avatars.delete(key)
+          gate.forget(key)
+          onLeave(key)
+        })
+        c.on('broadcast', { event: 'pos' }, ({ payload }) => {
+          const id = isObj(payload) ? payload.i : null
+          if (!from(id) || !gate(id, performance.now())) return
+          const st = decodeState(payload, roster)
+          if (st) onState(st)
+        })
+        c.on('broadcast', { event: 'act' }, ({ payload }) => {
+          const ev = readEvent(payload)
+          if (!ev || !from(ev.f) || !gate(ev.f, performance.now())) return
+          hub.fire(ev.n, ev.p, ev.f)
+        })
+        c.subscribe((status) => {
+          if (left || ch !== c) return
+          joined = status === 'SUBSCRIBED'
+          // presence metadata: on join (and rejoin) and when the name or avatar changes, never per move
+          if (joined) void c.track(meta)
+        })
+      }
+      void leaving.then(open, open)
       return {
         send(state) {
-          void ch.send({ type: 'broadcast', event: 'pos', payload: state })
+          if (joined && ch) void ch.send({ type: 'broadcast', event: 'pos', payload: encodeState({ ...state, id: me.id }) })
+        },
+        emit(name, payload) {
+          if (!joined || !ch || !okKey(name) || !eventFits(payload)) return
+          void ch.send({ type: 'broadcast', event: 'act', payload: { n: name, p: payload ?? null, f: me.id } })
+        },
+        onEvent: (cb) => hub.on(cb),
+        setMe(m) {
+          if (m.username === meta.username && sameAvatar(m.avatar, meta.avatar)) return
+          meta = { username: m.username, avatar: m.avatar }
+          if (joined && ch) void ch.track(meta)
         },
         leave() {
-          void sb.removeChannel(ch)
+          if (left) return
+          left = true
+          joined = false
+          names.stop()
+          const c = ch
+          ch = null
+          if (c) leaving = sb.removeChannel(c).catch(() => {})
         },
       }
     },
@@ -341,16 +739,65 @@ function localBackend(): Backend {
       // Every tab shares one demo account, so each tab gets its own id to appear as a separate player.
       const tabId = `${me.id}:${crypto.randomUUID().slice(0, 8)}`
       const bc = new BroadcastChannel('codemas-world')
-      bc.onmessage = (e) => {
-        const m = e.data as { type: 'pos'; state: PlayerState } | { type: 'leave'; id: string }
-        if (m.type === 'pos' && m.state.id !== tabId) onState(m.state)
-        if (m.type === 'leave') onLeave(m.id)
+      const gate = rateGate()
+      const hub = eventHub()
+      /** Names and avatars from hellos: each tab says who it is on join and every 10 s. */
+      const roster = new Map<string, RosterEntry>()
+      let lastHello = 0
+      let meta = { username: me.username, avatar: me.avatar }
+      const hello = () => {
+        lastHello = performance.now()
+        bc.postMessage({ type: 'hello', i: tabId, u: meta.username, a: meta.avatar })
       }
+      bc.onmessage = (e) => {
+        const m = e.data as unknown
+        if (!isObj(m)) return
+        if (m.type === 'leave') {
+          if (!okId(m.id)) return
+          roster.delete(m.id)
+          gate.forget(m.id)
+          onLeave(m.id)
+          return
+        }
+        if (m.type === 'hello') {
+          if (!okId(m.i) || m.i === tabId) return
+          const known = roster.has(m.i)
+          roster.set(m.i, { username: cleanName(m.u), avatar: cleanAvatar(m.a) })
+          // a newcomer hears back at once instead of waiting up to 10 s for the names
+          if (!known && performance.now() - lastHello > 2000) hello()
+          return
+        }
+        if (m.type === 'pos') {
+          const id = isObj(m.s) ? m.s.i : null
+          if (!okId(id) || id === tabId || !gate(id, performance.now())) return
+          const st = decodeState(m.s, (k) => roster.get(k))
+          if (st) onState(st)
+          return
+        }
+        if (m.type === 'act') {
+          const ev = readEvent(m)
+          if (!ev || ev.f === tabId || !gate(ev.f, performance.now())) return
+          hub.fire(ev.n, ev.p, ev.f)
+        }
+      }
+      hello()
+      const helloTimer = setInterval(hello, 10_000)
       const bye = () => bc.postMessage({ type: 'leave', id: tabId })
       window.addEventListener('beforeunload', bye)
       return {
-        send: (state) => bc.postMessage({ type: 'pos', state: { ...state, id: tabId } }),
+        send: (state) => bc.postMessage({ type: 'pos', s: encodeState({ ...state, id: tabId }) }),
+        emit(name, payload) {
+          if (!okKey(name) || !eventFits(payload)) return
+          bc.postMessage({ type: 'act', n: name, p: payload ?? null, f: tabId })
+        },
+        onEvent: (cb) => hub.on(cb),
+        setMe(m) {
+          if (m.username === meta.username && sameAvatar(m.avatar, meta.avatar)) return
+          meta = { username: m.username, avatar: m.avatar }
+          hello()
+        },
         leave() {
+          clearInterval(helloTimer)
           bye()
           window.removeEventListener('beforeunload', bye)
           bc.close()

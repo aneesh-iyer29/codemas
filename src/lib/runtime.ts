@@ -18,7 +18,22 @@ export const keys = new Set<string>()
 /** Where the gift being carried home is right now, so the camera can follow it. Written by HiddenGifts. */
 export const flight = { active: false, pos: new THREE.Vector3(), target: new THREE.Vector3() }
 
-export type Remote = { state: PlayerState; last: number; pos: THREE.Vector3; yaw: number }
+/** Another player as this tab sees them (FEATURES.md §2.9). Written by presence (src/activity/presence.ts). */
+export type Remote = {
+  /** The latest validated packet. */
+  state: PlayerState
+  /** performance.now() when it arrived. */
+  last: number
+  /** Where the default view draws them (the eye convention: avatar root + 1.6), dead-reckoned and smoothed. */
+  pos: THREE.Vector3
+  yaw: number
+  /** The packet's velocity (m/s). */
+  vel: THREE.Vector3
+  /** performance.now() when `act.k` last changed (the first packet counts). */
+  actAt: number
+  /** Demo bots and ghosts (`bot:` and `ghost:` ids): never counted in remoteCount and never timed out. */
+  bot: boolean
+}
 export const remotes = new Map<string, Remote>()
 
 /**
