@@ -1,27 +1,54 @@
-import { useEffect, useRef, useState } from 'react'
+import { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react'
 import { backend, scoreFor } from '../lib/backend'
 import { chime } from '../lib/audio'
 import { formatCountdown, useClock } from '../lib/clock'
 import { DAYS, dayDateLabel, POIS, REFERENCE_PDF, releaseAt } from '../lib/config'
-import { useGame } from '../lib/store'
+import { useGame, type Modal as WindowState } from '../lib/store'
 import type { LeaderRow, Question } from '../lib/types'
 import { CheckGlyph, CloseGlyph, DocGlyph, PrintGlyph, TrophyGlyph } from './icons'
 import { ProfileForm } from './ProfileForm'
+import { usePresence } from './presence'
 
 const FOCUSABLE = 'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
 
-function Modal({ title, onClose, children, wide }: { title: string; onClose: () => void; children: React.ReactNode; wide?: boolean }) {
+/** True while a window plays its closing animation: by then it has handed focus back and takes no input. */
+const Closing = createContext(false)
+
+function Modal({ title, onClose, children, size }: { title: string; onClose: () => void; children: React.ReactNode; size?: 'wide' | 'form' }) {
   const ref = useRef<HTMLDivElement>(null)
-  // whatever had focus when the window opened gets it back when it closes
+  const closing = useContext(Closing)
+  // whatever had focus when the window opened gets it back as soon as the window starts to close
   const [returnTo] = useState(() => document.activeElement as HTMLElement | null)
-  useEffect(() => {
-    const dialog = ref.current
-    // the first field or main button if there is one, otherwise the window itself, so keys can't reach what's under it
-    ;(dialog?.querySelector<HTMLElement>('input, button.btn.primary, [data-autofocus]') ?? dialog)?.focus({ preventScroll: true })
-    return () => {
-      if (returnTo && returnTo !== document.body && returnTo.isConnected) returnTo.focus({ preventScroll: true })
-    }
+  const handedBack = useRef(false)
+  const handBack = useCallback(() => {
+    if (handedBack.current) return
+    handedBack.current = true
+    if (returnTo && returnTo !== document.body && returnTo.isConnected) returnTo.focus({ preventScroll: true })
+    else if (ref.current?.contains(document.activeElement)) (document.activeElement as HTMLElement).blur()
   }, [returnTo])
+  useEffect(() => {
+    if (closing) {
+      handBack()
+      return
+    }
+    handedBack.current = false
+    const dialog = ref.current
+    // The first field if there is one, otherwise the window itself, so keys can't reach what's under it. A default
+    // button isn't focused (it would open wearing a focus ring): Enter on the window presses it, as in a macOS dialog.
+    ;(dialog?.querySelector<HTMLElement>('input, [data-autofocus]') ?? dialog)?.focus({ preventScroll: true })
+  }, [closing, handBack])
+  useEffect(() => handBack, [handBack])
+  const onKeyDown = (e: React.KeyboardEvent) => {
+    if (e.key === 'Enter' && e.target === ref.current) {
+      const press = ref.current.querySelector<HTMLButtonElement>('[data-default]:not(:disabled)')
+      if (press) {
+        e.preventDefault()
+        press.click()
+      }
+      return
+    }
+    trapTab(e)
+  }
   // Tab and Shift+Tab go round inside the window
   const trapTab = (e: React.KeyboardEvent) => {
     if (e.key !== 'Tab' || !ref.current) return
@@ -39,15 +66,20 @@ function Modal({ title, onClose, children, wide }: { title: string; onClose: () 
     }
   }
   return (
-    <div className="modal-scrim" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
+    <div
+      className="modal-scrim"
+      data-state={closing ? 'closed' : 'open'}
+      inert={closing}
+      onMouseDown={(e) => e.target === e.currentTarget && onClose()}
+    >
       <div
-        className={`modal lg lg-thick lg-sheen lg-lens lg-window ${wide ? 'wide' : ''}`}
+        className={`modal lg lg-thick lg-sheen lg-lens lg-window ${size ?? ''}`}
         role="dialog"
         aria-modal="true"
         aria-labelledby="modal-title"
         tabIndex={-1}
         ref={ref}
-        onKeyDown={trapTab}
+        onKeyDown={onKeyDown}
       >
         <header className="modal-head">
           <h2 id="modal-title" className="display">
@@ -75,7 +107,7 @@ function printQuestion(q: Question) {
   const w = window.open('', '_blank', 'width=820,height=1000')
   if (!w) return
   const esc = (t: string) => t.replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' })[c]!)
-  w.document.write(`<!doctype html><html><head><title>Codemas · Day ${q.day}</title>
+  w.document.write(`<!doctype html><html><head><title>Codemas, Day ${q.day}</title>
 <style>
   @page { margin: 22mm; }
   body { font: 15px/1.6 'Courier Prime', 'Courier New', monospace; color: #111; max-width: 680px; margin: 40px auto; padding: 0 24px; }
@@ -85,7 +117,7 @@ function printQuestion(q: Question) {
   .work { margin-top: 36px; border-top: 1px solid #bbb; padding-top: 8px; font: 12px system-ui, sans-serif; color: #888; height: 300px; }
 </style></head><body>
 <h1>${esc(q.title)}</h1>
-<p class="meta">Codemas · Day ${q.day} · ${esc(dayDateLabel(q.day))}</p>
+<p class="meta">Codemas, Day ${q.day}, released ${esc(dayDateLabel(q.day))}</p>
 <pre>${esc(q.prompt)}</pre>
 <div class="work">Work space</div>
 <script>window.onload = () => setTimeout(() => window.print(), 150)</script>
@@ -104,7 +136,6 @@ function PresentModal({ day }: { day: number }) {
   return (
     <Modal title={meta?.title ?? `Day ${day}`} onClose={close}>
       <div className="clue-card">
-        <div className="clue-label">Inside the present, a note</div>
         <p className="clue-text">{meta?.clue ?? 'This present is still being wrapped.'}</p>
       </div>
       {solve ? (
@@ -116,7 +147,7 @@ function PresentModal({ day }: { day: number }) {
       )}
       {(found || solve) && (
         <footer className="modal-foot">
-          <button className="btn primary" onClick={() => open({ kind: 'question', day })} data-autofocus>
+          <button className="btn primary" onClick={() => open({ kind: 'question', day })} data-default>
             Open the question
           </button>
         </footer>
@@ -189,7 +220,7 @@ function QuestionModal({ day }: { day: number }) {
   }
 
   return (
-    <Modal title={question?.title ?? `Day ${day}`} onClose={close} wide>
+    <Modal title={question?.title ?? `Day ${day}`} onClose={close} size="wide">
       {question ? (
         <>
           <div className="question-tools">
@@ -292,7 +323,7 @@ function Badges({ r }: { r: LeaderRow }) {
   )
 }
 
-export function LeaderboardTable({ compact }: { compact?: boolean }) {
+function LeaderboardTable() {
   const me = useGame((s) => s.profile?.id)
   const [rows, setRows] = useState<LeaderRow[] | null>(null)
   const [failed, setFailed] = useState(false)
@@ -309,8 +340,12 @@ export function LeaderboardTable({ compact }: { compact?: boolean }) {
           <tr>
             <th className="num">#</th>
             <th>Codebuster</th>
-            {!compact && DAYS.map((d) => <th key={d} className="num day-col">{d}</th>)}
-            <th className="num">Total</th>
+            {DAYS.map((d) => (
+              <th key={d} className="num day-col">
+                {d}
+              </th>
+            ))}
+            <th className="num total-col">Total</th>
           </tr>
         </thead>
         <tbody>
@@ -324,12 +359,18 @@ export function LeaderboardTable({ compact }: { compact?: boolean }) {
                   <Badges r={r} />
                 </span>
               </td>
-              {!compact &&
-                DAYS.map((d) => (
-                  <td key={d} className={`num day-col ${r.scores[d] !== undefined ? '' : 'empty'}`}>
-                    {r.scores[d] !== undefined ? r.scores[d].toLocaleString() : '–'}
+              {DAYS.map((d) =>
+                r.scores[d] !== undefined ? (
+                  <td key={d} className="num day-col">
+                    {r.scores[d].toLocaleString()}
                   </td>
-                ))}
+                ) : (
+                  <td key={d} className="num day-col empty">
+                    <span aria-hidden>–</span>
+                    <span className="sr-only">not solved</span>
+                  </td>
+                ),
+              )}
               <td className="num total">{r.total.toLocaleString()}</td>
             </tr>
           ))}
@@ -342,7 +383,7 @@ export function LeaderboardTable({ compact }: { compact?: boolean }) {
 function LeaderboardModal() {
   const close = useGame((s) => s.closeModal)
   return (
-    <Modal title="Leaderboard" onClose={close} wide>
+    <Modal title="Leaderboard" onClose={close} size="wide">
       <LeaderboardTable />
       <p className="fine">
         Every solve is worth 1,000 points, plus a speed bonus: 1,500 at the noon release, a point less each minute, gone after 25 hours.
@@ -361,7 +402,7 @@ function BoardModal() {
   const close = useGame((s) => s.closeModal)
   const open = useGame((s) => s.openModal)
   return (
-    <Modal title="How to play" onClose={close} wide>
+    <Modal title="How to play" onClose={close} size="wide">
       <div className="board-grid">
         <section>
           <h3>How it works</h3>
@@ -388,7 +429,7 @@ function BoardModal() {
             <DocGlyph size={16} /> Open the reference sheet
           </a>
           <button className="btn" onClick={() => open({ kind: 'leaderboard' })}>
-            <TrophyGlyph size={16} /> See the full leaderboard
+            <TrophyGlyph size={16} /> See the leaderboard
           </button>
         </section>
       </div>
@@ -399,19 +440,29 @@ function BoardModal() {
 function ProfileModal() {
   const close = useGame((s) => s.closeModal)
   return (
-    <Modal title="Your codebuster" onClose={close} wide>
+    <Modal title="Your codebuster" onClose={close} size="form">
       <ProfileForm submitLabel="Save" onDone={close} />
     </Modal>
   )
 }
 
-export function Modals() {
-  const modal = useGame((s) => s.modal)
-  if (!modal) return null
-  if (modal.kind === 'present') return <PresentModal day={modal.day} />
-  if (modal.kind === 'question') return <QuestionModal day={modal.day} />
+function windowFor(modal: NonNullable<WindowState>) {
+  if (modal.kind === 'present') return <PresentModal key={modal.day} day={modal.day} />
+  if (modal.kind === 'question') return <QuestionModal key={modal.day} day={modal.day} />
   if (modal.kind === 'leaderboard') return <LeaderboardModal />
   if (modal.kind === 'board') return <BoardModal />
-  if (modal.kind === 'profile') return <ProfileModal />
-  return null
+  return <ProfileModal />
+}
+
+export function Modals() {
+  const modal = useGame((s) => s.modal)
+  const cinematic = useGame((s) => s.mode === 'cinematic')
+  // the last window shown stays a moment after it closes, to animate out
+  const [last, setLast] = useState(modal)
+  if (modal && modal !== last) setLast(modal)
+  const rendered = usePresence(!!modal, 140)
+  // except into the cinematic (a solve): its contents change as it closes, and the camera takes the screen at once
+  const shown = modal ?? (rendered && !cinematic ? last : null)
+  if (!shown) return null
+  return <Closing.Provider value={!modal}>{windowFor(shown)}</Closing.Provider>
 }

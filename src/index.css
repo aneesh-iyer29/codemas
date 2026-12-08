@@ -379,12 +379,17 @@ kbd, .key {
   backdrop-filter: blur(6px) saturate(115%);
 }
 .modal-scrim::before { animation: fade 0.18s ease-out backwards; }
+/* closing: the window sinks back and fades while the scrim lifts (never the scrim itself: see above) */
+.modal-scrim[data-state='closed']::before { animation: fade-out 140ms cubic-bezier(0.4, 0, 1, 1) forwards; }
+.modal-scrim[data-state='closed'] .modal { animation: window-out 140ms cubic-bezier(0.4, 0, 1, 1) forwards; }
 .modal {
   width: min(560px, 100%); max-height: calc(100vh - 64px); display: flex; flex-direction: column;
   animation: pop 0.34s var(--ease-panel) backwards, fade 0.16s ease-out backwards;
 }
 .modal:focus { outline: none; }
 .modal.wide { width: min(980px, 100%); }
+/* the profile form: sized to its fields, and the same frame as the onboarding card that shows the same form */
+.modal.form { width: min(760px, 100%); }
 .modal-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 16px; padding: 20px 16px 2px 28px; }
 .modal-head h2 { margin: 3px 0 0; font-size: 27px; line-height: 1.15; }
 .modal-body { padding: 14px 28px 26px; overflow: auto; }
@@ -392,7 +397,9 @@ kbd, .key {
 .modal-foot .btn { height: 38px; padding: 0 18px; font-size: 14px; }
 .modal-foot .timer { margin-right: auto; color: var(--text-2); font-size: 13px; font-variant-numeric: tabular-nums; }
 @keyframes fade { from { opacity: 0; } }
+@keyframes fade-out { to { opacity: 0; } }
 @keyframes pop { from { transform: translateY(8px) scale(0.97); } }
+@keyframes window-out { to { opacity: 0; transform: translateY(4px) scale(0.98); } }
 
 .cipher {
   margin: 0 0 16px; padding: 18px 22px; border-radius: 10px; background: rgb(255 255 255 / 0.74);
@@ -406,8 +413,7 @@ kbd, .key {
   box-shadow: 0 0 0 0.5px rgb(80 60 20 / 0.14), 0 1px 1px rgb(80 60 20 / 0.06), 0 10px 24px rgb(80 60 20 / 0.14);
   transform: rotate(-0.4deg);
 }
-.clue-label { font-size: 12.5px; color: #6e5226; }
-.clue-text { margin: 6px 0 0; font: 400 18px/1.55 var(--font-mono); }
+.clue-text { margin: 0; font: 400 18px/1.55 var(--font-mono); }
 .status-line { margin: 0; color: var(--text-2); }
 /* the answer's live region stays in place while empty, taking no room */
 .answer-status { margin: 10px 0 0; font-size: 13px; }
@@ -436,7 +442,11 @@ kbd, .key {
 .leaderboard th.num, .leaderboard .rank { font-family: var(--font); }
 /* Courier's bold cut: its regular strokes are too thin to hold their contrast at this size */
 .leaderboard td.day-col { font-size: 13px; font-weight: 700; color: var(--text-2); }
-.leaderboard td.empty { font-weight: 400; color: var(--text-3); }
+/* one width for every day (room for 2,500 in Courier bold), so the grid stays even as days fill in; the
+   Codebuster column takes the rest */
+.leaderboard th.day-col, .leaderboard td.day-col { width: 52px; min-width: 52px; padding-left: 6px; padding-right: 6px; }
+.leaderboard th.total-col, .leaderboard td.total { width: 76px; }
+.leaderboard td.empty { font-weight: 400; color: var(--text-2); }
 .leaderboard .total { font-weight: 700; color: var(--text); }
 .leaderboard .rank { width: 36px; color: var(--text-2); }
 .leaderboard tbody tr:first-child .rank { color: var(--text); font-weight: 600; }
@@ -474,9 +484,10 @@ kbd, .key {
 }
 .desktop-card p.body { margin: 0; font-size: 15px; line-height: 1.55; }
 .onboarding { position: fixed; inset: 0; z-index: 10; display: grid; place-items: center; padding: 32px; }
-.onboarding-card { width: min(880px, 100%); max-height: calc(100vh - 64px); display: flex; flex-direction: column; animation: pop 0.34s var(--ease-panel) backwards, fade 0.16s ease-out backwards; }
-.onboarding-card h1 { margin: 0; padding: 26px 32px 0; font-size: 30px; line-height: 1.15; }
-.onboarding-body { padding: 18px 32px 30px; overflow: auto; }
+/* the profile window's frame: its width, title and padding, so the same form looks the same in both places */
+.onboarding-card { width: min(760px, 100%); max-height: calc(100vh - 64px); display: flex; flex-direction: column; animation: pop 0.34s var(--ease-panel) backwards, fade 0.16s ease-out backwards; }
+.onboarding-card h1 { margin: 0; padding: 23px 28px 0; font-size: 27px; line-height: 1.15; }
+.onboarding-body { padding: 16px 28px 26px; overflow: auto; }
 
 /* ---------- fields ---------- */
 .profile-form { display: grid; grid-template-columns: 1fr 248px; gap: 32px; }
@@ -486,9 +497,7 @@ kbd, .key {
 .field input, .answer-row input {
   height: 40px; padding: 0 12px; border: 0; border-radius: var(--r-control); background: rgb(255 255 255 / 0.82);
   box-shadow: inset 0 0 0 0.5px rgb(0 0 0 / 0.18), inset 0 1px 2px rgb(0 0 0 / 0.05);
-  color: var(--text); font: 400 15px var(--font);
-  /* transparent, so forced-colors mode still draws a focus ring */
-  outline: 2px solid transparent; outline-offset: 0;
+  color: var(--text); font: 400 15px var(--font); outline: none;
   transition: box-shadow 0.15s, background-color 0.15s;
 }
 .field input::placeholder, .answer-row input::placeholder { color: var(--text-2); }
@@ -511,9 +520,16 @@ kbd, .key {
   transition: transform 0.12s ease-out, box-shadow 0.12s ease-out;
 }
 .swatch:hover { transform: scale(1.08); }
+.swatch:active { transform: scale(0.94); transition-duration: 100ms; }
 .swatch.selected { box-shadow: 0 0 0 2px #fff, 0 0 0 3.5px rgb(0 0 0 / 0.78), inset 0 0 0 0.5px rgb(0 0 0 / 0.22); }
 .seg { display: inline-flex; padding: 2px; border-radius: var(--r-control); background: var(--fill-2); }
-.seg button { border: 0; background: none; padding: 6px 14px; border-radius: 8px; cursor: pointer; color: rgb(0 0 0 / 0.68); font: 500 13px/1.2 var(--font); }
+.seg button {
+  border: 0; background: none; padding: 6px 14px; border-radius: 8px; cursor: pointer; color: rgb(0 0 0 / 0.68); font: 500 13px/1.2 var(--font);
+  transition: background-color 120ms ease-out, transform 100ms ease-out;
+}
+.seg button:not(.on):hover { background: var(--fill); }
+.seg button:not(.on):active { background: var(--fill-2); }
+.seg button:active { transform: scale(0.97); }
 .seg button.on { background: #fff; color: var(--text); font-weight: 600; box-shadow: 0 1px 2px rgb(0 0 0 / 0.12), 0 0 0 0.5px rgb(0 0 0 / 0.06); }
 .profile-side { display: grid; gap: 12px; align-content: start; justify-items: stretch; }
 .avatar-preview {
@@ -540,6 +556,12 @@ kbd, .key {
 }
 @media (forced-colors: active) {
   .lg { border: 1px solid CanvasText; }
+  /* fills and shadows are gone here, so controls and fields get edges, and a focused field a ring */
+  .btn, .close-btn, .seg button { border: 1px solid ButtonText; }
+  .btn:disabled { border-color: GrayText; }
+  .seg button.on { outline: 2px solid Highlight; }
+  .field input, .answer-row input { border: 1px solid CanvasText; }
+  .field input:focus, .answer-row input:focus { outline: 2px solid Highlight; outline-offset: 2px; }
   /* the highlighted row painted the way a native menu paints it, rather than an outline on every row */
   .menu-item:focus { forced-color-adjust: none; background: Highlight; color: HighlightText; }
   .swatch, .coat-dot { forced-color-adjust: none; }
