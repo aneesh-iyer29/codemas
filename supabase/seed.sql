@@ -1,5 +1,6 @@
 -- Placeholder questions: one per day, released at noon US Eastern, Dec 14 to Dec 25 2026.
--- Edit the rows in the Supabase dashboard (Table editor -> questions / answers) as each puzzle is written.
+-- As each puzzle is written, edit its row in the Supabase dashboard (Table editor -> questions) and add its answer
+-- (Table editor -> answers: one row per day, with day and answer).
 --   clue     : what the present under the tree says. It should point players to where the gift is hidden
 --   hide     : where the locked gift lies, as a named spot: {"poi": "library", "spot": "armchair"}. See the
 --              "Hiding spots" table in README.md. Optional x/y/z nudge it in metres (+z toward the tree)
@@ -17,9 +18,7 @@ select d,
 from generate_series(1, 12) as d
 on conflict (day) do nothing;
 
-insert into public.answers (day, answer)
-select d, 'PLACEHOLDER' || d from generate_series(1, 12) as d
-on conflict (day) do nothing;
+-- No answers here: submit_answer() says NO_ANSWER_SET until the real answer is set in the dashboard.
 
 -- Usernames containing any of these (after leetspeak folding) are refused. Short words that hide inside
 -- normal ones ("ass" in "class") are left out on purpose; the client-side `obscenity` check covers them.
