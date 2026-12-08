@@ -457,6 +457,11 @@ function supabaseBackend(sb: SupabaseClient): Backend {
       if (error) throw friendlyError(error)
       return data as Progress
     },
+    async serverTime() {
+      const { data, error } = await sb.rpc('server_time')
+      if (error) throw friendlyError(error)
+      return Number(data)
+    },
     joinWorld(me, onState, onLeave) {
       const gate = rateGate()
       const hub = eventHub()
@@ -734,6 +739,9 @@ function localBackend(): Backend {
     async globalProgress() {
       const mine = read<Solve[]>('solves:' + user()?.id, []).length
       return { solves: 140 + mine, solvers: 61, players: 88 }
+    },
+    async serverTime() {
+      return Date.now() // every tab is on this machine
     },
     joinWorld(me, onState, onLeave) {
       // Every tab shares one demo account, so each tab gets its own id to appear as a separate player.

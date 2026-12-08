@@ -69,7 +69,7 @@ export type PlayerState = {
   yaw: number
   /** Derived from `vel` on receive. */
   moving: boolean
-  /** Sender's clock, ms (`worldNow()` from F3). */
+  /** Sender's clock, ms: `worldNow()`, the shared world clock (never ?asof). */
   t: number
   pitch?: number
   act?: ActPresence | null
@@ -79,7 +79,7 @@ export type PlayerState = {
   tp?: number
   /** Springs "toasty": whole seconds left (0–255), never a timestamp. */
   warm?: number
-  /** One-shot effects (the castle peak). */
+  /** One-shot effects (the castle peak); t0 is `worldNow()` ms when it fired. */
   fx?: { k: string; t0: number } | null
 }
 
@@ -117,6 +117,8 @@ export interface Backend {
   markVisited(poi: string): Promise<void>
   leaderboard(): Promise<LeaderRow[]>
   globalProgress(): Promise<Progress>
+  /** The server clock in epoch ms, for the world clock's skew (worldTime.ts). Local: this machine's clock. */
+  serverTime(): Promise<number>
   joinWorld(me: { id: string; username: string; avatar: Avatar }, onState: (s: PlayerState) => void, onLeave: (id: string) => void): WorldLink
 }
 

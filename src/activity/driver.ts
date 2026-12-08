@@ -29,6 +29,7 @@ import {
 } from './store'
 import { queueTeleport, runTransition, takeTeleport, teleportLanded, teleportQueued, veilClosing, veilOpaque, type QueuedTeleport } from './transitions'
 import type { ActPresence, ActivityCtx, ActivityDef, ActivityInput, CameraOut, ExitReason, MotorFrame, PoseOut } from './types'
+import { worldNow } from '../lib/worldTime'
 
 /** What the tick left for Player to do this frame. */
 export const TICK_WALK = 0
@@ -368,8 +369,7 @@ function applyPose(r: Running) {
 const next = { x: 0, y: 0, z: 0 }
 function applyMotor(r: Running, h: PhysicsHandle | null, dt: number, skipped: boolean) {
   motor.dt = dt
-  // worldNow()'s unit, wall-clock ms (§2.11: Date.now() + skew). F3 switches this line to worldNow()
-  motor.now = Date.now()
+  motor.now = worldNow()
   if (h) {
     const t = h.body.translation()
     motor.feet.set(t.x, t.y - CENTER_UP, t.z)

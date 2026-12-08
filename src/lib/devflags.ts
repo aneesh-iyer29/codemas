@@ -9,8 +9,14 @@
  *   ?shot=1&hud=1       also draw the HUD
  *   ?fps=30             step the game at exactly this many frames a second (10–240) from a timer, whatever the
  *                       display's refresh rate: for checking that movement is the same at 30, 60 and 120
+ *   ?railmask=1         draw the rail corridor over the ground: flat bed green, blends yellow, keep-outs red, halt
+ *                       reserves blue, Central's pad violet
+ *   ?wt=600             offset world time (worldTime.ts) by this many seconds; ?wt=2026-12-20T12:00Z starts it at
+ *                       that instant when the page loads, and it runs on (trains depart, timers advance)
+ *   &wtfreeze=1         hold world time still where ?wt= puts it (or at load time without it): stills at an exact instant
  */
-const q = import.meta.env.DEV && typeof location !== 'undefined' ? new URLSearchParams(location.search) : null
+// `?.`: Node (tests, sims) has no import.meta.env; Vite still replaces the whole expression with false in builds
+const q = import.meta.env?.DEV && typeof location !== 'undefined' ? new URLSearchParams(location.search) : null
 
 export const FOCUS: string[] | null =
   q
@@ -30,6 +36,15 @@ export const HUD = SHOT && q?.get('hud') === '1'
 const fps = Math.round(Number(q?.get('fps') ?? 0))
 /** ?fps=N: frames a second for a timer-driven frame loop (0 = the display's own). */
 export const FPS = fps >= 10 && fps <= 240 ? fps : 0
+
+/** ?railmask=1: the rail corridor drawn over the ground (train.md §12). */
+export const RAILMASK = q?.get('railmask') === '1'
+
+/** ?wt=: seconds to offset world time by, or an ISO date to start it at (parsed by worldTime.ts); null without it. */
+export const WT: string | null = q?.get('wt') ?? null
+
+/** ?wtfreeze=1: world time held still where ?wt= puts it (worldTime.ts), for stills at an exact instant. */
+export const WT_FREEZE = q?.get('wtfreeze') === '1'
 
 declare const __CODEMAS_ROOT__: string
 declare const __CODEMAS_HEAD__: string

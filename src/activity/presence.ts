@@ -26,6 +26,7 @@ import { activityDef } from './registry'
 import { activeDef } from './store'
 import { teleportCount } from './transitions'
 import type { ActivityId, ActPresence, AvatarPose, PoseOut } from './types'
+import { worldNow } from '../lib/worldTime'
 
 export type { PoseOut }
 
@@ -543,8 +544,7 @@ export function setPresenceFx(k: string): void {
     console.warn('[codemas] setPresenceFx: bad key (letters, digits and :_.- up to 32)', k)
     return
   }
-  // F3: worldNow()
-  fx = { k, t0: Date.now() }
+  fx = { k, t0: worldNow() }
   fxUntil = performance.now() + FX_MS
   fxSentAt = 0
 }
@@ -663,8 +663,7 @@ export function presenceTick(dt: number, me: { id: string; username: string; ava
     p: [eye.x, eye.y, eye.z],
     yaw,
     moving: speed > 0.5,
-    // F3: worldNow()
-    t: Date.now(),
+    t: worldNow(),
     pitch,
     act: hasAct ? { ...act, n: act.n ? act.n.slice() : undefined } : null,
   }

@@ -116,7 +116,7 @@ export interface ActivityModule<P = unknown> {
 export interface MotorFrame {
   /** This frame's dt, ≤ 1/15 s. Sub-step your own integrator; the controller runs once per frame. */
   dt: number
-  /** worldNow(): wall-clock ms shared by every client (§2.11). Date.now() until world time lands in F3 (same unit). */
+  /** worldNow(): wall-clock ms shared by every client to within a round trip (§2.11; never follows ?asof). */
   now: number
   input: Readonly<ActivityInput>
   /** Capsule bottom after the last step (read only). */
@@ -256,6 +256,7 @@ export interface ActPresence {
   s?: number
   o?: string
   n?: number[]
+  /** When the phase began, `worldNow()` ms (the shared clock, so every client agrees). */
   t0?: number
 }
 
