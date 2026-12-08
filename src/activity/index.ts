@@ -109,6 +109,52 @@ export { setPresenceFx, setPresenceWarm } from './presence'
  */
 export { quality, loadQuality, onQuality, type Quality } from '../lib/quality'
 
+/**
+ * The environment stack (§2.10). `pushEnv(owner, patch, blendSec = 0)` lays your patch over the world's look and
+ * `popEnv(owner, blendSec = 0)` takes it off; the latest push wins per field, numbers and colours blend, `hideWorld`,
+ * `stars` and `forestLod` switch at once. With nothing pushed every value is the world's own, exactly. Fields
+ * ({@link EnvPatch}): `hideWorld` (the overworld group goes invisible before `pushEnv` returns, colliders stay, so
+ * `pushEnv(…, { hideWorld: true }); await warmPrograms()` may run back to back inside your fade; the map still shows the
+ * overworld), `night` 0..1, `fogColor` / `fogDensity` / `background` (base values that follow the blend exactly; the
+ * camera still applies its mode factors),
+ * `snow` (multiplies snowfall), `stars`, `lodScale` (multiplies `Detail` ranges, up to 4), `hemi` / `sun` / `envMap`
+ * multipliers, `grade` (`saturation` 1 = today, 0 = grey, up to 1.5; `keepRed` 0..1; hue, warmth and contrast are P1)
+ * and `forestLod` (`near`, `mid`, `shadowReach` in metres). Pop on every exit path.
+ */
+export { pushEnv, popEnv, type EnvPatch } from './env'
+
+/**
+ * Keeps snow out of an interior: `registerSnowShelter(id, { x, y, z, hx, hy, hz, yaw })` (centre, half extents along
+ * the box's own axes, rotation about +Y like `object.rotation.y`) stops flakes being drawn inside that box. Registering
+ * the same id again replaces its box; returns the unregister function. At most 16 at once (shader uniforms); with none
+ * registered it costs one uniform check. The env `snow` factor still scales everything.
+ */
+export { registerSnowShelter, MAX_SNOW_SHELTERS, type SnowShelter } from './env'
+
+/**
+ * Collider tags (§2.10), keyed by Rapier collider handle: `tagCollider(handle, tag)` ('' removes it) and
+ * `colliderTag(handle)`. The terrain's trimesh is 'ground'; features use 'rideable', 'water', 'ice' or their own.
+ * `<StaticColliders tag>` (sectors/scatter.tsx) tags every collider it makes.
+ */
+export { tagCollider, colliderTag } from './colliders'
+
+/**
+ * The shared world clock (§2.11): `worldNow()` is epoch ms on the server's clock (`Date.now()` plus the measured skew,
+ * the same on every client to within a round trip, never moved by `?asof`); `worldSec()` is seconds since
+ * `WORLD_EPOCH_MS` (2026-12-01T00:00Z). Corrections over 250 ms jump and `onWorldClockJump(cb)` hears them (smaller
+ * ones slew at 50 ms a second, so it never runs backwards). Dev: `?wt=<seconds>` offsets it; `?wt=<ISO date>` starts it
+ * at that instant when the page loads and lets it run (a departure shot sees the train leave); add `&wtfreeze=1` to hold
+ * it still for a still at an exact instant (`__codemas.time.set(v, freeze?)` does the same live).
+ * Use it for anything every player should see in step: lifts, geysers, the lighthouse beam, meteors, trains.
+ */
+export { worldNow, worldSec, onWorldClockJump, WORLD_EPOCH_MS } from '../lib/worldTime'
+
+/**
+ * The puzzle day (§2.11): `useDay()` is the latest released day (0 before Day 1) and re-renders when it turns over at
+ * noon New York time; `onDayChange(cb)` hears the change (checked every second). These follow `?asof` in the local demo.
+ */
+export { useDay, onDayChange } from '../lib/clock'
+
 /** Renders into one of the activity HUD's hosts (a portal). */
 export { HudSlot } from '../ui/activity/HudSlot'
 

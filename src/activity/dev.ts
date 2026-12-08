@@ -1,7 +1,7 @@
 /**
- * Dev only: the framework's own 'test' activity, `__codemas.activity`, `__codemas.build()`, `__codemas.simTime()`,
- * `__codemas.onTick(cb)` and `?activity=<id>` (every other query key goes to params as a string). Nothing here ships:
- * the whole module body sits behind import.meta.env.DEV.
+ * Dev only: the framework's own 'test' activity, `__codemas.activity`, `__codemas.env`, `__codemas.time`,
+ * `__codemas.build()`, `__codemas.simTime()`, `__codemas.onTick(cb)` and `?activity=<id>` (every other query key goes to
+ * params as a string). Nothing here ships: the whole module body sits behind import.meta.env.DEV.
  */
 import { createElement } from 'react'
 import * as THREE from 'three'
@@ -20,6 +20,9 @@ import { endActivity, startActivity, useActivity } from './store'
 import { fadeTeleport, warmPrograms } from './transitions'
 import { forEachRemote, injectRemote, presenceStats, registerPresenceView, remoteList, removeRemote, ACT_FADE } from './presence'
 import { encodeState } from '../lib/backend'
+import { onWorldClockJump, setWorldDev, worldNow, worldSec, worldSkew } from '../lib/worldTime'
+import { envNow, envStack, popEnv, pushEnv, registerSnowShelter, type EnvPatch, type SnowShelter } from './env'
+import { railNow } from '../world/rail/timetable'
 import { makePartMatrices, makeRig, partAnchors, solveAvatar } from '../world/Avatar'
 import { DEFAULT_AVATAR, type Avatar, type PlayerState } from '../lib/types'
 import type { ActivityDef, ActivityId, ActivityInput, ActivityModule, AvatarPose, ExitReason, TouchLayout } from './types'
@@ -173,7 +176,7 @@ if (import.meta.env.DEV && typeof window !== 'undefined') {
       p: [x, y, z],
       yaw,
       moving: false,
-      t: Date.now(),
+      t: worldNow(),
       act: null,
       ...extra,
     }
@@ -268,7 +271,7 @@ if (import.meta.env.DEV && typeof window !== 'undefined') {
             id: '8d5a1f3e-1c2b-4f6a-9e7d-2a1b3c4d5e6f',
             pitch: player.pitch,
             vel: [8.73, -0.4, -3.21],
-            act: { k: 'train', ph: 2, s: 3, t0: Date.now() },
+            act: { k: 'train', ph: 2, s: 3, t0: worldNow() },
             tp: 3,
           })
         const wire = JSON.stringify(encodeState(st))
@@ -298,6 +301,36 @@ if (import.meta.env.DEV && typeof window !== 'undefined') {
         }
         return out
       },
+    },
+    /**
+     * The env stack: `push(owner, patch, blendSec?)`, `pop(owner, blendSec?)`, `stack()`, `now()` (the resolved values),
+     * `shelter(id, box)` (returns its unregister), `clear()` pops every patch.
+     */
+    env: {
+      push: (owner: string, patch: EnvPatch, blendSec?: number) => pushEnv(owner, patch, blendSec),
+      pop: (owner: string, blendSec?: number) => popEnv(owner, blendSec),
+      stack: envStack,
+      now: () => ({ ...envNow, fogColor: '#' + envNow.fogColor.getHexString(), background: '#' + envNow.background.getHexString() }),
+      shelter: (id: string, box: SnowShelter) => registerSnowShelter(id, box),
+      clear: () => {
+        for (const e of envStack()) popEnv(e.owner)
+      },
+    },
+    /**
+     * The world clock: `now()` (epoch ms), `sec()` (since 2026-12-01Z), `rail()` (this frame's rail sample), `skew()`,
+     * `set(v, freeze?)` (like ?wt= and &wtfreeze=1: seconds to offset, an ISO date to run on from, null for the real
+     * clock; `freeze` holds it there), `jumps(cb)`.
+     */
+    time: {
+      now: worldNow,
+      sec: worldSec,
+      rail: railNow,
+      skew: worldSkew,
+      set: (v: string | number | null, freeze = false) => {
+        setWorldDev(v, freeze)
+        return new Date(worldNow()).toISOString()
+      },
+      jumps: onWorldClockJump,
     },
     build: () => ({ ...BUILD }),
     /** Seconds of simulated frame time the player's tick has run (exact steps under ?fps=N). */
