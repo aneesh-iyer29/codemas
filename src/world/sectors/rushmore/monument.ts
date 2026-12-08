@@ -109,21 +109,36 @@ export function graniteBlock(w: number, h: number, d: number, seed: number, o: B
   return g
 }
 
+/** Pull a block's vertices below `y0` (its own frame) up toward y0 by the factor k: a shallower foot, the rest as it was. */
+function squashBelow(g: THREE.BufferGeometry, y0: number, k: number) {
+  const p = g.attributes.position
+  for (let i = 0; i < p.count; i++) if (p.getY(i) < y0) p.setY(i, y0 + (p.getY(i) - y0) * k)
+  g.computeVertexNormals()
+  return g
+}
+
 // ---------------------------------------------------------------------------------------------------------
 // Layout constants (local frame)
 
-/** The carved heads: position of each head's centre, its turn, and its scale (1 ≈ an 8.4 m head). */
+/**
+ * The carved heads: position of each head's centre, its turn, and its scale (1 ≈ an 8.4 m head). They sit low
+ * enough that, with the terrace's front at z 32, a visitor looks up at their eyes at under 48° from the parapet
+ * and under 40° from mid-terrace (higher, the faces foreshorten and the brows hide the eyes). Head 1, seen from
+ * straight in front, is the steepest: 45.8° from the parapet's edge and 39.7° from mid-terrace. That leaves little
+ * room: raising it a quarter of a metre, or bringing the terrace's front half a metre forward, takes mid-terrace to 40°.
+ */
 export const FACE_LAYOUT: { x: number; y: number; z: number; tilt: number; scale: number }[] = [
-  { x: -21, y: 28.5, z: 5.0, tilt: 0.2, scale: 1.5 },
-  { x: -7.5, y: 30, z: 5.6, tilt: 0.06, scale: 1.58 },
-  { x: 6, y: 28.6, z: 5.2, tilt: -0.08, scale: 1.52 },
-  { x: 19.5, y: 27.4, z: 4.8, tilt: -0.22, scale: 1.46 },
+  { x: -21, y: 24, z: 5.0, tilt: 0.2, scale: 1.5 },
+  { x: -7.5, y: 25.5, z: 5.6, tilt: 0.06, scale: 1.58 },
+  { x: 6, y: 24.1, z: 5.2, tilt: -0.08, scale: 1.52 },
+  { x: 19.5, y: 22.9, z: 4.8, tilt: -0.22, scale: 1.46 },
 ]
 
-const TERRACE = { x0: -16, x1: 16, z0: 22, z1: 42, top: 0.95 } // top is local y (world ground + 0.45)
+// the front stands 32 m out so the faces aren't seen from right underneath; top is local y (world ground + 0.45)
+const TERRACE = { x0: -16, x1: 16, z0: 32, z1: 42, top: 0.95 }
 export const CRACK_AT = { x: -34, z: 3.3 }
 export const BOULDER_AT = { x: 43, z: 10 }
-export const PLAQUE_AT = { x: 0, z: 26.2 }
+export const PLAQUE_AT = { x: 0, z: TERRACE.z0 + 4.2 }
 
 const CENTRE = { x: 0, z: -15.5, w: 76, h: 41, d: 31 }
 const WING = { x: 51, z: -20, w: 32, h: 31, d: 28, yaw: 0.22 }
@@ -187,19 +202,25 @@ export function buildMonument(f: Frame): Monument {
   ]
   for (const [x, y, z, r, k] of knobs) a.add(roughen(new THREE.IcosahedronGeometry(1, 3), 0.2, 2.4, x), granite, { pos: [x, y, z], scale: [r, r * k, r * 0.85], rot: [0, x * 0.37, 0] })
 
-  // the worked panel the heads are carved from: smoother, paler rock standing proud of the face
+  // the worked panel the heads are carved from: smoother, paler rock standing proud of the face, and the shelf the
+  // collars rest on. Both run at least 0.5 m past the outer heads at every height, and the panel's rounded underside
+  // sinks into the shelf, so no head's hidden sides show beside it or under a collar
   const pale = graniteFn(5, 0.3)
-  a.add(graniteBlock(54, 22, 7, 31, { lump: 1.1, rib: 0.3, top: 0.8, round: 3.5, cell: 1.4, lumpF: 0.22, buried: false }), pale, { pos: [-1.5, 28.5, 0.3] })
-  a.add(graniteBlock(24, 12, 6, 32, { lump: 1.2, rib: 0.4, top: 1.2, round: 3, cell: 1.5, lumpF: 0.25, buried: false }), pale, { pos: [-19, 37.5, -0.4], rot: [0, 0.06, 0] })
-  a.add(graniteBlock(20, 10, 6, 33, { lump: 1.2, rib: 0.4, top: 1.2, round: 3, cell: 1.5, lumpF: 0.25, buried: false }), pale, { pos: [15, 36.5, -0.4], rot: [0, -0.05, 0] })
-  a.add(graniteBlock(48, 9, 8.5, 34, { lump: 1.0, rib: 0.5, top: 1.0, round: 2.5, cell: 1.5, lumpF: 0.2, buried: false }), graniteFn(8, 0.18), { pos: [-2, 15, 1.2] })
-  cols.push({ kind: 'box', x: -1.5, y: 27, z: 0.6, hx: 27, hy: 15.5, hz: 3.6 })
-  // necks and shoulders emerging from the panel under each head
+  a.add(graniteBlock(57.5, 25.5, 7, 31, { lump: 1.1, rib: 0.3, top: 0.8, round: 3.5, cell: 1.4, lumpF: 0.22, buried: false }), pale, { pos: [-0.25, 22.75, 0.3] })
+  a.add(graniteBlock(24, 12, 6, 32, { lump: 1.2, rib: 0.4, top: 1.2, round: 3, cell: 1.5, lumpF: 0.25, buried: false }), pale, { pos: [-19, 33, -0.4], rot: [0, 0.06, 0] })
+  a.add(graniteBlock(20, 10, 6, 33, { lump: 1.2, rib: 0.4, top: 1.2, round: 3, cell: 1.5, lumpF: 0.25, buried: false }), pale, { pos: [15, 32, -0.4], rot: [0, -0.05, 0] })
+  // The shelf's foot is pulled up (its top, where the collars rest, is untouched) so it hangs at least 5 m above the
+  // top of the scree: a player standing there has 3.4 m of air above the eyes, and 1.8 m at the top of a jump
+  a.add(squashBelow(graniteBlock(57, 9, 8.5, 34, { lump: 1.0, rib: 0.5, top: 1.0, round: 2.5, cell: 1.5, lumpF: 0.2, buried: false }), 0.5, 0.4), graniteFn(8, 0.18), { pos: [0, 10.5, 1.2] })
+  cols.push({ kind: 'box', x: -0.25, y: 22.5, z: 0.6, hx: 28.75, hy: 15.5, hz: 3.6 })
+  // under each head a collar of rock, its front sloping back under the chin and its top rising into the panel. It sits
+  // wholly inside the carved collar and the shelf, so it only shows under a placeholder head, whose neck it holds up
   FACE_LAYOUT.forEach((h, i) => {
-    a.add(graniteBlock(6.4 * h.scale, 7.5 * h.scale, 5 * h.scale, 40 + i, { lump: 0.8, rib: 0.3, top: 0.5, round: 3, cell: 1.3, lumpF: 0.3, buried: false }), graniteFn(6 + i, 0.28), { pos: [h.x, h.y - 6.4 * h.scale, h.z - 2.6 * h.scale], rot: [0, h.tilt * 0.6, 0] })
+    const s = h.scale
+    a.add(graniteBlock(4.6 * s, 3 * s, 2.6 * s, 50 + i, { lump: 0.45, rib: 0.2, top: 0.3, round: 1.5, cell: 1.1, lumpF: 0.35 }), pale, { pos: [h.x - 1.72 * s * Math.sin(h.tilt), h.y - 5.86 * s, h.z - 1.72 * s * Math.cos(h.tilt)], rot: [0.52, h.tilt, 0] })
   })
-  // ledges: snow shelves across the walls
-  const ledges: [number, number, number, number][] = [[-52, 18, 11, 2.2], [-61, 9, 8, 2.0], [53, 20, 11, 2.2], [61, 9.5, 8, 2.0], [-33, 24, 7, 1.8], [33, 22, 7, 1.8]]
+  // ledges: snow shelves across the walls (the one west of the panel level with head 0's chin)
+  const ledges: [number, number, number, number][] = [[-52, 18, 11, 2.2], [-61, 9, 8, 2.0], [53, 20, 11, 2.2], [61, 9.5, 8, 2.0], [-33, 19.5, 7, 1.8], [33, 22, 7, 1.8]]
   ledges.forEach(([x, y, len, dep], i) => {
     const fz = frontZ(x) + 0.4
     const yaw = Math.abs(x) > 38 ? Math.sign(x) * WING.yaw : 0
@@ -229,7 +250,15 @@ export function buildMonument(f: Frame): Monument {
     fan.computeVertexNormals()
   }
   a.add(fan, graniteFn(9, 0.25), { pos: [-1, 0, 6.2] })
-  cols.push({ kind: 'box', x: -1, y: 1.62, z: 6.2, hx: 20, hy: 0.5, hz: 6.2, rx: 0.265 })
+  // its collider: a tilted slab whose top is the walking surface, 3 m thick so no hollow opens under its crest, and
+  // behind the crest a wall up to the panel's collider, where the drawn scree meets the cliff (without it a player
+  // walking up the fan dropped into the gap in front of the cliff's collider, inside the rock, and couldn't jump out).
+  // The wall stands out further where the cliff's lumps bulge at eye height, so the camera never ends up in them
+  const fanTilt = 0.265
+  cols.push({ kind: 'box', x: -1, y: 1.62 - Math.cos(fanTilt), z: 6.2 - Math.sin(fanTilt), hx: 20, hy: 1.5, hz: 6.2, rx: fanTilt })
+  for (const [x0, x1, front] of [[-21, 19, 0.65], [-21, -19.25, 1.85], [-7.25, -2.25, 1.4]]) {
+    cols.push({ kind: 'box', x: (x0 + x1) / 2, y: 3.6, z: (front - 1.2) / 2, hx: (x1 - x0) / 2, hy: 3.6, hz: (front + 1.2) / 2 })
+  }
   const fanTop = (x: number, z: number) => {
     const t = (z - 0.2) / 12
     if (t < 0 || t > 1) return 0.5
@@ -303,18 +332,21 @@ export function buildMonument(f: Frame): Monument {
   }
   cols.push({ kind: 'box', x: T.x0, y: T.top + 0.45, z: tcz + 0.5, hx: 0.45, hy: 0.45, hz: td / 2 - 0.5 }, { kind: 'box', x: T.x1, y: T.top + 0.45, z: tcz + 0.5, hx: 0.45, hy: 0.45, hz: td / 2 - 0.5 })
   b.box(10, 0.5, 1.1, granite, [0, 0.58, T.z1 + 0.5])
-  // coin telescopes along the parapet, aimed up at the faces
-  for (const x of [-12, -6.5, 6.5, 12]) {
-    b.cyl(0.2, 0.26, 0.12, iron, [x, T.top + 0.06, T.z0 + 1.5])
-    b.cyl(0.07, 0.09, 1.15, '#3d5a48', [x, T.top + 0.62, T.z0 + 1.5])
-    b.at([x, T.top + 1.32, T.z0 + 1.5], [0.28, (x > 0 ? 1 : -1) * 0.12, 0], () => {
+  // coin telescopes along the parapet, each aimed up at the eyes of the head beyond it (the carved eyes sit about
+  // 3.4 m in front of a head's centre and 0.74 m below it, per unit of scale)
+  for (const [i, x] of [-12, -6.5, 6.5, 12].entries()) {
+    const h = FACE_LAYOUT[i], y = T.top + 1.32, z = T.z0 + 1.5
+    const dx = h.x + 3.4 * h.scale * Math.sin(h.tilt) - x, dy = h.y - 0.74 * h.scale - y, dz = h.z + 3.4 * h.scale * Math.cos(h.tilt) - z
+    b.cyl(0.2, 0.26, 0.12, iron, [x, T.top + 0.06, z])
+    b.cyl(0.07, 0.09, 1.15, '#3d5a48', [x, T.top + 0.62, z])
+    b.at([x, y, z], [Math.atan2(dy, Math.hypot(dx, dz)), Math.atan2(-dx, -dz), 0], () => {
       b.box(0.5, 0.32, 0.56, '#3f6b4f', [0, 0, 0])
       b.box(0.56, 0.08, 0.66, '#2f5240', [0, 0.19, -0.02])
       for (const e of [-0.12, 0.12]) b.cyl(0.07, 0.07, 0.2, iron, [e, 0.02, 0.36], [Math.PI / 2, 0, 0], 8)
       for (const e of [-0.12, 0.12]) b.cyl(0.1, 0.1, 0.12, '#24282a', [e, 0, -0.32], [Math.PI / 2, 0, 0], 8)
       b.box(0.18, 0.2, 0.12, gold, [0.32, -0.04, 0.05])
     })
-    cols.push({ kind: 'cyl', x, y: T.top + 0.7, z: T.z0 + 1.5, r: 0.32, hh: 0.7 })
+    cols.push({ kind: 'cyl', x, y: T.top + 0.7, z, r: 0.32, hh: 0.7 })
   }
   // the plaque: bronze on a granite plinth, facing the approach
   b.box(3.9, 0.9, 1.3, granite, [PLAQUE_AT.x, T.top + 0.45, PLAQUE_AT.z])
@@ -331,7 +363,8 @@ export function buildMonument(f: Frame): Monument {
     })
     cols.push({ kind: 'box', x, y: y + 0.5, z, hx: 1.1, hy: 0.5, hz: 0.35, ry: yaw })
   }
-  for (const x of [-11, -4.5, 4.5, 11]) bench(x, T.top, 36, 0)
+  // at the back, clear of the plaque and whoever is reading it
+  for (const x of [-11, -4.5, 4.5, 11]) bench(x, T.top, T.z1 - 2.5, 0)
   // lamp posts
   const lamp = (x: number, y: number, z: number) => {
     b.cyl(0.16, 0.2, 0.4, iron, [x, y + 0.2, z])
@@ -428,14 +461,14 @@ export function buildMonument(f: Frame): Monument {
     b.cyl(0.35, 0.35, 1.2, timDk, [x0 + 1.4, y0 + 24.5, zA + 1.4], [0, 0, Math.PI / 2], 8)
     b.torus(0.4, 0.08, Math.PI * 2, '#c9b48a', [x1 - 1.3, y0 + 24.15, zA + 1.5], [Math.PI / 2, 0, 0])
     b.cyl(0.28, 0.22, 0.5, '#5a5d60', [x0 + 2.2, y0 + 12.3, zA + 1.2])
-    // boom over the top of the panel and the bosun's chair below it
-    const top = 41.5
+    // boom over the top of the panel and the bosun's chair below it, hanging just clear of head 3, level with its hair
+    const top = 41.5, seat = FACE_LAYOUT[3].y + 4.95
     b.bar([26, top, -2.5], [26, top + 0.6, 6.2], 0.24, 0.24, timDk)
     b.cyl(0.28, 0.28, 0.15, iron, [26, top + 0.45, 6.0], [0, 0, Math.PI / 2], 8)
-    b.beam([26, top + 0.3, 6.1], [26, 33.6, 6.4], 0.03, '#c9b48a', 4)
-    b.beam([26, 33.6, 6.4], [25.6, 32.4, 6.4], 0.025, '#c9b48a', 4)
-    b.beam([26, 33.6, 6.4], [26.4, 32.4, 6.4], 0.025, '#c9b48a', 4)
-    b.box(0.8, 0.07, 0.35, wood, [26, 32.35, 6.4])
+    b.beam([26, top + 0.3, 6.1], [26, seat + 1.25, 6.4], 0.03, '#c9b48a', 4)
+    b.beam([26, seat + 1.25, 6.4], [25.6, seat + 0.05, 6.4], 0.025, '#c9b48a', 4)
+    b.beam([26, seat + 1.25, 6.4], [26.4, seat + 0.05, 6.4], 0.025, '#c9b48a', 4)
+    b.box(0.8, 0.07, 0.35, wood, [26, seat, 6.4])
     b.beam([x1, y0 + 26, zA], [26.5, top, 1.0], 0.03, '#c9b48a', 4)
     cols.push({ kind: 'box', x: (x0 + x1) / 2 + 0.2, y: y0 + 13, z: (zA + zB) / 2 + 0.2, hx: (x1 - x0) / 2 + 0.7, hy: 13, hz: (zB - zA) / 2 + 0.6 })
     // timber offcuts at the foot
@@ -456,6 +489,29 @@ export function buildMonument(f: Frame): Monument {
     for (let k = 0; k < 3; k++) b.add(rockGeo(5 + k, 1), rockCol, { pos: [x + Math.cos(k * 2.1 + i) * s * 1.6, y + 0.1, z + Math.sin(k * 2.1 + i) * s * 1.6], scale: s * 0.35 })
     cols.push({ kind: 'cyl', x, y: y + s * 0.5, z, r: s * 1.1, hh: s * 0.6 })
   })
+  // the open ground between the scree and the parapet: boulders rolled out from the scree, bedded in clusters, a few
+  // junipers, and a young pine at either end, out past the terrace's sides. Nothing tall stands in between, so the
+  // faces stay clear from the terrace
+  {
+    const RF = rand(2201)
+    const near = T.z0 - 2 // nothing closer to the parapet than this
+    const clusters: [number, number, number][] = [[-12, near - 11, 1.8], [-1.5, near - 16, 1.5], [12, near - 6, 1.7], [21, near - 15, 1.6], [-5, near - 4, 1.4], [4, near - 3, 1.25]]
+    clusters.forEach(([cx, cz, big], c) => {
+      for (let k = 0; k < 3; k++) {
+        const s = k ? big * (0.4 + RF() * 0.25) : big, ang = RF() * 6.3, d = k ? big * (1.2 + RF() * 0.5) : 0
+        const x = cx + Math.cos(ang) * d, z = Math.min(near, cz + Math.sin(ang) * d), y = gy(x, z)
+        b.add(rockGeo(3 + ((c * 3 + k) % 7), 1), rockCol, { pos: [x, y - s * 0.2, z], rot: [RF() * 0.5, RF() * 6.3, RF() * 0.5], scale: [s * (1 + RF() * 0.4), s * (0.75 + RF() * 0.25), s * (0.9 + RF() * 0.4)] })
+        if (s > 1.1) cols.push({ kind: 'cyl', x, y: y + s * 0.3, z, r: s * 0.9, hh: s * 0.5 })
+      }
+    })
+    const plants: [number, number, number, boolean][] = [[-19, near - 12, 0.9, false], [-23, near - 4, 0.85, true], [18.5, near - 9, 0.85, false], [23.5, near - 2, 0.8, true], [-18, near - 1, 0.7, false], [2.5, near - 15, 0.75, false]]
+    plants.forEach(([x, z, s, pine], i) => {
+      const y = gy(x, z)
+      _q.setFromAxisAngle(UP, i * 1.7 + 0.4)
+      siteExtras.push({ b: pine ? P.ponderosaYoung(640 + i) : P.juniper(650 + i), m: new THREE.Matrix4().compose(_v.set(x, y - 0.1, z), _q, _s.set(s, s, s)) })
+      cols.push({ kind: 'cyl', x, y: y + 1, z, r: pine ? 0.25 * s : 0.9 * s, hh: 1 })
+    })
+  }
   const site = withExtras(b.build(), siteExtras)
 
   return { cliff, site, avenue, cols, flags, kioskY, studioY, shelf }

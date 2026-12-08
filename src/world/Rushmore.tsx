@@ -7,7 +7,7 @@ import * as THREE from 'three'
 import { CuboidCollider, CylinderCollider, RigidBody } from '@react-three/rapier'
 import { glowMaterial, propMaterial, propMaterialBare } from './sectors/scatter'
 import { makeSnowyMaterial } from './materials'
-import { FACE_LAYOUT, graniteFn, headGeometry, monumentAt, shelfGeometries, type Inst, type Monument } from './sectors/rushmore/monument'
+import { FACE_LAYOUT, PLAQUE_AT, graniteFn, headGeometry, monumentAt, shelfGeometries, type Inst, type Monument } from './sectors/rushmore/monument'
 
 /**
  * The carved faces. Drop each scanned head into public/models/rushmore/ (GLB, facing +Z, about 1 unit tall)
@@ -28,7 +28,7 @@ export const RUSHMORE_FACES: string[] = [
  * is 0.45 m above the plaza.
  */
 export const RUSHMORE_SPOTS: HidingSpot[] = [
-  { id: 'plaque', label: 'Behind the plaque on the viewing terrace', x: 0.9, y: 0.45, z: 24.4 - 18 },
+  { id: 'plaque', label: 'Behind the plaque on the viewing terrace', x: PLAQUE_AT.x + 0.9, y: 0.45, z: PLAQUE_AT.z - 1.8 - 18 },
   { id: 'crack', label: 'In a crack at the base of the cliff', x: -34, y: 0, z: 3.3 - 18 },
   { id: 'boulder', label: 'Beside the big boulder east of the faces', x: 38.8, y: 0, z: 11.8 - 18 },
 ]
@@ -240,7 +240,7 @@ export function Rushmore({ position, yaw }: { position: [number, number, number]
       <Shelf name="massif-rocks" geometry={shelfGeometries().rock} items={m.shelf.rocks} />
       <group name="air-poi-lettering">
         {/* the plaque on the terrace */}
-        <Lettering position={[0, 2.4, 26.45]} tilt={-0.3}>
+        <Lettering position={[PLAQUE_AT.x, 2.4, PLAQUE_AT.z + 0.25]} tilt={-0.3}>
           <Text font={FONT_DISPLAY} fontSize={0.38} color={cream} outlineWidth={0.012} outlineColor={ink} position={[0, 0.18, 0.13]} anchorY="middle">
             Mount Rushmore
           </Text>
