@@ -551,8 +551,9 @@ export function Spawn() {
             'every day at noon ET, Dec 14 to 25.',
             'Some hold a cipher. Others point to the',
             'place around the map where it hides.',
-            'Every solve grows a branch. Grow all 11',
-            'and climb to the star for the last day.',
+            'Solve days 1 to 11 in any order. Each',
+            'grows a branch; grow all 11 to reach the',
+            'star, where Day 12 brings them together.',
           ]}
         />
       </Signboard>

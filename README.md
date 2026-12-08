@@ -26,6 +26,8 @@ The map is a clock face seen from above, with 12 o'clock to the north (-Z).
 | 12 o'clock | Mount Rushmore (friends' faces: see below) |
 | 1–5, 7–11 | Placeholder plazas for the other POIs |
 
+- Days 1–11 stand alone: each can be solved without the others, in any order. Day 12 is the finale that
+  brings them all together.
 - Each solve (days 1–11) grows one bough of a spiral walkway around the tree, in a different order for each player.
   When all 11 have grown, the walkway reaches the star and the Day 12 present appears there.
 - Walking within 26 units of a POI reveals it on your map (`M`). Until then it shows as `???` under cloud.
@@ -90,7 +92,8 @@ In the Table editor:
     `x`/`y`/`z` nudge it in metres (+z toward the tree, +x to its right, y up). Without `spot`, x/y/z are
     positions in that place's frame. `poi` can also be `"spawn"` or `"tree"` (the tree's centre,
     unrotated); Day 12 uses `{"poi": "tree", "x": 0, "y": 0, "z": 2.6, "top": true}` for the star platform.
-  - `prompt`: the question text shown in the pop-up.
+  - `prompt`: the question text shown in the pop-up. Days 1–11 should each work on their own, with no answer
+    from another day needed; Day 12 is where the other eleven come together.
   - `pdf_path` (optional): upload the printable version to the private `questions` storage bucket
     (Storage → questions), then put its file name here, e.g. `day-01.pdf`. Without one, the pop-up offers
     a clean print view of `prompt` instead (which can also be saved as a PDF).
