@@ -1,0 +1,216 @@
+/**
+ * Transitions and teleports (FEATURES.md §2.8): the veil fade, queued teleports, fade-teleports, shader warm-up,
+ * moving blockers and fall hooks. DOM handlers never move bodies: they queue, and the driver applies the queue at the
+ * top of its next tick.
+ */
+import * as THREE from 'three'
+import { create } from 'zustand'
+import { now } from '../lib/clock'
+import { spawnLocked, SPAWN } from '../lib/config'
+import { prefersReducedMotion } from './hooks'
+import { findStandSpot } from './standSpot'
+import { activeId, endActivity } from './store'
+import type { MovingBlocker, TransitionSpec } from './types'
+
+// ---- the veil -------------------------------------------------------------------------------------------------
+export type VeilState = { on: boolean; color: string; caption: string | null; ms: number }
+/** The full-screen colour fade (Veil.tsx draws it). */
+export const useVeil = create<VeilState>(() => ({ on: false, color: '#0b0d14', caption: null, ms: 300 }))
+
+let veilToken = 0
+let opaque = false
+/** Whether a fade currently covers the screen completely (an exit then snaps the camera instead of blending). */
+export function veilOpaque(): boolean {
+  return opaque
+}
+/** Whether a fade is on its way to covering the screen (fading out, not yet opaque). */
+export function veilClosing(): boolean {
+  return useVeil.getState().on && !opaque
+}
+
+const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, Math.max(0, ms)))
+const frames = (n: number) =>
+  new Promise<void>((resolve) => {
+    let left = n
+    const step = () => (--left <= 0 ? resolve() : requestAnimationFrame(step))
+    requestAnimationFrame(step)
+  })
+
+/**
+ * Fades to a colour (with an optional caption), runs `mid` while the screen is covered (the hold lasts at least
+ * `hold` ms and until `mid` resolves), then fades back. Reduced motion: 150 ms crossfades, same mid. A newer
+ * transition takes over the veil from an older one.
+ */
+export async function runTransition(spec: TransitionSpec): Promise<void> {
+  const reduced = prefersReducedMotion()
+  const outMs = reduced ? Math.min(150, spec.out) : spec.out
+  const inMs = reduced ? Math.min(150, spec.in) : spec.in
+  const token = ++veilToken
+  useVeil.setState({ on: true, color: spec.color ?? '#0b0d14', caption: spec.caption ?? null, ms: outMs })
+  await sleep(outMs)
+  if (token === veilToken) opaque = true
+  try {
+    await Promise.all([Promise.resolve().then(() => spec.mid?.()), sleep(spec.hold)])
+  } catch (e) {
+    console.error('[codemas] transition mid failed', e)
+  }
+  // let a queued teleport land and the camera snap before the picture comes back
+  await frames(2)
+  if (token !== veilToken) return
+  opaque = false
+  useVeil.setState({ on: false, ms: inMs })
+  await sleep(inMs)
+}
+
+// ---- queued teleports -------------------------------------------------------------------------------------------
+export type QueuedTeleport = { feet: THREE.Vector3; yaw: number; pitch: number | null; snap: boolean }
+let queued: QueuedTeleport | null = null
+let tp = 0
+
+/** @internal Queue a body move to these feet, applied at the top of the next tick. The latest queued move wins. */
+export function queueTeleport(feet: THREE.Vector3, yaw: number, pitch: number | null, snap: boolean, bumpTp = true) {
+  queued = { feet: feet.clone(), yaw, pitch, snap }
+  if (bumpTp) tp++
+}
+/** @internal driver */
+export function takeTeleport(): QueuedTeleport | null {
+  const q = queued
+  queued = null
+  return q
+}
+/** @internal driver: whether a teleport is already queued (an exit's own move then yields to it). */
+export function teleportQueued(): boolean {
+  return queued !== null
+}
+/** Increments on every teleport, so remotes snap instead of lerping (presence `tp`). */
+export function teleportCount(): number {
+  return tp
+}
+
+// the spawn town: the fenced plaza (Spawn.tsx's PLAZA and FENCE_R), which LOCK_SPAWN keeps everyone inside before launch
+const PLAZA_X = SPAWN.x
+const PLAZA_Z = SPAWN.z - 12
+const PLAZA_R = 34
+const inSpawnTown = (x: number, z: number) => Math.hypot(x - PLAZA_X, z - PLAZA_Z) <= PLAZA_R
+
+/**
+ * Moves the player's feet to `pos` facing `yaw` (queued to the next tick; snaps the camera, bumps presence `tp`).
+ * A running activity ends with 'teleport'. With `validate`, the nearest stand spot is used (false if there is none).
+ * While LOCK_SPAWN holds before launch, destinations outside the spawn town are refused (false).
+ */
+export function teleportPlayer(pos: THREE.Vector3, yaw: number, o: { pitch?: number; validate?: boolean } = {}): boolean {
+  if (spawnLocked(now()) && !inSpawnTown(pos.x, pos.z)) return false
+  let feet = pos
+  if (o.validate) {
+    const s = findStandSpot(pos, { facing: yaw })
+    if (!s) return false
+    feet = s
+  }
+  if (activeId()) endActivity('teleport')
+  queueTeleport(feet, yaw, o.pitch ?? null, true)
+  return true
+}
+
+/** teleportPlayer behind a quick fade (600 ms or less in all). Resolves with teleportPlayer's answer. */
+export async function fadeTeleport(pos: THREE.Vector3, yaw: number, o: { color?: string; ms?: number } = {}): Promise<boolean> {
+  const ms = Math.min(600, Math.max(150, o.ms ?? 600))
+  let ok = false
+  await runTransition({
+    out: ms * 0.35,
+    hold: ms * 0.2,
+    in: ms * 0.45,
+    color: o.color,
+    mid: () => {
+      ok = teleportPlayer(pos, yaw, { validate: true })
+    },
+  })
+  return ok
+}
+
+// ---- renderer hooks -------------------------------------------------------------------------------------------
+let renderer: { gl: THREE.WebGLRenderer; scene: THREE.Scene; camera: THREE.Camera } | null = null
+/** @internal World.tsx */
+export function bindRenderer(r: typeof renderer) {
+  renderer = r
+}
+/** Compiles every shader the scene needs now (renderer.compileAsync): await it inside a fade's hold. */
+export async function warmPrograms(): Promise<void> {
+  if (!renderer) return
+  try {
+    await renderer.gl.compileAsync(renderer.scene, renderer.camera)
+  } catch (e) {
+    console.warn('[codemas] warmPrograms', e)
+  }
+}
+
+// ---- moving blockers and fall hooks -----------------------------------------------------------------------------
+const blockerFills = new Set<(out: MovingBlocker[]) => number>()
+/** Moving boxes (trains) that push a walking player out. `fill` writes into `out` and returns how many it wrote. */
+export function registerMovingBlockers(fill: (out: MovingBlocker[]) => number): () => void {
+  blockerFills.add(fill)
+  return () => {
+    blockerFills.delete(fill)
+  }
+}
+const SLOTS = 32
+const slots: MovingBlocker[] = Array.from({ length: SLOTS }, () => ({ x: 0, z: 0, hx: 0, hz: 0, yaw: 0 }))
+
+/**
+ * @internal the walker: how far to push a capsule of radius `r` at (x, z) out of every moving blocker, written to
+ * `push` (x, z). Returns false (and costs nothing) when none is registered.
+ */
+export function movingPush(x: number, z: number, r: number, push: { x: number; z: number }): boolean {
+  push.x = push.z = 0
+  if (!blockerFills.size) return false
+  let any = false
+  for (const fill of blockerFills) {
+    const n = Math.min(SLOTS, fill(slots))
+    for (let i = 0; i < n; i++) {
+      const b = slots[i]
+      const c = Math.cos(b.yaw)
+      const s = Math.sin(b.yaw)
+      const dx = x + push.x - b.x
+      const dz = z + push.z - b.z
+      // into the box's frame (its local +z along its yaw)
+      const lx = dx * c - dz * s
+      const lz = dx * s + dz * c
+      const px = b.hx + r - Math.abs(lx)
+      const pz = b.hz + r - Math.abs(lz)
+      if (px <= 0 || pz <= 0) continue
+      any = true
+      let ox = 0
+      let oz = 0
+      if (px < pz) ox = Math.sign(lx || 1) * px
+      else oz = Math.sign(lz || 1) * pz
+      // back to the world frame
+      push.x += ox * c + oz * s
+      push.z += -ox * s + oz * c
+    }
+  }
+  return any
+}
+
+export type FallState = { vy: number; feet: THREE.Vector3; clearance: number }
+const fallHooks = new Set<(s: FallState) => boolean>()
+/** Consulted every frame while walking and airborne; return true when the hook started an activity (no more hooks run). */
+export function registerFallHook(fn: (s: FallState) => boolean): () => void {
+  fallHooks.add(fn)
+  return () => {
+    fallHooks.delete(fn)
+  }
+}
+/** @internal the walker */
+export function hasFallHooks(): boolean {
+  return fallHooks.size > 0
+}
+/** @internal the walker: runs the hooks; true if one took over. */
+export function runFallHooks(s: FallState): boolean {
+  for (const fn of fallHooks) {
+    try {
+      if (fn(s)) return true
+    } catch (e) {
+      console.error('[codemas] fall hook failed', e)
+    }
+  }
+  return false
+}

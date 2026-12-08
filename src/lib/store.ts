@@ -13,7 +13,8 @@ export type Modal =
   | { kind: 'board' }
   | { kind: 'profile' }
 
-export type Prompt = { id: string; label: string } | null
+/** The "press E" prompt on screen: its text, its key (E unless said), a ring, and a disabled or pending look. */
+export type Prompt = { id: string; label: string; key?: string; ring?: boolean; disabled?: boolean; pending?: boolean } | null
 export type Toast = { id: number; title: string; body?: string; tone?: 'gold' | 'green' | 'plain' }
 
 type State = {
@@ -40,6 +41,8 @@ type State = {
   pendingSegment: number | null
   remoteCount: number
   worldReady: boolean
+  /** The loader has finished fading out: until then the HUD stays inert and hidden underneath it. */
+  loaderGone: boolean
 
   boot(): Promise<void>
   setUser(u: AuthUser | null): Promise<void>
@@ -81,6 +84,7 @@ export const useGame = create<State>((set, get) => ({
   pendingSegment: null,
   remoteCount: 0,
   worldReady: false,
+  loaderGone: false,
 
   async boot() {
     backend.onAuthChange((u) => void get().setUser(u))
@@ -128,7 +132,18 @@ export const useGame = create<State>((set, get) => ({
   },
   setPrompt(prompt) {
     const cur = get().prompt
-    if (cur?.id === prompt?.id && cur?.label === prompt?.label) return
+    if (cur === prompt) return
+    if (
+      cur &&
+      prompt &&
+      cur.id === prompt.id &&
+      cur.label === prompt.label &&
+      cur.key === prompt.key &&
+      !!cur.ring === !!prompt.ring &&
+      !!cur.disabled === !!prompt.disabled &&
+      !!cur.pending === !!prompt.pending
+    )
+      return
     set({ prompt })
   },
   setLocked(locked) {

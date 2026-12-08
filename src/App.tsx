@@ -1,14 +1,19 @@
 import { useEffect, useState } from 'react'
 import { World } from './world/World'
 import { Hud } from './ui/Hud'
-import { closeMenu, openMenu, requestPlay, useMenu } from './ui/Menu'
+import { closeMenu, noteMapOpen, openMenu, resumePointer, useMenu } from './ui/Menu'
 import { Modals } from './ui/Modals'
 import { DesktopOnly, Landing, Onboarding } from './ui/Screens'
 import { Loading } from './ui/Loading'
 import { useGame } from './lib/store'
-import { interactables, keys, player } from './lib/runtime'
+import { interactables, player } from './lib/runtime'
 import { startAudio } from './lib/audio'
-import { SHOT } from './lib/devflags'
+import { DEFAULT_AVATAR } from './lib/types'
+import { HUD, PLAY, SHOT } from './lib/devflags'
+import { activeDef, noteLock, setInterrupt } from './activity/store'
+import { escapeActivity } from './activity/driver'
+import { clearKeys, keyDown, keyUp } from './activity/input'
+import './activity/dev'
 
 if (import.meta.env.DEV) { const w = window as unknown as { __codemas?: object }; w.__codemas = { ...w.__codemas, player, interactables, useGame } }
 
@@ -17,8 +22,11 @@ const finePointer = () => window.matchMedia('(hover: hover) and (pointer: fine)'
 /** Room for the windows and the leaderboard. Zooming in narrows the page too, so this is checked again on resize. */
 const wideEnough = () => window.innerWidth >= 900
 
-/** When the mouse was last freed, so the Escape that freed it doesn't also open the menu. */
+/** When the mouse was last freed, so the Escape that freed it doesn't also open the menu (or end an activity). */
 let unlockedAt = 0
+
+/** Keys a running activity always gets (and a focused HUD button never does): Space, Enter, Shift and the arrows. */
+const ACTIVITY_KEYS = new Set(['Space', 'Enter', 'NumpadEnter', 'ShiftLeft', 'ShiftRight', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'])
 
 export default function App() {
   const phase = useGame((s) => s.phase)
@@ -33,20 +41,38 @@ export default function App() {
   }, [desktop])
 
   useEffect(() => {
-    void useGame.getState().boot()
+    if (SHOT) useGame.setState({ loaderGone: true }) // no loader in a shot
+    if (PLAY) {
+      // ?shot=1&play=1: a local player `shot`, signed in for this page only (nothing saved, so later shots stay
+      // signed out)
+      const id = 'local-shot'
+      useGame.setState({ user: { id, name: 'shot' }, profile: { id, full_name: 'Shot', username: 'shot', avatar: DEFAULT_AVATAR }, phase: 'ready' })
+      void useGame.getState().refresh()
+    } else void useGame.getState().boot()
     const refresh = setInterval(() => void useGame.getState().refresh(), 60_000)
     return () => clearInterval(refresh)
   }, [])
 
-  // pointer lock state
+  // pointer lock state; losing it is an activity's 'unlock' interrupt
   useEffect(() => {
     const onChange = () => {
       const locked = !!document.pointerLockElement
       if (!locked) unlockedAt = performance.now()
       useGame.getState().setLocked(locked)
+      noteLock(locked)
     }
     document.addEventListener('pointerlockchange', onChange)
     return () => document.removeEventListener('pointerlockchange', onChange)
+  }, [])
+  // the other activity interrupts from outside the world: a hidden tab, and the menu
+  useEffect(() => {
+    const onVisibility = () => setInterrupt('hidden', document.hidden)
+    document.addEventListener('visibilitychange', onVisibility)
+    const offMenu = useMenu.subscribe((m) => setInterrupt('menu', m.open))
+    return () => {
+      document.removeEventListener('visibilitychange', onVisibility)
+      offMenu()
+    }
   }, [])
   // leaving the world (signed out here or in another tab) hands the mouse back to the page
   useEffect(() => {
@@ -61,11 +87,21 @@ export default function App() {
     }
     const down = (e: KeyboardEvent) => {
       const st = useGame.getState()
-      // nothing answers keys until the world is up: until then the loader covers everything
-      if (st.phase !== 'ready' || !st.worldReady) return
-      // while the mouse is captured, Tab would only wander off into the page behind the game
-      if (e.code === 'Tab' && document.pointerLockElement) return e.preventDefault()
+      // nothing answers keys until the loader is gone: until then it covers everything (and the HUD under it is
+      // inert, so a menu opened now would sit there without focus)
+      if (st.phase !== 'ready' || !st.worldReady || !st.loaderGone) return
       const menuOpen = useMenu.getState().open
+      const def = activeDef()
+      // Tab is a running activity's when it lists it (the lookout cycles labels with it, locked or not); otherwise,
+      // while the mouse is captured, Tab would only wander off into the page behind the game
+      if (e.code === 'Tab') {
+        if (def?.keys?.includes('Tab') && !menuOpen && !st.modal && !typing(e)) {
+          e.preventDefault()
+          keyDown('Tab', e.repeat)
+          return
+        }
+        if (document.pointerLockElement) return e.preventDefault()
+      }
       if (typing(e)) {
         // a text field keeps its keys, except Escape, which still closes the window (or menu) it sits in
         if (e.code !== 'Escape' || !(menuOpen || st.modal)) return
@@ -77,6 +113,10 @@ export default function App() {
         if (menuOpen) closeMenu()
         else if (st.modal) st.closeModal()
         else if (st.mode === 'map') st.setMode('play')
+        // then a running activity: it may veto one Esc, else it ends (not the Escape that just freed the mouse)
+        else if (def) {
+          if (performance.now() - unlockedAt > 400) escapeActivity()
+        }
         // Escape while playing frees the mouse (the browser does that); once it's free, Escape opens the menu.
         // Only a real key press opens it: a scripted Escape (tools resetting the UI) is for dismissing things.
         else if (e.isTrusted && st.mode === 'play' && !document.pointerLockElement && performance.now() - unlockedAt > 400) openMenu('first')
@@ -96,23 +136,31 @@ export default function App() {
         }
         return
       }
-      keys.add(e.code)
+      if (def) {
+        // a running activity swallows its blocked keys, and gets Space, Enter, Shift, the arrows and its own keys,
+        // never a focused HUD button (the paused sheet included: Enter there is the driver's Resume, or the
+        // activity's own input.confirmPressed when it raised the sheet)
+        if (def.blockKeys?.includes(e.code)) return e.preventDefault()
+        if (ACTIVITY_KEYS.has(e.code) || def.keys?.includes(e.code)) e.preventDefault()
+      }
+      keyDown(e.code, e.repeat)
       if (e.code === 'Space') e.preventDefault()
       if (e.repeat || st.mode === 'cinematic') return
       if (e.code === 'KeyM') {
         if (st.mode === 'map') {
           st.setMode('play')
-          requestPlay()
+          resumePointer()
         } else {
+          noteMapOpen()
           document.exitPointerLock()
           st.setMode('map')
         }
       }
       if (e.code === 'KeyL') st.openModal({ kind: 'leaderboard' })
-      if (e.code === 'KeyE' && st.mode === 'play' && st.prompt) interactables.get(st.prompt.id)?.action()
+      if (e.code === 'KeyE' && st.mode === 'play' && st.prompt && !st.prompt.disabled && !st.prompt.pending) interactables.get(st.prompt.id)?.action()
     }
-    const up = (e: KeyboardEvent) => keys.delete(e.code)
-    const blur = () => keys.clear()
+    const up = (e: KeyboardEvent) => keyUp(e.code)
+    const blur = () => clearKeys()
     window.addEventListener('keydown', down)
     window.addEventListener('keyup', up)
     window.addEventListener('blur', blur)
@@ -123,7 +171,13 @@ export default function App() {
     }
   }, [])
 
-  if (SHOT) return <World />
+  if (SHOT)
+    return (
+      <>
+        <World />
+        {HUD && phase === 'ready' && <Hud />}
+      </>
+    )
   if (!desktop) return <DesktopOnly tooNarrow={finePointer()} />
 
   return (

@@ -12,7 +12,16 @@
  * --spots puts a magenta gift-sized marker on each of the POI's hiding spots and photographs it from 6 m.
  * Other flags: --with 6,8 (also render these parts), --out <dir>, --size 1280x720, --hour <h> (for --cam on
  * center/frontier), --base http://localhost:5199, --timeout 180 (s), --keep (leave the browser running),
- * --query "k=v&k2=v2" (extra URL parameters, e.g. lod=2 to draw every tree at one level of detail).
+ * --query "k=v&k2=v2" (extra URL parameters, e.g. lod=2 to draw every tree at one level of detail; play=1 signs in a
+ * local player and puts it on the ground, hud=1 adds the HUD, fps=30 steps the game at exactly 30 frames a second).
+ *
+ *   --js "<expr>"     run this in the page once the world is ready (awaited; `useGame` is in scope, and the dev API is
+ *                     `__codemas`); whatever it returns is printed. Views and numbers come after it.
+ *   --wait <ms>       wait this long after the world is ready (and after --js) before the views
+ *   --cam live        photograph the game's own camera as it is (the player's eyes with play=1), not a pinned one
+ *
+ * It first prints the dev server's root folder and git HEAD (`__codemas.build()`). If the page reloads during a
+ * capture (Vite reloading after someone saved a file), it says `reloaded mid-capture` and starts over once.
  *
  * Needs the dev server (`npm run dev -- --port 5199`) and Google Chrome. At most 2 browsers run at once
  * across every caller on this machine (CODEMAS_SHOOT_SLOTS); others wait their turn. Each one renders the whole
@@ -207,96 +216,176 @@ async function main() {
   await send('Page.enable')
   await send('Emulation.setDeviceMetricsOverride', { width: W, height: H, deviceScaleFactor: 1, mobile: false })
 
+  // A reload nobody asked for (Vite reloading the page after someone saved a file) spoils the capture: notice it (a
+  // main-frame navigation we did not start, or the page's context vanishing under an evaluate) and start over once.
+  let navExpected = true
+  let reloaded = false
+  cdp.on((msg) => {
+    if (msg.sessionId !== sessionId) return
+    if (msg.method === 'Page.frameNavigated' && !msg.params.frame.parentId && !navExpected) reloaded = true
+  })
+  const GONE = /Execution context was destroyed|Cannot find context with specified id|Inspected target navigated or closed/
   const evaluate = async (expr) => {
-    const r = await send('Runtime.evaluate', { expression: expr, awaitPromise: true, returnByValue: true })
+    let r
+    try {
+      r = await send('Runtime.evaluate', { expression: expr, awaitPromise: true, returnByValue: true })
+    } catch (e) {
+      if (GONE.test(e.message) && !navExpected) reloaded = true
+      throw e
+    }
     if (r.exceptionDetails) throw new Error(r.exceptionDetails.exception?.description ?? r.exceptionDetails.text)
     return r.result.value
   }
+  const checkReload = () => {
+    if (reloaded) throw new Error('RELOADED')
+  }
 
-  const extra = opt('query', '')
+  const extra = opt('query', '').replace(/^[?&]+/, '')
+  const js = opt('js', '')
+  const waitMs = Number(opt('wait', '0')) || 0
   const url = `${BASE}/?shot=1&focus=${encodeURIComponent(parts.join(','))}${extra ? `&${extra}` : ''}`
-  const t0 = Date.now()
-  await send('Page.navigate', { url })
   const overlayJs = `(() => { const o = document.querySelector('vite-error-overlay'); if (!o) return null; const r = o.shadowRoot; if (!r) return 'vite error overlay'; return [r.querySelector('.message')?.textContent, r.querySelector('.file')?.textContent].filter(Boolean).join('\\n  at ') })()`
-  let ready = false
-  while (Date.now() - t0 < TIMEOUT) {
-    await sleep(700)
-    let overlay = null
-    try {
-      overlay = await evaluate(overlayJs)
-    } catch {
-      /* page still navigating */
-    }
-    if (overlay) {
-      console.log(`COMPILE ERROR (the page did not build — usually a syntax error in a .ts/.tsx file):\n  ${overlay.slice(0, 1500)}`)
-      process.exitCode = 3
-      return
-    }
-    try {
-      ready = await evaluate(`!!window.__codemas?.ready?.(${JSON.stringify(parts)})`)
-    } catch {
-      ready = false
-    }
-    if (ready) break
-  }
-  if (!ready) {
-    console.log(`TIMEOUT: the world did not become ready within ${TIMEOUT / 1000}s.`)
-    if (errors.length) console.log(`console errors:\n  ${[...new Set(errors)].slice(0, 15).join('\n  ')}`)
-    process.exitCode = 4
-    return
-  }
-  await evaluate('window.__codemas.frames(40)')
-  await sleep(1500) // fonts and textures
-  const gpu = await evaluate(`(() => { const gl = window.__codemas.gl.getContext(); const e = gl.getExtension('WEBGL_debug_renderer_info'); return e ? gl.getParameter(e.UNMASKED_RENDERER_WEBGL) : 'unknown' })()`)
-  console.log(`ready in ${((Date.now() - t0) / 1000).toFixed(1)}s (${url}, gpu: ${gpu})`)
 
-  const shots = []
-  const all = [...views.map((v) => ({ label: v, spec: JSON.stringify(v) })), ...cams.map((c, i) => ({ label: `cam${i + 1}`, spec: camSpec(c) }))]
-  if (all.length) fs.mkdirSync(OUT, { recursive: true })
-  for (const v of all) {
-    try {
-      const cam = await evaluate(`window.__codemas.view(${hour}, ${v.spec})`)
-      await evaluate('window.__codemas.frames(14)')
-      const shot = await send('Page.captureScreenshot', { format: 'jpeg', quality: 82 })
-      const file = path.join(OUT, `${v.label}.jpg`)
-      fs.writeFileSync(file, Buffer.from(shot.data, 'base64'))
-      let line = `${file}   camera ${cam.pos.map((n) => n.toFixed(0)).join(',')} → ${cam.look.map((n) => n.toFixed(0)).join(',')}`
-      if (flag('calls')) {
-        const dc = await evaluate(`window.__codemas.drawCalls(${JSON.stringify(part)})`)
-        if (dc) {
-          const parts = Object.entries(dc.groups).map(([k, g]) => `${k} ${g.calls} calls / ${(g.triangles / 1000).toFixed(0)}k tris`).join(', ')
-          line += `\n      whole frame ${dc.total.calls} draw calls, ${(dc.total.triangles / 1e6).toFixed(2)}M tris (main + shadow pass); of which ${parts}`
-        }
-        await evaluate('window.__codemas.frames(3)')
+  /** One whole capture: load, wait for the world, then the script, views and numbers. Returns false when it stopped early. */
+  const capture = async () => {
+    const t0 = Date.now()
+    navExpected = true
+    await send('Page.navigate', { url })
+    let ready = false
+    while (Date.now() - t0 < TIMEOUT) {
+      await sleep(700)
+      let overlay = null
+      try {
+        overlay = await evaluate(overlayJs)
+      } catch {
+        /* page still navigating */
       }
-      shots.push(line)
-    } catch (e) {
-      shots.push(`${v.label}: FAILED ${e.message}`)
+      if (overlay) {
+        console.log(`COMPILE ERROR (the page did not build — usually a syntax error in a .ts/.tsx file):\n  ${overlay.slice(0, 1500)}`)
+        process.exitCode = 3
+        return false
+      }
+      try {
+        ready = await evaluate(`!!window.__codemas?.ready?.(${JSON.stringify(parts)})`)
+      } catch {
+        ready = false
+      }
+      if (ready) break
     }
-  }
-  if (flag('spots') && isSector) {
-    // a magenta gift-sized marker on every hiding spot of this part's POI, each framed from 6 m toward the tree
-    const spots = await evaluate(`window.__codemas.markSpots(${hour})`)
-    fs.mkdirSync(OUT, { recursive: true })
-    for (const s of spots ?? []) {
-      await evaluate(`window.__codemas.view(null, ${JSON.stringify(s.cam)})`)
-      await evaluate('window.__codemas.frames(14)')
-      const shot = await send('Page.captureScreenshot', { format: 'jpeg', quality: 82 })
-      const file = path.join(OUT, `spot-${s.id}.jpg`)
-      fs.writeFileSync(file, Buffer.from(shot.data, 'base64'))
-      shots.push(`${file}   hiding spot "${s.id}" (${s.label}) at ${s.pos.map((n) => n.toFixed(1)).join(',')}`)
+    if (!ready) {
+      console.log(`TIMEOUT: the world did not become ready within ${TIMEOUT / 1000}s.`)
+      if (errors.length) console.log(`console errors:\n  ${[...new Set(errors)].slice(0, 15).join('\n  ')}`)
+      process.exitCode = 4
+      return false
     }
-    if (!spots?.length) shots.push('no hiding spots found for this part')
-  }
-  if (shots.length) console.log(`\nSHOTS\n${shots.join('\n')}`)
+    navExpected = false
+    const build = await evaluate('(() => { const b = window.__codemas?.build?.(); return b ? JSON.stringify(b) : null })()').catch(() => null)
+    console.log(`build ${build ?? '(no __codemas.build in this page)'}`)
+    await evaluate('window.__codemas.frames(40)')
+    await sleep(1500) // fonts and textures
+    checkReload()
+    const gpu = await evaluate(`(() => { const gl = window.__codemas.gl.getContext(); const e = gl.getExtension('WEBGL_debug_renderer_info'); return e ? gl.getParameter(e.UNMASKED_RENDERER_WEBGL) : 'unknown' })()`)
+    console.log(`ready in ${((Date.now() - t0) / 1000).toFixed(1)}s (${url}, gpu: ${gpu})`)
 
-  if (flag('census')) {
-    const c = await evaluate(`window.__codemas.census(${JSON.stringify(part)})`)
-    printCensus(c)
+    if (js) {
+      try {
+        const value = await evaluate(`(async () => { const useGame = window.__codemas?.useGame; return await (${js}) })()`)
+        checkReload()
+        if (value !== null && value !== undefined) console.log(`\nJS RESULT\n${typeof value === 'string' ? value : JSON.stringify(value, null, 2)}`)
+        else console.log('\nJS RESULT (none)')
+      } catch (e) {
+        if (reloaded) throw new Error('RELOADED')
+        console.log(`\nJS FAILED: ${e.message.split('\n').slice(0, 6).join('\n  ')}`)
+        process.exitCode = 1
+      }
+    }
+    if (waitMs > 0) {
+      await sleep(waitMs)
+      checkReload()
+    }
+
+    const shots = []
+    const all = [
+      ...views.map((v) => ({ label: v, spec: JSON.stringify(v) })),
+      ...cams.map((c, i) => ({ label: c === 'live' ? `live${cams.length > 1 ? i + 1 : ''}` : `cam${i + 1}`, spec: c === 'live' ? null : camSpec(c) })),
+    ]
+    if (all.length) fs.mkdirSync(OUT, { recursive: true })
+    for (const v of all) {
+      try {
+        let cam = null
+        if (v.spec === null) await evaluate('window.__codemas.land()')
+        else cam = await evaluate(`window.__codemas.view(${hour}, ${v.spec})`)
+        await evaluate('window.__codemas.frames(14)')
+        checkReload()
+        if (v.spec === null) {
+          cam = await evaluate(`(() => { const c = window.__codemas.camera; if (!c) return null; const d = c.getWorldDirection(new c.position.constructor()); return { pos: c.position.toArray(), look: c.position.clone().addScaledVector(d, 10).toArray() } })()`)
+        }
+        const shot = await send('Page.captureScreenshot', { format: 'jpeg', quality: 82 })
+        checkReload()
+        const file = path.join(OUT, `${v.label}.jpg`)
+        fs.writeFileSync(file, Buffer.from(shot.data, 'base64'))
+        let line = cam ? `${file}   camera ${cam.pos.map((n) => n.toFixed(0)).join(',')} → ${cam.look.map((n) => n.toFixed(0)).join(',')}` : file
+        if (flag('calls')) {
+          const dc = await evaluate(`window.__codemas.drawCalls(${JSON.stringify(part)})`)
+          if (dc) {
+            const parts = Object.entries(dc.groups).map(([k, g]) => `${k} ${g.calls} calls / ${(g.triangles / 1000).toFixed(0)}k tris`).join(', ')
+            line += `\n      whole frame ${dc.total.calls} draw calls, ${(dc.total.triangles / 1e6).toFixed(2)}M tris (main + shadow pass); of which ${parts}`
+          }
+          await evaluate('window.__codemas.frames(3)')
+        }
+        shots.push(line)
+      } catch (e) {
+        if (reloaded) throw new Error('RELOADED')
+        shots.push(`${v.label}: FAILED ${e.message}`)
+      }
+    }
+    if (flag('spots') && isSector) {
+      // a magenta gift-sized marker on every hiding spot of this part's POI, each framed from 6 m toward the tree
+      const spots = await evaluate(`window.__codemas.markSpots(${hour})`)
+      fs.mkdirSync(OUT, { recursive: true })
+      for (const s of spots ?? []) {
+        await evaluate(`window.__codemas.view(null, ${JSON.stringify(s.cam)})`)
+        await evaluate('window.__codemas.frames(14)')
+        checkReload()
+        const shot = await send('Page.captureScreenshot', { format: 'jpeg', quality: 82 })
+        const file = path.join(OUT, `spot-${s.id}.jpg`)
+        fs.writeFileSync(file, Buffer.from(shot.data, 'base64'))
+        shots.push(`${file}   hiding spot "${s.id}" (${s.label}) at ${s.pos.map((n) => n.toFixed(1)).join(',')}`)
+      }
+      if (!spots?.length) shots.push('no hiding spots found for this part')
+    }
+    if (shots.length) console.log(`\nSHOTS\n${shots.join('\n')}`)
+
+    if (flag('census')) {
+      const c = await evaluate(`window.__codemas.census(${JSON.stringify(part)})`)
+      checkReload()
+      printCensus(c)
+    }
+    if (flag('terrain') && isSector) {
+      const t = await evaluate(`window.__codemas.terrain(${hour})`)
+      checkReload()
+      console.log(`\nTERRAIN (sector ${hour})\n${JSON.stringify(t, null, 1)}`)
+    }
+    return true
   }
-  if (flag('terrain') && isSector) {
-    const t = await evaluate(`window.__codemas.terrain(${hour})`)
-    console.log(`\nTERRAIN (sector ${hour})\n${JSON.stringify(t, null, 1)}`)
+
+  try {
+    await capture()
+  } catch (e) {
+    if (e.message !== 'RELOADED') throw e
+    console.log('\nreloaded mid-capture\n')
+    reloaded = false
+    errors.length = 0
+    try {
+      await capture()
+    } catch (e2) {
+      if (e2.message === 'RELOADED') {
+        console.log('RELOADED AGAIN: the page reloaded twice mid-capture (someone keeps saving files); try again')
+        process.exitCode = 5
+        return
+      }
+      throw e2
+    }
   }
   const uniq = [...new Set(errors)]
   if (uniq.length) console.log(`\nCONSOLE ERRORS/WARNINGS (${uniq.length})\n  ${uniq.slice(0, 25).join('\n  ')}`)

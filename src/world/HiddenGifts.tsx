@@ -11,6 +11,8 @@ import { useGlowTexture } from './Sky'
 import { recoveredPosition, WRAPS } from './Presents'
 import { wrappingPaper } from './textures'
 import { POI_BUILDS } from './places'
+import { activeDef } from '../activity/store'
+import { setSpotSource, spotReach } from '../activity/prompts'
 
 const Y = new THREE.Vector3(0, 1, 0)
 
@@ -22,29 +24,71 @@ export function resolveSpot(h: HideSpot) {
   return { x: (named?.x ?? 0) + (h.x ?? 0), y: (named?.y ?? 0) + (h.y ?? 0), z: (named?.z ?? 0) + (h.z ?? 0), named: !!named }
 }
 
+/** A hide's frame: its origin, its yaw (+z toward the tree), and whether heights count from the POI's pad (origin.y). */
+type HideFrame = { origin: THREE.Vector3; yaw: number; pad: boolean }
+function hideFrame(poi: string): HideFrame {
+  if (poi === 'spawn') return { origin: new THREE.Vector3(SPAWN.x, 0, SPAWN.z), yaw: Math.PI, pad: false } // local +z points north at the tree
+  if (poi !== 'tree') {
+    const p = poiById(poi)
+    if (p) return { origin: poiCenter(p), yaw: faceTreeYaw(p.hour), pad: true }
+  }
+  return { origin: new THREE.Vector3(), yaw: 0, pad: false }
+}
+
 export function hideWorld(h: HideSpot): { pos: THREE.Vector3; yaw: number } {
   const s = resolveSpot(h)
-  let origin = new THREE.Vector3()
-  let yaw = 0
-  let poiFrame = false
-  if (h.poi === 'spawn') {
-    origin.set(SPAWN.x, 0, SPAWN.z)
-    yaw = Math.PI // local +z points north at the tree
-  } else if (h.poi !== 'tree') {
-    const p = poiById(h.poi)
-    if (p) {
-      origin = poiCenter(p)
-      yaw = faceTreeYaw(p.hour)
-      poiFrame = true
-    }
-  }
+  const { origin, yaw, pad } = hideFrame(h.poi)
   const off = new THREE.Vector3(s.x, 0, s.z).applyAxisAngle(Y, yaw)
   const pos = origin.clone().setY(0).add(off)
   // POI models are built on a flat pad at the centre's height, so spot heights are relative to that
-  const base = h.top ? TOP_PLATFORM.y : poiFrame ? origin.y : groundHeight(pos.x, pos.z)
+  const base = h.top ? TOP_PLATFORM.y : pad ? origin.y : groundHeight(pos.x, pos.z)
   pos.y = base + s.y
   return { pos, yaw }
 }
+
+/** The player's feet in a hide's frame (what a POI's `registerSpotReach` test gets), written into `out`. */
+function feetInFrame(f: HideFrame, out: THREE.Vector3) {
+  const fx = player.pos.x
+  const fy = player.pos.y - 1.6
+  const fz = player.pos.z
+  const dx = fx - f.origin.x
+  const dz = fz - f.origin.z
+  const c = Math.cos(f.yaw)
+  const s = Math.sin(f.yaw)
+  // the inverse of hideWorld's turn by yaw about +y
+  return out.set(dx * c - dz * s, fy - (f.pad ? f.origin.y : groundHeight(fx, fz)), dx * s + dz * c)
+}
+const local = new THREE.Vector3()
+
+/** How far (horizontally) an unfound gift is drawn: in full to 70 m, shrinking away by 90 m. */
+const SHOW_FULL = 70
+const SHOW_MAX = 90
+
+const unsolved = new Map<number, { hide: HideSpot; pos: THREE.Vector3 }>()
+/**
+ * Calls `cb` with each released, unsolved day's hide position in world space (the lake's pile keeps clear of
+ * tree-relative hides). The vectors are shared: read them, don't keep or change them.
+ */
+export function forEachUnsolvedHide(cb: (pos: THREE.Vector3, day: number, hide: HideSpot) => void): void {
+  const { questions, solves } = useGame.getState()
+  for (const q of questions) {
+    if (solves[q.day]) continue
+    let c = unsolved.get(q.day)
+    if (!c || c.hide !== q.hide) {
+      c = { hide: q.hide, pos: hideWorld(q.hide).pos }
+      unsolved.set(q.day, c)
+    }
+    cb(c.pos, q.day, q.hide)
+  }
+}
+
+// the prompt audit checks feature prompts against every named spot, and against the days' own hides
+setSpotSource(() => {
+  const out: { id: string; pos: THREE.Vector3 }[] = []
+  for (const [poi, b] of Object.entries(POI_BUILDS)) for (const s of b.spots) out.push({ id: `${poi}/${s.id}`, pos: hideWorld({ poi, spot: s.id }).pos })
+  for (const q of useGame.getState().questions) out.push({ id: `day ${q.day} (${q.hide.poi}${q.hide.spot ? '/' + q.hide.spot : ''})`, pos: hideWorld(q.hide).pos })
+  return out
+})
 
 export const RECOVER_SECONDS = 4.2
 
@@ -57,6 +101,7 @@ const ease = (t: number) => (t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 
  */
 function LockedGift({ day, spot, found, solved }: { day: number; spot: HideSpot; found: boolean; solved: boolean }) {
   const { pos: hidePos, yaw } = useMemo(() => hideWorld(spot), [spot])
+  const frame = useMemo(() => hideFrame(spot.poi), [spot])
   const home = useMemo(() => recoveredPosition(day), [day])
   const group = useRef<THREE.Group>(null)
   const lock = useRef<THREE.Group>(null)
@@ -69,21 +114,29 @@ function LockedGift({ day, spot, found, solved }: { day: number; spot: HideSpot;
   const S = 0.75
   const atHome = solved && !recovering
 
+  // An unfound gift outranks feature prompts (priority 10, today's 3.4 m sphere); once found, its "Reopen" steps
+  // back (priority −1, 1.5 m) so it never hides a feature's prompt while the day stays unsolved. Either way the POI's
+  // own wall test, if it registered one, must let the player reach the spot from where they stand.
   useEffect(() => {
     if (atHome) return
+    const spotId = spot.spot ?? ''
     return registerInteractable({
       id: `gift-${day}`,
       pos: hidePos.clone().add(new THREE.Vector3(0, 0.6, 0)),
-      radius: 3.4,
-      label: () => (useGame.getState().finds.includes(day) ? `Reopen the Day ${day} question` : 'Pick up the locked gift'),
+      reach: 'sphere',
+      radius: found ? 1.5 : 3.4,
+      priority: found ? -1 : 10,
+      when: () => spotReach(spot.poi, spotId, feetInFrame(frame, local)),
+      label: () => (found ? `Reopen the Day ${day} question` : 'Pick up the locked gift'),
       action: () => {
         void useGame.getState().find(day).catch(() => useGame.getState().toast({ title: 'Couldn’t pick that up', body: 'Try again in a moment.' }))
       },
     })
-  }, [day, hidePos, atHome])
+  }, [day, hidePos, atHome, found, spot, frame])
 
   const a = useMemo(() => new THREE.Vector3(), [])
   const ctrl = useMemo(() => new THREE.Vector3(), [])
+  const lift = useMemo(() => new THREE.Vector3(), [])
   useFrame(({ clock }) => {
     const g = group.current
     if (!g) return
@@ -91,11 +144,14 @@ function LockedGift({ day, spot, found, solved }: { day: number; spot: HideSpot;
     const rec = useGame.getState().recovering
     if (rec && rec.day === day) {
       // the flight home: shake, lock bursts, lift, arc over the world, land under the tree
+      g.visible = true
+      g.scale.setScalar(1)
       const e = (performance.now() - rec.start) / 1000
       const shake = e < 0.8 ? Math.sin(e * 60) * 0.05 * (e / 0.8) : 0
-      const lift = new THREE.Vector3().copy(hidePos).setY(hidePos.y + 3)
+      lift.copy(hidePos).setY(hidePos.y + 3)
       if (e < 0.9) {
-        g.position.copy(hidePos).add(new THREE.Vector3(shake, 0, 0))
+        g.position.copy(hidePos)
+        g.position.x += shake
       } else if (e < 1.5) {
         g.position.lerpVectors(hidePos, lift, ease((e - 0.9) / 0.6))
       } else if (e < 3.7) {
@@ -126,6 +182,8 @@ function LockedGift({ day, spot, found, solved }: { day: number; spot: HideSpot;
     if (atHome) {
       g.position.copy(home)
       g.rotation.y = day * 1.3
+      g.visible = true
+      g.scale.setScalar(1)
       if (lock.current) lock.current.visible = false
     } else {
       g.position.copy(hidePos)
@@ -133,6 +191,17 @@ function LockedGift({ day, spot, found, solved }: { day: number; spot: HideSpot;
       if (lock.current) {
         lock.current.visible = true
         lock.current.scale.setScalar(1)
+      }
+      // an unfound gift is drawn only near the player, and never while a lookout or telescope could find it
+      if (found) {
+        g.visible = true
+        g.scale.setScalar(1)
+      } else {
+        const d = Math.hypot(player.pos.x - hidePos.x, player.pos.z - hidePos.z)
+        const k = activeDef()?.hidesGifts ? 0 : THREE.MathUtils.clamp((SHOW_MAX - d) / (SHOW_MAX - SHOW_FULL), 0, 1)
+        g.visible = k > 0
+        g.scale.setScalar(Math.max(k, 1e-3))
+        if (!g.visible) return
       }
     }
     if (glint.current) {
@@ -144,7 +213,7 @@ function LockedGift({ day, spot, found, solved }: { day: number; spot: HideSpot;
   })
 
   return (
-    <group ref={group}>
+    <group ref={group} name={`gift-${day}`}>
       <mesh position={[0, S / 2, 0]} castShadow receiveShadow>
         <boxGeometry args={[S, S, S]} />
         <meshStandardMaterial map={paper} roughness={0.55} />

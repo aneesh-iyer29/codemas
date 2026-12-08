@@ -7,6 +7,8 @@ import { RAMP, rampPoint } from './shape'
 import { GROW_SECONDS } from './BranchPath'
 import { RECOVER_SECONDS } from './HiddenGifts'
 import { FOG_DENSITY } from './Sky'
+import { activityCamera, activityLate } from '../activity/driver'
+import { cameraOut, rigState, RETURN_BLEND, takeCameraSnap } from '../activity/camera'
 
 const ATTRACT_R = 620
 const ATTRACT_H = 430
@@ -18,28 +20,49 @@ const tmpP = new THREE.Vector3()
 const away = new THREE.Vector3()
 const look = new THREE.Vector3()
 
-/** Owns the camera: first person, the top-down map, the branch-growing cinematic, and the landing orbit. */
+/**
+ * Owns the camera: first person, an activity's rig, the top-down map, the branch-growing cinematic, and the landing
+ * orbit. Its frame runs after the physics step (priority −1) and before everything else: the rig, the fog, the
+ * camera's matrices, then the activity's late(camera), so every later frame reads the final camera.
+ */
 export function CameraDirector() {
   const { camera, scene } = useThree()
   const cam = camera as THREE.PerspectiveCamera
   const last = useRef<string>('')
   const blend = useRef(1)
+  const blendSeconds = useRef(1.1)
+  const proj = useRef({ fov: -1, near: -1 })
 
   useFrame((_, dt) => {
     const st = useGame.getState()
-    const key = st.phase !== 'ready' ? 'attract' : st.mode === 'cinematic' && st.recovering ? 'recover' : st.mode
+    // an activity's rig, while playing (the map and the cinematics keep their own views)
+    const rig = st.phase === 'ready' && st.mode === 'play' && activityCamera(cameraOut, dt, cam)
+    rigState.on = rig
+    rigState.showSelf = rig && cameraOut.showSelf
+    const key = st.phase !== 'ready' ? 'attract' : st.mode === 'cinematic' && st.recovering ? 'recover' : rig ? 'activity' : st.mode
     if (key !== last.current) {
+      // a rig blends in over its own time (0 = snap); letting go of one blends back to first person over 0.6 s
+      blendSeconds.current = key === 'activity' ? cameraOut.blend : last.current === 'activity' && key === 'play' ? RETURN_BLEND : 1.1
       last.current = key
-      blend.current = 0
+      blend.current = blendSeconds.current > 0 ? 0 : 1
     }
-    blend.current = Math.min(1, blend.current + dt / 1.1)
+    // queued teleports and fades snap the player's view
+    if (takeCameraSnap() && (key === 'play' || key === 'activity')) blend.current = 1
+    if (blend.current < 1) blend.current = Math.min(1, blend.current + dt / blendSeconds.current)
     const ease = 1 - Math.pow(1 - blend.current, 3)
     const fog = scene.fog as THREE.FogExp2 | null
     const t = performance.now() / 1000
 
     let fov = 72
+    let near = 0.1
     let fogDensity = FOG_DENSITY
-    if (key === 'attract') {
+    if (key === 'activity') {
+      tmpObj.position.copy(cameraOut.pos)
+      tmpObj.quaternion.copy(cameraOut.quat)
+      fov = cameraOut.fov
+      near = cameraOut.near
+      fogDensity = FOG_DENSITY * cameraOut.fogScale
+    } else if (key === 'attract') {
       // a slow, high orbit over the whole valley: the tree in the middle and every place around it
       const a = t * 0.03 + 2.4
       tmpP.set(Math.sin(a) * ATTRACT_R, ATTRACT_H + Math.sin(t * 0.11) * 8, Math.cos(a) * ATTRACT_R)
@@ -110,23 +133,36 @@ export function CameraDirector() {
       cam.position.copy(tmpObj.position)
       cam.quaternion.copy(tmpObj.quaternion)
       cam.fov = devCam.fov ?? 60
-      cam.updateProjectionMatrix()
+      cam.near = 0.1
       if (fog) fog.density = FOG_DENSITY * (devCam.fog ?? 1)
-      return
-    }
-
-    if (ease >= 1) {
-      cam.position.copy(tmpObj.position)
-      cam.quaternion.copy(tmpObj.quaternion)
     } else {
-      cam.position.lerp(tmpObj.position, ease)
-      tmpQ.copy(tmpObj.quaternion)
-      cam.quaternion.slerp(tmpQ, ease)
+      if (ease >= 1) {
+        cam.position.copy(tmpObj.position)
+        cam.quaternion.copy(tmpObj.quaternion)
+      } else {
+        cam.position.lerp(tmpObj.position, ease)
+        tmpQ.copy(tmpObj.quaternion)
+        cam.quaternion.slerp(tmpQ, ease)
+      }
+      if (key === 'activity') {
+        // a rig's fov and near land exactly once its blend is done, so its zoom and label maths stay exact
+        cam.fov = ease >= 1 ? fov : cam.fov + (fov - cam.fov) * ease
+        cam.near = near
+      } else {
+        cam.fov += (fov - cam.fov) * Math.min(1, dt * 4)
+        if (Math.abs(fov - cam.fov) < 1e-3) cam.fov = fov
+        cam.near = near
+      }
+      if (fog) fog.density += (fogDensity - fog.density) * Math.min(1, dt * 3)
     }
-    cam.fov += (fov - cam.fov) * Math.min(1, dt * 4)
-    cam.updateProjectionMatrix()
-    if (fog) fog.density += (fogDensity - fog.density) * Math.min(1, dt * 3)
-  })
+    if (cam.fov !== proj.current.fov || cam.near !== proj.current.near) {
+      cam.updateProjectionMatrix()
+      proj.current.fov = cam.fov
+      proj.current.near = cam.near
+    }
+    cam.updateMatrixWorld()
+    activityLate(cam)
+  }, -1)
 
   return null
 }

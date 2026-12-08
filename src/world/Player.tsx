@@ -1,37 +1,51 @@
 import { useEffect, useRef } from 'react'
-import { useFrame, useThree } from '@react-three/fiber'
+import { useFrame } from '@react-three/fiber'
 import { CapsuleCollider, RigidBody, useRapier, type RapierCollider, type RapierRigidBody } from '@react-three/rapier'
 import * as THREE from 'three'
 import { SPAWN } from '../lib/config'
-import { interactables, keys, player } from '../lib/runtime'
+import { player } from '../lib/runtime'
 import { useGame } from '../lib/store'
 import { footstep } from '../lib/audio'
+import { activityTick, bindPlayer, playerBound, TICK_WALK, unbindPlayer, walker } from '../activity/driver'
+import { input, walkJump } from '../activity/input'
+import { resolvePrompt } from '../activity/prompts'
+import { CAPSULE_HALF, CAPSULE_R, CENTER_UP, EYE } from '../activity/standSpot'
+import { hasFallHooks, movingPush, queueTeleport, runFallHooks, type FallState } from '../activity/transitions'
+import { groundHeight } from './shape'
 
-const EYE = 1.6
-const CAPSULE_HALF = 0.5
-const CAPSULE_R = 0.38
 const WALK = 9
 const RUN = 26
 const JUMP = 9
 const GRAVITY = 26
+/** Touch stick: deflection inside this is ignored; past it, speed rises linearly to the stick's top speed. */
+const DEAD = 0.12
 
-/** First-person walker on a Rapier kinematic character controller (handles slopes, steps and the branch path). */
+const desired = new THREE.Vector3()
+const next = { x: 0, y: 0, z: 0 }
+const push = { x: 0, z: 0 }
+const fall: FallState = { vy: 0, feet: new THREE.Vector3(), clearance: 0 }
+
+/**
+ * First-person walker on a Rapier kinematic character controller (handles slopes, steps and the branch path). Its
+ * frame runs first (priority −3): the activity driver's tick, then, with no activity, one controller move from the
+ * shared input, then the prompt. The physics step follows at −2, so every frame moves the body exactly once.
+ */
 export function Player() {
   const body = useRef<RapierRigidBody>(null)
   const collider = useRef<RapierCollider>(null)
-  const { world } = useRapier()
-  const { gl } = useThree()
+  const { world, rapier } = useRapier()
   const controller = useRef<ReturnType<typeof world.createCharacterController> | null>(null)
-  const vy = useRef(0)
   const stepAcc = useRef(0)
+  const ray = useRef<InstanceType<typeof rapier.Ray> | null>(null)
 
   useEffect(() => {
     if (!import.meta.env.DEV) return
     const w = window as unknown as { __codemas?: Record<string, unknown> }
-    w.__codemas = { ...w.__codemas, teleport: (x: number, y: number, z: number, yaw = player.yaw) => {
-      body.current?.setTranslation({ x, y, z }, true)
-      player.yaw = yaw
-    } }
+    // dev: y is the capsule's centre, as before (feet = y − 0.88); queued like every other move
+    w.__codemas = {
+      ...w.__codemas,
+      teleport: (x: number, y: number, z: number, yaw = player.yaw) => queueTeleport(new THREE.Vector3(x, y - CENTER_UP, z), yaw, null, true),
+    }
   }, [])
 
   useEffect(() => {
@@ -42,20 +56,11 @@ export function Player() {
     c.setMinSlopeSlideAngle((60 * Math.PI) / 180)
     c.setApplyImpulsesToDynamicBodies(false)
     controller.current = c
-    return () => world.removeCharacterController(c)
-  }, [world])
-
-  // mouse look (only while the pointer is locked to the canvas)
-  useEffect(() => {
-    const onMove = (e: MouseEvent) => {
-      if (document.pointerLockElement !== gl.domElement) return
-      if (useGame.getState().mode !== 'play') return
-      player.yaw -= e.movementX * 0.0022
-      player.pitch = THREE.MathUtils.clamp(player.pitch - e.movementY * 0.0022, -1.45, 1.45)
+    return () => {
+      unbindPlayer()
+      world.removeCharacterController(c)
     }
-    document.addEventListener('mousemove', onMove)
-    return () => document.removeEventListener('mousemove', onMove)
-  }, [gl])
+  }, [world])
 
   useFrame((_, rawDt) => {
     const dt = Math.min(rawDt, 1 / 15)
@@ -63,45 +68,88 @@ export function Player() {
     const col = collider.current
     const ctl = controller.current
     if (!rb || !col || !ctl) return
+    if (!playerBound()) bindPlayer({ world, rapier, body: rb, collider: col, controller: ctl })
+
+    if (activityTick(dt) !== TICK_WALK) {
+      resolvePrompt()
+      return
+    }
+
     const st = useGame.getState()
     const active = st.mode === 'play' && !st.modal && st.phase === 'ready'
 
-    const move = new THREE.Vector3()
+    // horizontal: rebuilt from the input every frame (keys, the touch stick, or a script)
+    let vx = 0
+    let vz = 0
     if (active) {
-      const fwd = new THREE.Vector3(-Math.sin(player.yaw), 0, -Math.cos(player.yaw))
-      const right = new THREE.Vector3(Math.cos(player.yaw), 0, -Math.sin(player.yaw))
-      if (keys.has('KeyW') || keys.has('ArrowUp')) move.add(fwd)
-      if (keys.has('KeyS') || keys.has('ArrowDown')) move.sub(fwd)
-      if (keys.has('KeyD') || keys.has('ArrowRight')) move.add(right)
-      if (keys.has('KeyA') || keys.has('ArrowLeft')) move.sub(right)
-      if (move.lengthSq() > 0) move.normalize().multiplyScalar(keys.has('ShiftLeft') || keys.has('ShiftRight') ? RUN : WALK)
+      const ix = input.moveX
+      const iy = input.moveY
+      const mag = Math.hypot(ix, iy)
+      if (mag > 1e-6) {
+        const top = input.boost ? RUN : WALK
+        const speed = input.touch ? top * Math.min(1, Math.max(0, (mag - DEAD) / (1 - DEAD))) : top
+        const s = Math.sin(player.yaw)
+        const c = Math.cos(player.yaw)
+        // forward is (−sin, −cos), right is (cos, −sin)
+        const fx = -s * iy + c * ix
+        const fz = -c * iy - s * ix
+        const k = speed / Math.hypot(fx, fz)
+        vx = fx * k
+        vz = fz * k
+      }
     }
 
+    // vertical: integrated exactly over the frame (the average of the old and new speed), so a jump peaks at
+    // JUMP² / 2g = 1.56 m at any frame rate
     const grounded = ctl.computedGrounded()
-    if (grounded && vy.current < 0) vy.current = -1
-    if (active && grounded && keys.has('Space')) vy.current = JUMP
-    vy.current -= GRAVITY * dt
+    let vy = walker.vy
+    if (grounded && vy < 0) vy = -1
+    if (active && grounded && walkJump()) vy = JUMP
+    const vy0 = vy
+    vy -= GRAVITY * dt
+    walker.vy = vy
 
-    const desired = { x: move.x * dt, y: vy.current * dt, z: move.z * dt }
+    const t = rb.translation()
+    desired.set(vx * dt, (vy0 + vy) * 0.5 * dt, vz * dt)
+    // moving blockers (trains) push the capsule out through the controller
+    if (movingPush(t.x, t.z, CAPSULE_R, push)) {
+      desired.x += push.x
+      desired.z += push.z
+    }
     ctl.computeColliderMovement(col, desired)
     const m = ctl.computedMovement()
-    const t = rb.translation()
-    const next = { x: t.x + m.x, y: t.y + m.y, z: t.z + m.z }
+    next.x = t.x + m.x
+    next.y = t.y + m.y
+    next.z = t.z + m.z
 
     // fell out of the world somehow: back to spawn
     if (next.y < -30) {
       next.x = SPAWN.x
       next.y = 3
       next.z = SPAWN.z
-      vy.current = 0
+      walker.vy = 0
     }
     rb.setNextKinematicTranslation(next)
-    if (m.y > desired.y + 1e-4 && vy.current > 0) vy.current = Math.min(vy.current, m.y / dt) // bumped head
+    if (m.y > desired.y + 1e-4 && walker.vy > 0) walker.vy = Math.min(walker.vy, m.y / dt) // bumped head
 
     player.pos.set(next.x, next.y + EYE - (CAPSULE_HALF + CAPSULE_R), next.z)
     player.grounded = grounded
     player.speed = Math.hypot(m.x, m.z) / dt
     player.moving = player.speed > 0.5
+
+    // falling: hooks (castle hole, soft landings) may take over
+    if (!grounded && hasFallHooks()) {
+      fall.vy = walker.vy
+      fall.feet.set(next.x, next.y - CENTER_UP, next.z)
+      ray.current ??= new rapier.Ray({ x: 0, y: 0, z: 0 }, { x: 0, y: -1, z: 0 })
+      const r = ray.current
+      r.origin.x = next.x
+      r.origin.y = fall.feet.y
+      r.origin.z = next.z
+      const hit = world.castRay(r, 80, true, rapier.QueryFilterFlags.EXCLUDE_SENSORS, undefined, col)
+      fall.clearance = hit ? hit.timeOfImpact : fall.feet.y - groundHeight(next.x, next.z)
+      runFallHooks(fall)
+    }
 
     // footsteps on snow
     if (grounded && player.moving) {
@@ -112,20 +160,8 @@ export function Player() {
       }
     }
 
-    // nearest thing to press E on
-    let best: { id: string; label: string; d: number } | null = null
-    if (active) {
-      interactables.forEach((it) => {
-        const d = it.pos.distanceTo(player.pos)
-        if (d < it.radius && (!best || d < best.d)) {
-          const label = it.label()
-          if (label) best = { id: it.id, label, d }
-        }
-      })
-    }
-    const b = best as { id: string; label: string } | null
-    st.setPrompt(b ? { id: b.id, label: b.label } : null)
-  })
+    resolvePrompt()
+  }, -3)
 
   return (
     <RigidBody ref={body} type="kinematicPosition" colliders={false} position={[SPAWN.x, 2, SPAWN.z]} enabledRotations={[false, false, false]}>

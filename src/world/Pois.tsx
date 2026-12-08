@@ -11,7 +11,8 @@ import { Rushmore } from './Rushmore'
 import { useGlowTexture } from './Sky'
 import { POI_BUILDS } from './places'
 import { Safe } from './Safe'
-import { shows } from '../lib/devflags'
+import { SHOT, shows } from '../lib/devflags'
+import { activeDef } from '../activity/store'
 import { FONT_BODY, FONT_DISPLAY } from './fonts'
 
 export const poiCenter = (p: Poi) => {
@@ -99,10 +100,13 @@ export function Pois() {
   const visit = useGame((s) => s.visit)
   const centers = useMemo(() => POIS.map(poiCenter), [])
 
-  // Discovery: walking into a POI marks it on your map.
+  // Discovery: walking into a POI marks it on your map (not while an activity carries you, unless it allows it; never
+  // in a shot, which saves nothing and shows no toasts)
   useFrame(() => {
     const st = useGame.getState()
-    if (st.phase !== 'ready') return
+    if (SHOT || st.phase !== 'ready') return
+    const def = activeDef()
+    if (def && !def.allowDiscovery) return
     POIS.forEach((p, i) => {
       if (st.visited.includes(p.id)) return
       const c = centers[i]

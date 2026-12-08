@@ -1,4 +1,4 @@
-import { Suspense, useMemo, useRef, useState } from 'react'
+import { Suspense, useEffect, useMemo, useRef, useState } from 'react'
 import { Canvas, useFrame, useThree } from '@react-three/fiber'
 import { Environment, Lightformer, PerformanceMonitor } from '@react-three/drei'
 import { Physics, useRapier } from '@react-three/rapier'
@@ -29,7 +29,12 @@ import { Sectors } from './sectors'
 import { Center } from './Center'
 import { Safe } from './Safe'
 import { SHADOW_FOCUS, SHADOW_HALF } from './sunFocus'
-import { shows } from '../lib/devflags'
+import { FPS, PLAY, SHOT, shows } from '../lib/devflags'
+import { endActivity, lifecycle, useActivity } from '../activity/store'
+import { ActivityBoundary } from '../activity/hooks'
+import { bindCanvas } from '../activity/gestures'
+import { bindMouseLook } from '../activity/input'
+import { bindRenderer } from '../activity/transitions'
 import './dev'
 
 /**
@@ -39,16 +44,18 @@ import './dev'
 function Sunlight() {
   const light = useRef<THREE.DirectionalLight>(null)
   const dir = useMemo(() => new THREE.Vector3(SUN_DIR.x, 0.42, SUN_DIR.z).normalize(), [])
+  const pinned = useMemo(() => new THREE.Vector3(), [])
+  const idle = useMemo(() => new THREE.Vector3(0, 10, 0), [])
   useFrame(() => {
     const l = light.current!
     const st = useGame.getState()
     // dev: a pinned review camera (__codemas.cam) gets shadows around whatever it looks at
     const devCam = import.meta.env.DEV ? (window as unknown as { __codemas?: { cam?: { look: number[] } | null } }).__codemas?.cam : null
     const focus = devCam
-      ? new THREE.Vector3(devCam.look[0], 0, devCam.look[2])
+      ? pinned.set(devCam.look[0], 0, devCam.look[2])
       : st.phase === 'ready' && st.mode === 'play'
         ? player.pos
-        : new THREE.Vector3(0, 10, 0)
+        : idle
     // snap to texel-sized steps to avoid shimmering edges
     const snap = 0.5
     const fx = Math.round(focus.x / snap) * snap
@@ -82,6 +89,49 @@ function DevPhysicsHandle() {
   const { world, rapier, colliderStates } = useRapier()
   const { scene, gl, camera } = useThree()
   if (import.meta.env.DEV) Object.assign((window as unknown as { __codemas: object }).__codemas ?? {}, { world, rapier, colliderStates, scene, gl, camera })
+  return null
+}
+
+/**
+ * The activity framework's hooks into the canvas: gestures and mouse look on the canvas element, the renderer for
+ * warmPrograms, and the running activity's World (inside Physics, in its own named group).
+ */
+function ActivityLayer() {
+  const { gl, scene, camera } = useThree()
+  useEffect(() => {
+    bindRenderer({ gl, scene, camera })
+    const offGestures = bindCanvas(gl.domElement, camera)
+    const offLook = bindMouseLook(gl.domElement)
+    return () => {
+      bindRenderer(null)
+      offGestures()
+      offLook()
+    }
+  }, [gl, scene, camera])
+  const cur = useActivity((s) => s.current)
+  const run = cur && cur.phase !== 'loading' ? lifecycle.running() : null
+  const ActWorld = run?.mod.World
+  if (!run || !ActWorld) return null
+  return (
+    <group name={`activity-${run.def.id}`}>
+      <ActivityBoundary key={run.since} title={run.def.title} onError={() => endActivity('error')}>
+        <ActWorld ctx={run.ctx} />
+      </ActivityBoundary>
+    </group>
+  )
+}
+
+/** Dev ?fps=N: steps the frame loop from a timer at exactly N frames a second (the Canvas runs frameloop="never"). */
+function FixedRate({ fps }: { fps: number }) {
+  const advance = useThree((s) => s.advance)
+  useEffect(() => {
+    let t = 0
+    const id = setInterval(() => {
+      t += 1 / fps
+      advance(t)
+    }, 1000 / fps)
+    return () => clearInterval(id)
+  }, [advance, fps])
   return null
 }
 
@@ -131,7 +181,8 @@ function Scene({ highQuality }: { highQuality: boolean }) {
       <Mountains />
       <Snow intensity={Math.min(1, 0.15 + day / 12)} />
 
-      <Physics gravity={[0, -26, 0]}>
+      {/* one variable step per frame, right after Player (−3) moves the body and before CameraDirector (−1) */}
+      <Physics gravity={[0, -26, 0]} timeStep="vary" updatePriority={-2}>
         <Ground />
         <Forest />
         <ChristmasTree litFraction={litFraction} starLit={starLit} />
@@ -161,7 +212,8 @@ function Scene({ highQuality }: { highQuality: boolean }) {
         )}
         <Sectors />
         <Pois />
-        {phase === 'ready' && <Player />}
+        {phase === 'ready' && (!SHOT || PLAY) && <Player />}
+        <ActivityLayer />
         <DevPhysicsHandle />
       </Physics>
       {phase === 'ready' && <Multiplayer />}
@@ -187,14 +239,17 @@ export function World() {
   return (
     <Canvas
       id="world"
-      shadows
+      shadows="percentage"
+      frameloop={FPS ? 'never' : 'always'}
       dpr={dpr}
       gl={{ antialias: false, powerPreference: 'high-performance', stencil: false }}
       camera={{ fov: 72, near: 0.1, far: 7000, position: [0, 30, 90] }}
       onCreated={({ gl }) => {
         gl.toneMapping = THREE.NoToneMapping // the ToneMapping effect does it after bloom
+        gl.domElement.tabIndex = -1 // focus returns here after an activity
       }}
     >
+      {FPS > 0 && <FixedRate fps={FPS} />}
       <PerformanceMonitor
         onDecline={() => {
           setDpr(1)

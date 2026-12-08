@@ -54,6 +54,7 @@ function Present({ day, state }: { day: number; state: 'locked' | 'open' | 'solv
         id: `present-${day}`,
         pos: pos.clone().add(new THREE.Vector3(0, 1, 0)),
         radius: 4.6,
+        priority: 10, // like an unfound gift: ahead of any feature's prompt
         label: () =>
           state === 'locked' ? `Day ${day} unlocks ${fmtTime(releaseAt(day))} ET` : state === 'solved' ? `Revisit the Day ${day} present` : `Open the Day ${day} present`,
         action: () => {

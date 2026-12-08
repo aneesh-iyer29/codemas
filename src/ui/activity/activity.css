@@ -1,0 +1,129 @@
+/* The glass activity HUD (FEATURES.md §2.6), the veil, and the prompt's new states. UI.md classes and tokens only. */
+
+/* ---------- the HUD while the loader is up: inert (Hud.tsx) and not drawn ----------
+   Only visibility toggles. An opacity fade on .hud would make it a backdrop root for the glass inside, so every
+   .lg control would show unblurred until the fade ended and then snap to its blur. */
+.hud[data-preload] { visibility: hidden; }
+
+/* the canvas takes focus back after an activity (tabindex -1), without a ring of its own */
+#world canvas:focus { outline: none; }
+
+/* ---------- the shell: no pointer events of its own; controls opt in ---------- */
+.act-shell { position: fixed; inset: 0; z-index: 6; pointer-events: none; }
+.act-shell button, .act-shell input, .act-shell select, .act-shell textarea, .act-shell a, .act-shell .act-hit { pointer-events: auto; }
+.act-shell[data-mode='map'] .act-hint, .act-shell[data-mode='cinematic'] .act-capsule { visibility: hidden; }
+
+/* ---------- capsule ---------- */
+.act-capsule {
+  position: absolute; z-index: 2;
+  top: calc(16px + env(safe-area-inset-top, 0px)); left: calc(16px + env(safe-area-inset-left, 0px));
+  display: flex; align-items: center; gap: 8px; height: 44px; padding: 0 7px 0 16px;
+  max-width: calc(100vw - 32px - 140px);
+  font: 500 14px/1 var(--font); color: var(--text); white-space: nowrap;
+  animation: rise 0.25s ease-out backwards;
+}
+.act-capsule:focus { outline: none; }
+.act-shell[data-touch] .act-capsule { height: 48px; }
+.act-glyph { display: inline-grid; place-items: center; margin-left: -3px; color: rgb(0 0 0 / 0.72); }
+.act-title { font-weight: 600; letter-spacing: -0.005em; }
+.act-detail { color: var(--text-2); overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.act-chip {
+  display: inline-flex; align-items: center; height: 22px; padding: 0 9px; border-radius: var(--r-capsule);
+  background: var(--fill); color: var(--text); font: 600 12px/1 var(--font); font-variant-numeric: tabular-nums;
+}
+.act-chip.gold { background: rgb(244 197 106 / 0.38); color: #5c3d00; }
+.act-chip.green { background: rgb(52 199 89 / 0.2); color: #145a2c; }
+.act-chip.warn { background: rgb(255 69 58 / 0.16); color: #8f1d14; }
+/* the × keeps the site's 30 px circle and gets a 44 px hit area around it */
+.act-close { position: relative; margin-left: 2px; }
+.act-close::after { content: ''; position: absolute; inset: -7px; border-radius: 50%; }
+.act-shell[data-touch] .act-close { width: 34px; height: 34px; }
+.act-close:focus-visible {
+  outline: 2px solid var(--accent-strong); outline-offset: 2px;
+  box-shadow: 0 0 0 2px #fff, 0 0 0 5px rgb(255 255 255 / 0.85);
+}
+.act-progress {
+  position: absolute; left: 18px; right: 18px; bottom: -6px; height: 2px; border-radius: 1px;
+  background: rgb(255 255 255 / 0.5); overflow: hidden;
+}
+.act-progress::before {
+  content: ''; position: absolute; inset: 0; background: var(--accent-strong);
+  transform-origin: left; transform: scaleX(var(--p, 0)); transition: transform 200ms linear;
+}
+
+/* ---------- hosts ---------- */
+.act-layer { position: absolute; inset: 0; z-index: 0; pointer-events: none; }
+.act-layer > * { pointer-events: none; }
+.act-layer .act-hit { pointer-events: auto; }
+.act-card-expanded {
+  position: absolute; z-index: 2;
+  top: calc(16px + 44px + 8px + env(safe-area-inset-top, 0px)); left: calc(16px + env(safe-area-inset-left, 0px));
+  width: min(288px, calc(100vw - 32px));
+}
+.act-card-expanded:not([data-open]) { display: none; }
+.act-rail {
+  position: absolute; z-index: 1; left: calc(16px + env(safe-area-inset-left, 0px)); top: 50%; translate: 0 -50%;
+  display: grid; gap: 8px;
+}
+.act-panel-right {
+  position: absolute; z-index: 1; top: 60px; right: calc(16px + env(safe-area-inset-right, 0px)); bottom: 16px;
+  width: min(360px, calc(100vw - 32px)); display: flex; flex-direction: column; justify-content: flex-start;
+}
+.act-panel-right:empty, .act-panel-center:empty, .act-rail:empty, .act-dock:empty, .act-card-host:empty { display: none; }
+.act-panel-center { position: absolute; z-index: 1; inset: 0; display: grid; place-items: center; }
+.act-card-host {
+  position: absolute; z-index: 1; left: 50%; bottom: calc(144px + env(safe-area-inset-bottom, 0px)); translate: -50% 0;
+  width: min(360px, calc(100vw - 32px));
+}
+.act-dock {
+  position: absolute; z-index: 1; left: 50%; bottom: calc(16px + env(safe-area-inset-bottom, 0px)); translate: -50% 0;
+  max-width: calc(100vw - 32px);
+}
+/* a bottom sheet on touch and in narrow windows */
+@media (pointer: coarse), (max-width: 899px) {
+  .act-dock { left: 0; right: 0; bottom: 0; translate: none; max-width: none; padding-bottom: env(safe-area-inset-bottom, 0px); }
+}
+
+/* ---------- the hint: the prompt slot ---------- */
+.act-hint { z-index: 1; }
+.act-hint.is-status { padding: 0 18px; }
+
+/* ---------- the paused sheet ---------- */
+/* the scrim only tints: clicks around the sheet still reach the menu button and the canvas */
+.act-paused-scrim { position: absolute; inset: 0; z-index: 3; display: grid; place-items: center; background: rgb(20 22 34 / 0.12); }
+.act-paused {
+  pointer-events: auto; width: min(340px, calc(100vw - 32px)); padding: 22px 22px 18px; text-align: center;
+  animation: panel-grow 300ms var(--ease-panel) backwards, fade 120ms ease-out backwards;
+}
+.act-paused h2 { margin: 0; font-size: 21px; line-height: 1.25; }
+.act-paused p { margin: 6px 0 0; color: var(--text-2); }
+.act-paused-actions { display: flex; justify-content: center; gap: 8px; margin-top: 16px; }
+
+/* ---------- the veil ---------- */
+.act-veil { position: fixed; inset: 0; z-index: 4; opacity: 0; pointer-events: none; transition-property: opacity; transition-timing-function: ease-in-out; }
+.act-veil[data-on] { opacity: 1; }
+.act-veil-caption.on-dark { color: #f6f2ea; text-shadow: 0 1px 14px rgb(0 0 0 / 0.45); }
+
+/* ---------- the prompt: key, ring, disabled, pending, and a button on touch ---------- */
+.prompt.is-disabled { color: var(--text-3); }
+.prompt.is-disabled kbd { opacity: 0.55; }
+.prompt.is-pending kbd { animation: act-pulse 1.1s ease-in-out infinite; }
+.prompt.prompt-btn { pointer-events: auto; border: 0; cursor: pointer; }
+.prompt.prompt-btn:disabled { cursor: default; }
+@keyframes act-pulse { 50% { opacity: 0.35; } }
+.act-ring { display: inline-grid; place-items: center; margin-right: -6px; }
+.act-ring svg { transform: rotate(-90deg); }
+.act-ring circle { fill: none; stroke-width: 2.5; }
+.act-ring .track { stroke: var(--fill-2); }
+.act-ring .arc {
+  stroke: var(--accent-strong); stroke-linecap: round; stroke-dasharray: 100;
+  stroke-dashoffset: calc(100 - var(--ring, 0) * 100); transition: stroke-dashoffset 80ms linear;
+}
+
+@media (prefers-reduced-transparency: reduce), (prefers-contrast: more) {
+  .act-paused-scrim { background: rgb(20 22 34 / 0.3); }
+}
+@media (forced-colors: active) {
+  .act-progress::before { background: Highlight; }
+  .act-ring .arc { stroke: Highlight; }
+}

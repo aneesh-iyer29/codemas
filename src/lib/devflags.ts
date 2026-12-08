@@ -4,6 +4,11 @@
  *                       sector). Comma-separate several: ?focus=7,8,frontier
  *   ?shot=1             no UI, no loader, no ground collider: a bare world for headless screenshots
  *                       (scripts/shoot.mjs drives it)
+ *   ?shot=1&play=1      also sign in a local player `shot` (not saved), build the ground collider and run the player
+ *                       loop and the activity driver, so a script can walk, jump and start activities
+ *   ?shot=1&hud=1       also draw the HUD
+ *   ?fps=30             step the game at exactly this many frames a second (10–240) from a timer, whatever the
+ *                       display's refresh rate: for checking that movement is the same at 30, 60 and 120
  */
 const q = import.meta.env.DEV && typeof location !== 'undefined' ? new URLSearchParams(location.search) : null
 
@@ -15,6 +20,25 @@ export const FOCUS: string[] | null =
     .filter(Boolean) ?? null
 
 export const SHOT = !!q?.has('shot')
+
+/** ?play=1 in shot mode: a signed-in local player on real ground, with the player loop and the activity driver. */
+export const PLAY = SHOT && q?.get('play') === '1'
+
+/** ?hud=1 in shot mode: the HUD too. */
+export const HUD = SHOT && q?.get('hud') === '1'
+
+const fps = Math.round(Number(q?.get('fps') ?? 0))
+/** ?fps=N: frames a second for a timer-driven frame loop (0 = the display's own). */
+export const FPS = fps >= 10 && fps <= 240 ? fps : 0
+
+declare const __CODEMAS_ROOT__: string
+declare const __CODEMAS_HEAD__: string
+/** The dev server's folder and its git HEAD when it started (vite.config.ts), for `__codemas.build()`. Outside Vite (node
+ * tests) the names aren't defined, hence the typeof checks. */
+export const BUILD: { root: string; head: string } = {
+  root: typeof __CODEMAS_ROOT__ === 'string' ? __CODEMAS_ROOT__ : '',
+  head: typeof __CODEMAS_HEAD__ === 'string' ? __CODEMAS_HEAD__ : 'unknown',
+}
 
 /** Whether a part of the world is rendered under the current ?focus (always true without it). */
 export const shows = (part: string | number) => !FOCUS || FOCUS.includes(String(part))

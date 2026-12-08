@@ -16,8 +16,13 @@
  * In --js scripts, __qaKey('Enter') / __qaKey('Tab', { shift: true }), __qaClick(x, y) and __qaMove(x, y) send real
  * key presses, clicks and pointer moves through the browser (not synthetic events), so default actions like Tab and
  * button activation happen, and hover styles paint.
- * Other flags: --base http://localhost:5200, --out <dir>, --size 1440x900, --asof 2026-12-16T18:00:00Z
- * (the pretend time: Day 3, an hour after release), --timeout 180 (s), --keep.
+ * Other flags: --base http://localhost:5199, --out <dir>, --size 1440x900, --asof 2026-12-16T18:00:00Z
+ * (the pretend time: Day 3, an hour after release), --query "touch=1&k=v" (extra URL parameters), --timeout 180 (s),
+ * --keep.
+ *
+ * It first prints the dev server's root folder and git HEAD (`__codemas.build()`). If the page reloads while it
+ * captures (another builder saved a file and Vite reloaded), it says `reloaded mid-capture` and starts over once; a
+ * second reload is a real failure.
  *
  * Needs a dev server and Google Chrome. At most 1 of these browsers runs at a time (CODEMAS_UI_SLOTS).
  */
@@ -43,7 +48,8 @@ if (unknown.length) {
 }
 const customJs = opt('js', '')
 const [W, H] = opt('size', '1440x900').split('x').map(Number)
-const BASE = opt('base', 'http://localhost:5200')
+const BASE = opt('base', 'http://localhost:5199')
+const EXTRA = opt('query', '').replace(/^[?&]+/, '')
 const ASOF = opt('asof', '2026-12-16T18:00:00Z')
 const TIMEOUT = Number(opt('timeout', '180')) * 1000
 const stamp = new Date().toISOString().replace(/[-:]/g, '').replace(/\..*/, '').replace('T', '-')
@@ -239,23 +245,47 @@ async function main() {
   })
   const INPUT_HELPERS =
     "window.__qaKey = (key, o = {}) => window.__qaInput(JSON.stringify({ key, shift: !!o.shift })); window.__qaClick = (x, y) => window.__qaInput(JSON.stringify({ click: [x, y] })); window.__qaMove = (x, y) => window.__qaInput(JSON.stringify({ move: [x, y] }));"
+  // A reload nobody asked for (Vite reloading the page after another builder saved a file) spoils the capture: notice
+  // it (a main-frame navigation we did not start, or the page's context vanishing under an evaluate) and start over once.
+  let navExpected = true
+  let reloaded = false
+  cdp.on((msg) => {
+    if (msg.sessionId !== sessionId) return
+    if (msg.method === 'Page.frameNavigated' && !msg.params.frame.parentId && !navExpected) reloaded = true
+  })
+  const GONE = /Execution context was destroyed|Cannot find context with specified id|Inspected target navigated or closed/
   const evaluate = async (expr) => {
-    const r = await send('Runtime.evaluate', { expression: expr, awaitPromise: true, returnByValue: true })
+    let r
+    try {
+      r = await send('Runtime.evaluate', { expression: expr, awaitPromise: true, returnByValue: true })
+    } catch (e) {
+      if (GONE.test(e.message) && !navExpected) reloaded = true
+      throw e
+    }
     if (r.exceptionDetails) throw new Error(r.exceptionDetails.exception?.description ?? r.exceptionDetails.text)
     return r.result.value
+  }
+  const checkReload = () => {
+    if (reloaded) throw new Error('RELOADED')
   }
   const inPage = (body) => `(async () => { ${INPUT_HELPERS} const useGame = window.__codemas.useGame; return await (${body || 'null'}) })()`
   const shot = async (name) => {
     // a face first used by this state (the landing's italic, say) is still downloading: wait for it, up to 5 s,
     // so the picture shows the real font rather than the fallback it swaps out
     await evaluate('Promise.race([document.fonts.ready, new Promise((r) => setTimeout(r, 5000))]).then(() => null)').catch(() => {})
+    checkReload()
     const { data } = await send('Page.captureScreenshot', { format: 'png' })
+    checkReload()
     const file = path.join(OUT, `${name}.png`)
     fs.writeFileSync(file, Buffer.from(data, 'base64'))
     return file
   }
+  const navigate = async (url) => {
+    navExpected = true
+    await send('Page.navigate', { url })
+  }
   const load = async (query) => {
-    await send('Page.navigate', { url: `${BASE}/?${query}` })
+    await navigate(`${BASE}/?${query}`)
     const t0 = Date.now()
     while (Date.now() - t0 < TIMEOUT) {
       await sleep(600)
@@ -263,7 +293,10 @@ async function main() {
         const overlay = await evaluate(`(() => { const o = document.querySelector('vite-error-overlay'); return o ? (o.shadowRoot?.querySelector('.message')?.textContent ?? 'vite error overlay') : null })()`)
         if (overlay) throw new Error(`COMPILE ERROR: ${overlay.slice(0, 1200)}`)
         const st = await evaluate(`(() => { const g = window.__codemas?.useGame?.getState(); return g ? g.phase + '|' + g.worldReady : null })()`)
-        if (st && !st.startsWith('loading') && st.endsWith('true')) return st.split('|')[0]
+        if (st && !st.startsWith('loading') && st.endsWith('true')) {
+          navExpected = false
+          return st.split('|')[0]
+        }
       } catch (e) {
         if (String(e.message).startsWith('COMPILE ERROR')) throw e
       }
@@ -272,57 +305,82 @@ async function main() {
   }
 
   fs.mkdirSync(OUT, { recursive: true })
-  const t0 = Date.now()
-  const query = `as=${PLAYER}&asof=${encodeURIComponent(ASOF)}`
-  let phase = await load(query)
-  console.log(`loaded in ${((Date.now() - t0) / 1000).toFixed(1)}s (phase ${phase})`)
-  // the loader fades out after the world is ready
-  await sleep(2200)
-  const results = []
-  // a fresh browser has no profile yet, so the app opens on the make-your-codebuster form: photograph it as is
-  if (phase === 'onboarding') {
-    if (states.includes('onboarding')) results.push(['onboarding', await shot('onboarding')])
-    await evaluate(
-      inPage(`(async () => { const { DEFAULT_AVATAR } = await import('/src/lib/types.ts'); useGame.getState().setProfile({ id: 'local-${PLAYER}', full_name: 'UI Check', username: '${PLAYER}', avatar: { ...DEFAULT_AVATAR, coat: '#c8324a' } }); return null })()`),
-    )
-    await sleep(1200)
-    phase = 'ready'
-  }
-  const inWorld = states.filter((s) => SETUP[s] && !(s === 'onboarding' && results.some((r) => r[0] === 'onboarding')))
-  for (const s of inWorld) {
-    try {
-      await evaluate(inPage(RESET))
-      await sleep(350)
-      const problem = await evaluate(inPage(SETUP[s][0]))
-      await sleep(SETUP[s][1])
-      if (typeof problem === 'string' && problem) console.log(`  ${s}: ${problem}`)
-      results.push([s, await shot(s)])
-    } catch (e) {
-      console.log(`  ${s}: failed: ${e.message.split('\n')[0]}`)
+  const query = `as=${PLAYER}&asof=${encodeURIComponent(ASOF)}${EXTRA ? `&${EXTRA}` : ''}`
+  const capture = async () => {
+    const t0 = Date.now()
+    let phase = await load(query)
+    const build = await evaluate('(() => { const b = window.__codemas?.build?.(); return b ? JSON.stringify(b) : null })()').catch(() => null)
+    console.log(`build ${build ?? '(no __codemas.build in this page)'}`)
+    console.log(`loaded in ${((Date.now() - t0) / 1000).toFixed(1)}s (phase ${phase})`)
+    // the loader fades out after the world is ready
+    await sleep(2200)
+    checkReload()
+    const results = []
+    // a fresh browser has no profile yet, so the app opens on the make-your-codebuster form: photograph it as is
+    if (phase === 'onboarding') {
+      if (states.includes('onboarding')) results.push(['onboarding', await shot('onboarding')])
+      await evaluate(
+        inPage(`(async () => { const { DEFAULT_AVATAR } = await import('/src/lib/types.ts'); useGame.getState().setProfile({ id: 'local-${PLAYER}', full_name: 'UI Check', username: '${PLAYER}', avatar: { ...DEFAULT_AVATAR, coat: '#c8324a' } }); return null })()`),
+      )
+      await sleep(1200)
+      checkReload()
+      phase = 'ready'
     }
-  }
-  if (customJs) {
-    try {
-      await evaluate(inPage(RESET))
-      await sleep(350)
-      const value = await evaluate(inPage(customJs))
-      await sleep(900)
-      results.push(['custom', await shot('custom')])
-      if (value !== null && value !== undefined) console.log(`custom returned:\n${typeof value === 'string' ? value : JSON.stringify(value, null, 2)}`)
-    } catch (e) {
-      console.log(`  custom: failed: ${e.message.split('\n')[0]}`)
+    const inWorld = states.filter((s) => SETUP[s] && !(s === 'onboarding' && results.some((r) => r[0] === 'onboarding')))
+    for (const s of inWorld) {
+      try {
+        await evaluate(inPage(RESET))
+        await sleep(350)
+        const problem = await evaluate(inPage(SETUP[s][0]))
+        await sleep(SETUP[s][1])
+        if (typeof problem === 'string' && problem) console.log(`  ${s}: ${problem}`)
+        results.push([s, await shot(s)])
+      } catch (e) {
+        if (reloaded) throw new Error('RELOADED')
+        console.log(`  ${s}: failed: ${e.message.split('\n')[0]}`)
+      }
     }
+    if (customJs) {
+      try {
+        await evaluate(inPage(RESET))
+        await sleep(350)
+        const value = await evaluate(inPage(customJs))
+        await sleep(900)
+        results.push(['custom', await shot('custom')])
+        if (value !== null && value !== undefined) console.log(`custom returned:\n${typeof value === 'string' ? value : JSON.stringify(value, null, 2)}`)
+      } catch (e) {
+        if (reloaded) throw new Error('RELOADED')
+        console.log(`  custom: failed: ${e.message.split('\n')[0]}`)
+      }
+    }
+    if (states.includes('loading')) {
+      await navigate(`${BASE}/?${query}&holdload`)
+      await sleep(3500)
+      results.push(['loading', await shot('loading')])
+    }
+    if (states.includes('desktop-only')) {
+      await size(820, 1000)
+      await navigate(`${BASE}/?${query}`)
+      await sleep(3000)
+      results.push(['desktop-only', await shot('desktop-only')])
+    }
+    return results
   }
-  if (states.includes('loading')) {
-    await send('Page.navigate', { url: `${BASE}/?${query}&holdload` })
-    await sleep(3500)
-    results.push(['loading', await shot('loading')])
-  }
-  if (states.includes('desktop-only')) {
-    await size(820, 1000)
-    await send('Page.navigate', { url: `${BASE}/?${query}` })
-    await sleep(3000)
-    results.push(['desktop-only', await shot('desktop-only')])
+  let results
+  try {
+    results = await capture()
+  } catch (e) {
+    if (e.message !== 'RELOADED') throw e
+    console.log('reloaded mid-capture')
+    reloaded = false
+    errors.length = 0
+    await size(W, H)
+    try {
+      results = await capture()
+    } catch (e2) {
+      if (e2.message === 'RELOADED') throw new Error('RELOADED AGAIN: the page reloaded twice mid-capture (someone keeps saving files); try again')
+      throw e2
+    }
   }
   console.log('\nSHOTS')
   for (const [s, f] of results) console.log(`${s.padEnd(13)} ${f}`)
@@ -334,5 +392,5 @@ main()
   .then(() => process.exit(process.exitCode ?? 0))
   .catch((e) => {
     console.log(e.message)
-    process.exit(e.message.startsWith('COMPILE') ? 3 : e.message.startsWith('TIMEOUT') ? 4 : 1)
+    process.exit(e.message.startsWith('COMPILE') ? 3 : e.message.startsWith('TIMEOUT') ? 4 : e.message.startsWith('RELOADED') ? 5 : 1)
   })

@@ -1,15 +1,44 @@
 import { useEffect, useState } from 'react'
 import { setMuted } from '../lib/audio'
 import { POIS } from '../lib/config'
-import { useGame, type Toast } from '../lib/store'
+import { interactables } from '../lib/runtime'
+import { useGame, type Prompt, type Toast } from '../lib/store'
+import { activityDef } from '../activity/registry'
+import { useActivity } from '../activity/store'
+import { touchLayerOn } from '../activity/input'
+import { ActivityHud, Ring } from './activity/ActivityHud'
+import { Veil } from './activity/Veil'
 import { CheckGlyph, CloseGlyph, PinGlyph } from './icons'
-import { closeMenu, Menu, requestPlay, useMenu } from './Menu'
+import { closeMenu, Menu, requestPlay, resumePointer, useMenu } from './Menu'
 import { usePresence } from './presence'
 
-/** Back to the world from the map, the way M does it: the mouse is captured again. */
+/** Back to the world from the map, the way M does it: the mouse is captured again (unless an activity says otherwise). */
 function leaveMap() {
   useGame.getState().setMode('play')
-  requestPlay()
+  resumePointer()
+}
+
+/** The "press E" prompt. On touch it is a button: tap to act. */
+function PromptCapsule({ prompt, touch }: { prompt: NonNullable<Prompt>; touch: boolean }) {
+  const cls = `prompt lg lg-thick lg-sheen lg-lens lg-capsule${prompt.disabled ? ' is-disabled' : ''}${prompt.pending ? ' is-pending' : ''}`
+  const body = (
+    <>
+      <kbd>{prompt.key ?? 'E'}</kbd>
+      <span>{prompt.label}</span>
+      {prompt.ring && <Ring />}
+    </>
+  )
+  if (!touch) return <div className={cls}>{body}</div>
+  return (
+    <button
+      type="button"
+      className={`${cls} prompt-btn`}
+      disabled={prompt.disabled || prompt.pending}
+      onClick={() => interactables.get(prompt.id)?.action()}
+    >
+      {body}
+    </button>
+  )
 }
 
 /** The map's side panel. It shares the menu's anchor under the button, so the two trade places without a jump. */
@@ -99,7 +128,13 @@ export function Hud() {
   const prompt = useGame((s) => s.prompt)
   const muted = useGame((s) => s.muted)
   const worldReady = useGame((s) => s.worldReady)
+  const loaderGone = useGame((s) => s.loaderGone)
   const menuOpen = useMenu((s) => s.open)
+  const actCur = useActivity((s) => s.current)
+  const actHint = useActivity((s) => !!s.hud.hint)
+  const act = !!actCur && actCur.phase !== 'loading'
+  const actDef = act ? activityDef(actCur.id) : undefined
+  const touch = touchLayerOn()
 
   useEffect(() => setMuted(muted), [muted])
   // anything that takes over the screen closes the menu
@@ -109,6 +144,8 @@ export function Hud() {
   useEffect(() => closeMenu, [])
 
   const free = mode === 'play' && !locked && !modal
+  // one input surface: during an activity, or with the touch layer on, clicks and taps reach the canvas
+  const surface = free && !act && !touch
   // the menu opens in the same corner, so the map panel steps aside while it's open; both animate out
   const mapShown = mode === 'map' && !menuOpen
   const mapRendered = usePresence(mapShown, 140)
@@ -117,8 +154,8 @@ export function Hud() {
     <>
       {/* Nothing here can be clicked, tabbed to or read out under an open window, under the loader, or while the mouse
           is captured (Tab would otherwise reach the menu button, and the walk and jump keys would work it). */}
-      <div className={`hud mode-${mode}`} inert={!!modal || locked || !worldReady}>
-        {free && (
+      <div className={`hud mode-${mode}`} inert={!!modal || locked || !worldReady || !loaderGone} data-preload={loaderGone ? undefined : ''}>
+        {surface && (
           <div
             className="play-surface"
             aria-hidden
@@ -129,15 +166,11 @@ export function Hud() {
             }}
           />
         )}
-        {mode === 'play' && locked && !modal && <div className="crosshair" />}
-        {/* the open menu has the keyboard, so E wouldn't work: the prompt steps aside like Click to play */}
-        {mode === 'play' && prompt && !modal && !menuOpen && (
-          <div className="prompt lg lg-thick lg-sheen lg-lens lg-capsule">
-            <kbd>E</kbd>
-            <span>{prompt.label}</span>
-          </div>
-        )}
-        {free && !menuOpen && (
+        {mode === 'play' && !modal && (act ? !!actDef?.crosshair : locked) && <div className="crosshair" />}
+        {/* the open menu has the keyboard, so E wouldn't work: the prompt steps aside like Click to play. An
+            activity's hint takes the prompt's place. */}
+        {mode === 'play' && prompt && !modal && !menuOpen && !(act && actHint) && <PromptCapsule prompt={prompt} touch={touch} />}
+        {surface && !menuOpen && (
           <button type="button" className="play-hint lg lg-thick lg-sheen lg-lens lg-capsule" onClick={requestPlay}>
             Click to play
           </button>
@@ -150,6 +183,8 @@ export function Hud() {
         )}
         <Menu />
       </div>
+      <Veil />
+      <ActivityHud />
       <Toasts />
     </>
   )

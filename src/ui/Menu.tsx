@@ -5,6 +5,7 @@ import { SOUND_ENABLED, startAudio } from '../lib/audio'
 import { formatCountdown, useClock } from '../lib/clock'
 import { currentDay, DAY_COUNT, nextRelease, REFERENCE_PDF } from '../lib/config'
 import { useGame } from '../lib/store'
+import { activeDef } from '../activity/store'
 import { CheckGlyph, ChevronGlyph, DocGlyph, HelpGlyph, MapGlyph, SignOutGlyph, SpeakerGlyph, TrophyGlyph } from './icons'
 import { usePresence } from './presence'
 
@@ -45,13 +46,39 @@ export function closeMenu() {
   useMenu.setState({ open: false })
 }
 
-/** Captures the mouse and starts play (it needs a click or a key press to be allowed). */
+/**
+ * Captures the mouse and starts play (it needs a click or a key press to be allowed). Does nothing while an
+ * activity with a free pointer runs (or one that keeps the pointer as it is, while it is free).
+ */
 export function requestPlay() {
+  const def = activeDef()
+  if (def && (def.pointer === 'free' || (def.pointer === 'keep' && !document.pointerLockElement))) return
+  lockPointer()
+}
+
+function lockPointer() {
   const canvas = document.querySelector<HTMLCanvasElement>('#world canvas')
   startAudio(useGame.getState().muted)
   // a focused HUD control would otherwise catch Space (jump) and Enter while playing
   ;(document.activeElement as HTMLElement | null)?.blur?.()
   void canvas?.requestPointerLock()?.catch?.(() => {})
+}
+
+/** Whether the mouse was captured when the map last opened (a 'keep' activity gets it back when the map closes). */
+let lockedAtMapOpen = false
+/** Call just before opening the map (and freeing the mouse). */
+export function noteMapOpen() {
+  lockedAtMapOpen = !!document.pointerLockElement
+}
+
+/**
+ * Back from the map: with no activity, today's requestPlay (the mouse is captured again). With an activity, the mouse
+ * is captured only for a 'lock' activity, or a 'keep' one that had it when the map opened.
+ */
+export function resumePointer() {
+  const def = activeDef()
+  if (!def) return requestPlay()
+  if (def.pointer === 'lock' || (def.pointer === 'keep' && lockedAtMapOpen)) lockPointer()
 }
 
 /** Eats the click that ends a press, so the press that closed the menu doesn't also act on what's under it. */
@@ -177,8 +204,9 @@ export function Menu() {
       run: () => {
         if (st().mode === 'map') {
           st().setMode('play')
-          requestPlay()
+          resumePointer()
         } else {
+          noteMapOpen()
           document.exitPointerLock()
           st().setMode('map')
         }

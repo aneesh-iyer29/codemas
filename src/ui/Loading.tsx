@@ -35,6 +35,16 @@ export function Loading() {
     const id = setTimeout(() => setLeaving(true), 600)
     return () => clearTimeout(id)
   }, [done])
+  // the fade ends with transitionend; should that never come, the loader goes once the fade's time is up
+  useEffect(() => {
+    if (!leaving) return
+    const id = setTimeout(() => setGone(true), 1200)
+    return () => clearTimeout(id)
+  }, [leaving])
+  // the HUD stays inert and hidden underneath until the loader is gone
+  useEffect(() => {
+    if (gone) useGame.setState({ loaderGone: true })
+  }, [gone])
 
   if (gone) return null
   return (
