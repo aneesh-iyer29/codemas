@@ -26,6 +26,7 @@ export const BASIN_DEPTH = 1.1
 export const POI_FLAT = 44
 export const POI_BLEND = 22
 const POI_XZ = POIS.map((p) => clockPos(p.hour))
+const POI_REACH2 = (POI_FLAT + POI_BLEND) ** 2
 const SECTOR = Math.PI / 6
 
 /**
@@ -45,8 +46,16 @@ export function biomeAt(x: number, z: number) {
 /** 0 where the land is held flat (tree clearing, POI pads, the spawn town), 1 where biomes shape it freely. */
 export function freeMask(x: number, z: number, r = Math.hypot(x, z)) {
   let flat = smoothstep(CLEARING_RADIUS - 12, CLEARING_RADIUS + 18, r)
-  for (const [px, pz] of POI_XZ) flat *= smoothstep(POI_FLAT, POI_FLAT + POI_BLEND, Math.hypot(x - px, z - pz))
-  flat *= smoothstep(48, 72, Math.hypot(x - SPAWN.x, z - (SPAWN.z - 10)))
+  if (flat === 0) return 0
+  // (only places within reach of a pad change anything; this runs for every ground vertex and height lookup)
+  for (const [px, pz] of POI_XZ) {
+    const dx = x - px
+    const dz = z - pz
+    if (dx * dx + dz * dz < POI_REACH2) flat *= smoothstep(POI_FLAT, POI_FLAT + POI_BLEND, Math.hypot(dx, dz))
+  }
+  const dx = x - SPAWN.x
+  const dz = z - (SPAWN.z - 10)
+  if (dx * dx + dz * dz < 72 * 72) flat *= smoothstep(48, 72, Math.hypot(dx, dz))
   return flat
 }
 

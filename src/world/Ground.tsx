@@ -32,21 +32,24 @@ function buildGround() {
   const g = new THREE.PlaneGeometry(SIZE, SIZE, SEG, SEG)
   g.rotateX(-Math.PI / 2)
   const pos = g.attributes.position as THREE.BufferAttribute
+  const xyz = pos.array as Float32Array
   const colors = new Float32Array(pos.count * 3)
   const trodden = new THREE.Color('#c9c6dc')
   const c = new THREE.Color()
-  for (let i = 0; i < pos.count; i++) {
-    const x = pos.getX(i)
-    const z = pos.getZ(i)
+  for (let j = 0; j < xyz.length; j += 3) {
+    const x = xyz[j]
+    const z = xyz[j + 2]
     const r = Math.hypot(x, z)
     if (r > GROUND_EDGE) {
       // tuck the square's corners away underneath the far terrain
       const k = GROUND_EDGE / r
-      pos.setY(i, groundHeight(x * k, z * k) - (r - GROUND_EDGE) * 1.5)
-    } else pos.setY(i, groundHeight(x, z))
+      xyz[j + 1] = groundHeight(x * k, z * k) - (r - GROUND_EDGE) * 1.5
+    } else xyz[j + 1] = groundHeight(x, z)
     biomeColor(x, z, c)
     c.lerp(trodden, pathMask(x, z) * 0.7)
-    colors.set([c.r, c.g, c.b], i * 3)
+    colors[j] = c.r
+    colors[j + 1] = c.g
+    colors[j + 2] = c.b
   }
   g.setAttribute('color', new THREE.BufferAttribute(colors, 3))
   g.computeVertexNormals()

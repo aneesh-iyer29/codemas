@@ -143,6 +143,27 @@ function biomeDensity(kind: 'pines' | 'rocks', x: number, z: number) {
 function placeTrees(): Placed[] {
   const rand = rng(1225)
   const out: Placed[] = []
+  // placed trees by 9 m cell (no spacing radius is larger), so the spacing check only looks next door
+  const CELL = 9
+  const grid = new Map<number, Placed[]>()
+  const cellOf = (cx: number, cz: number) => (cx + 1000) * 4096 + cz + 1000
+  const place = (t: Placed) => {
+    out.push(t)
+    const k = cellOf(Math.floor(t.x / CELL), Math.floor(t.z / CELL))
+    const list = grid.get(k)
+    if (list) list.push(t)
+    else grid.set(k, [t])
+  }
+  const crowded = (x: number, z: number, r: number) => {
+    const cx = Math.floor(x / CELL)
+    const cz = Math.floor(z / CELL)
+    for (let i = cx - 1; i <= cx + 1; i++)
+      for (let j = cz - 1; j <= cz + 1; j++) {
+        const list = grid.get(cellOf(i, j))
+        if (list) for (const t of list) if (Math.hypot(t.x - x, t.z - z) < r) return true
+      }
+    return false
+  }
   const pois = POIS.map((p) => ({ xz: clockPos(p.hour, p.id === 'rushmore' ? POI_RING + 18 : POI_RING), clear: p.id === 'rushmore' ? 70 : 64 }))
   const blocked = (x: number, z: number, r: number) => {
     const d = Math.hypot(x, z)
@@ -156,8 +177,7 @@ function placeTrees(): Placed[] {
     if (Math.abs(d - RING_PATH) < 6) return true
     // keep the view from spawn to the tree open
     if (z > 0 && z < SPAWN.z && Math.abs(x) < 10 + z * 0.12) return true
-    for (const t of out) if (Math.hypot(t.x - x, t.z - z) < r) return true
-    return false
+    return crowded(x, z, r)
   }
   // dense forest ring around the play area, thinning into the hills
   for (let i = 0; i < 40000 && out.length < 2800; i++) {
@@ -167,7 +187,7 @@ function placeTrees(): Placed[] {
     const z = Math.sin(a) * d
     const s = 0.9 + rand() * 1.1 + (d > PLAY_RADIUS ? 0.5 : 0)
     if (rand() > biomeDensity('pines', x, z)) continue
-    if (!blocked(x, z, 3.2 * s)) out.push({ x, z, s, rot: rand() * Math.PI * 2 })
+    if (!blocked(x, z, 3.2 * s)) place({ x, z, s, rot: rand() * Math.PI * 2 })
   }
   // scattered groves inside the ring
   // small groves of 3-8 trees between the spokes, leaving open snowfields
@@ -183,7 +203,7 @@ function placeTrees(): Placed[] {
       const z = cz + (rand() - 0.5) * 18
       const s = 0.7 + rand() * 0.8
       if (rand() > biomeDensity('pines', x, z)) continue
-      if (!blocked(x, z, 4.5 * s)) out.push({ x, z, s, rot: rand() * Math.PI * 2 })
+      if (!blocked(x, z, 4.5 * s)) place({ x, z, s, rot: rand() * Math.PI * 2 })
     }
   }
   return out
