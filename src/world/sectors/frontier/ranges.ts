@@ -408,11 +408,15 @@ const NEAR: (Style | null)[] = [
   /* 11 crystal ice peaks (special) */ null,
 ]
 
-const CANDY = ['#ff9ec4', '#8fe0bc', '#c7a2f5', '#ffd76a', '#ffb3a1', '#9fd8ff', '#f59ad8']
-const CANDY_STRIPE = ['#ffffff', '#ff5d7e', '#ffffff', '#e8344e', '#ffffff', '#ffffff', '#ffffff']
+/** The gumdrops' flavours: deep at the foot (rock), clearing up the flanks (rock2), the bakery's own gumdrop
+ *  mountains' candy. Saturated rather than pastel, so the haze leaves them candy-tinted hills instead of pale
+ *  ghosts; the odd one swirled with a stripe. */
+const CANDY = ['#d9417a', '#22a874', '#7f4fd6', '#e8a514', '#e8703a', '#2f8fd6', '#c93fa6']
+const CANDY_TOP = ['#f2699d', '#45cc95', '#9d72ee', '#f7c537', '#f78f57', '#55aef0', '#e46cc4']
+const CANDY_STRIPE = ['#ffffff', '#ff5d7e', '#ffffff', '#e8344e', '#ffffff', '#ff6fa8', '#ffffff']
 
 /** The far range's rock per direction (it is deep in the haze, so only the hue matters). */
-const FAR_ROCK = ['#9a857a', '#8796a6', '#968c78', '#7b7f89', '#56645c', '#7e7268', '#8a8580', '#3c3e45', '#6e747c', '#7a7086', '#e7a2c2', '#86b4d4']
+const FAR_ROCK = ['#9a857a', '#8796a6', '#968c78', '#7b7f89', '#56645c', '#7e7268', '#8a8580', '#3c3e45', '#6e747c', '#7a7086', '#b0638c', '#86b4d4']
 const FAR_SNOW = ['#f6f1ec', '#eef6fb', '#f6f3ec', '#fbfcff', '#e6edf5', '#eeebe7', '#f9f6f0', '#efefed', '#f2f6f8', '#f4f2fb', '#ffe8f2', '#f2fbff']
 
 const col = (hex: string) => new THREE.Color(hex)
@@ -517,9 +521,9 @@ function buildRanges() {
           kind: s.kind,
           seed: seed++,
           rock: candy ? CANDY[i % CANDY.length] : s.rock,
-          rock2: candy ? CANDY[(i + 3) % CANDY.length] : s.rock2,
+          rock2: candy ? CANDY_TOP[i % CANDY_TOP.length] : s.rock2,
           snow: s.snow,
-          snowLine: candy ? h * 0.62 : s.snowLine,
+          snowLine: s.snowLine,
           forest: s.forest,
           forestLine: s.forestLine,
           stripe: candy && i % 2 === 1 ? CANDY_STRIPE[i % CANDY_STRIPE.length] : undefined,
@@ -577,7 +581,9 @@ function buildRanges() {
     clearGap(p)
   })
 
-  // the far range: big hazy massifs all round except over the sea
+  // the far range: big hazy massifs all round except over the sea; behind the gumdrops (10) low rolling candy
+  // hills, lower than the massifs either side (tall far domes there loomed over every view as pale bubbles)
+  const candyHills: Peak[] = []
   for (let k = 0; k < 12; k++) {
     const n = k === 2 || k === 6 ? 4 : 5
     for (let i = 0; i < n; i++) {
@@ -585,29 +591,29 @@ function buildRanges() {
       const theta = k * 30 * DEG - span / 2 + ((i + 0.5) / n) * span + (rand() - 0.5) * (span / n) * 0.7
       const r = FAR_R - 120 + rand() * 300
       const low = k === 2 || k === 6 || k === 9
-      const h = (low ? 470 : 560) + rand() * (low ? 220 : 330) + (k === 3 || k === 11 || k === 0 ? 90 : 0)
-      const w = 430 + rand() * 280
+      const h = k === 10 ? 430 + rand() * 160 : (low ? 470 : 560) + rand() * (low ? 220 : 330) + (k === 3 || k === 11 || k === 0 ? 90 : 0)
+      const w = (430 + rand() * 280) * (k === 10 ? 0.72 : 1)
       if (angDist(theta, SEA_THETA) < SEA_GAP + 6 * DEG) continue
-      far.push(
-        makePeak({
-          theta,
-          r,
-          h,
-          w,
-          kind: k === 10 ? 'candy' : k === 2 || k === 6 || k === 9 ? 'rolling' : k === 0 || k === 11 ? 'needle' : 'far',
-          seed: seed++,
-          rock: FAR_ROCK[k],
-          rock2: FAR_ROCK[k],
-          snow: FAR_SNOW[k],
-          snowLine: k === 7 ? 520 : k === 10 ? h * 0.6 : 330 + rand() * 80,
-          far: true,
-        }),
-      )
+      const p = makePeak({
+        theta,
+        r,
+        h,
+        w,
+        kind: k === 2 || k === 6 || k === 9 || k === 10 ? 'rolling' : k === 0 || k === 11 ? 'needle' : 'far',
+        seed: seed++,
+        rock: FAR_ROCK[k],
+        rock2: FAR_ROCK[k],
+        snow: FAR_SNOW[k],
+        // (the candy hills' frosting line is set once their foot is known)
+        snowLine: k === 7 ? 520 : k === 10 ? h : 330 + rand() * 80,
+        far: true,
+      })
+      far.push(p)
+      if (k === 10) candyHills.push(p)
     }
   }
-  // the far range's needles and candy domes are slimmer than its other massifs
+  // the far range's needles are slimmer than its other massifs
   for (const p of far) if (p.kind === 'needle') p.w *= 0.55
-  for (const p of far) if (p.kind === 'candy') p.w *= 0.62
   for (const p of far) clearGap(p)
 
   // the far land's massif follows where the near range actually stands
@@ -624,6 +630,10 @@ function buildRanges() {
   }
   for (const p of near) p.base = landLevel(p.theta, p.r)
   for (const p of far) p.base = landLevel(p.theta, p.r)
+  // frosting, measured from each one's own foot (from sea level it came down to the land and frosted them whole):
+  // a cap over the top of each gumdrop, the crowns of the candy hills behind them
+  for (const p of near) if (p.kind === 'candy') p.snowLine = p.base + 0.74 * (p.h - p.base)
+  for (const p of candyHills) p.snowLine = p.base + 0.6 * (p.h - p.base)
   // the downs' and the village's hills: hedgerow trees up their lower half, bare crowns
   for (const p of near) if (p.style === 'fields' || p.style === 'village') p.treeLine = p.base + 0.55 * (p.h - p.base)
   return { near, far }

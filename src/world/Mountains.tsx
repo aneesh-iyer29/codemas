@@ -11,9 +11,10 @@ import { FAR_PEAKS, NEAR_PEAKS, peakSurface, pisteAt, reach, type Peak } from '.
  * Every direction has its own mountains — granite needles at 12, glacier domes at 1, the downs' field-covered
  * hills at 2, the Matterhorn-like ski peak at 3 (forest, rock and four groomed runs down its face toward the
  * tree), dark forested humps at 4, the village's hedged hills at 6, the volcano at 7, granite moor heights at 9,
- * candy gumdrops with pink frosting at 10, crystal ice peaks at 11 — and both ranges open around 8 o'clock onto
- * the frozen sea. Snow settles by slope above each peak's own snow line, in its own colour (pink frosting on the
- * candy); the downs and the village hills keep it to their crowns and wear the plain's field patchwork below.
+ * candy gumdrops at 10 (low candy hills behind them), crystal ice peaks at 11 — and both ranges open around
+ * 8 o'clock onto the frozen sea. Snow settles by slope above each peak's own snow line, in its own colour; the
+ * downs and the village hills keep it to their crowns and wear the plain's field patchwork below, and the
+ * gumdrops wear theirs as a dripping cap of pink frosting.
  */
 
 const tmpC = new THREE.Color()
@@ -32,6 +33,22 @@ const meadow = new THREE.Color('#9aa878')
 /** How a vertex is painted and lit in the shader (aLook.x): plain faceted rock, the downs' or the village's
  *  fields, moor, or smooth-shaded rock (the softer hills: anything above 0 is smooth-shaded). */
 const LOOK = { rock: 0, fields: 1, village: 2, moor: 3, soft: 4 } as const
+
+/** The gumdrops are drawn squatter than their shape in ranges.ts: the relief over each one's foot is pressed down
+ *  to about this fraction (unevenly, in soft lumps), so they sit in the land as candy hills rather than standing
+ *  on it as bubbles. Only the drawing changes: the far forest and the sky keep clear of the data shape, so a drawn
+ *  shape inside it changes nothing else and leaves at most a few metres of bare frosting round a foot (lowering
+ *  the data instead would reshuffle every far tree, as they all share one random stream). */
+const GUMDROP_RELIEF = 0.72
+
+/** A gumdrop's drawn height for data height y at (x, z): never above y, and easing in from its foot so the flank
+ *  doesn't kink where the pressing starts. */
+function gumdropY(p: Peak, x: number, y: number, z: number) {
+  const d = y - p.base
+  if (d <= 0) return y
+  const k = GUMDROP_RELIEF + 0.1 * fbm(x * 0.04 + p.seed * 3.7, z * 0.04 - p.seed, 2)
+  return p.base + k * d + (1 - k) * 12 * (1 - Math.exp(-d / 12))
+}
 
 /** Azimuths round a peak: even, or (the alpine peak) ≈ 9 m apart across the face toward the tree. */
 function azimuths(p: Peak, seg: number) {
@@ -55,6 +72,7 @@ function peakGeometry(p: Peak) {
   const alpine = p.kind === 'alpine' && p.pistes
   const fieldy = p.style === 'fields' || p.style === 'village'
   const soft = p.kind === 'rolling' || p.kind === 'gentle' || p.kind === 'moor' || p.kind === 'forest'
+  const candy = p.kind === 'candy'
   const seg = p.far ? 30 : p.kind === 'ice' ? 18 : p.kind === 'volcano' ? 80 : soft ? 64 : p.kind === 'alpine' ? 72 : 44
   const rings = p.far ? 11 : alpine ? 62 : p.kind === 'volcano' ? 29 : soft ? 22 : p.kind === 'alpine' ? 26 : 16
   const phis = azimuths(p, seg)
@@ -69,13 +87,16 @@ function peakGeometry(p: Peak) {
   const crown = p.base + 0.72 * (p.h - p.base)
   const snowLine = fieldy ? crown : p.snowLine
   const lowSnow = fieldy ? 1.5 : 0.9
-  const style = fieldy ? (p.style === 'village' ? LOOK.village : LOOK.fields) : p.style === 'moor' ? LOOK.moor : soft && !p.far ? LOOK.soft : LOOK.rock
+  const style = fieldy ? (p.style === 'village' ? LOOK.village : LOOK.fields) : p.style === 'moor' ? LOOK.moor : (soft || candy) && !p.far ? LOOK.soft : LOOK.rock
   const hook = p.kind === 'alpine' ? 0.07 * p.w : p.kind === 'needle' ? 0.05 * p.w : 0
   const hookA = p.seed * 2.3
+  const yData: number[] = [] // each vertex's height in the data shape (a gumdrop's drawn one is lower)
   const push = (x: number, y: number, z: number, t: number) => {
-    pos.push(x, y, z)
-    snow.push(p.snow.r, p.snow.g, p.snow.b, snowLine)
-    look.push(style, lowSnow, 0, 0)
+    yData.push(y)
+    pos.push(x, candy ? gumdropY(p, x, y, z) : y, z)
+    // a gumdrop's frosting is painted on as a cap (below), not settled by slope
+    snow.push(p.snow.r, p.snow.g, p.snow.b, candy ? 1e5 : snowLine)
+    look.push(style, candy ? 2 : lowSnow, 0, 0)
     tv.push(t)
   }
   // summit
@@ -117,13 +138,20 @@ function peakGeometry(p: Peak) {
   g.computeVertexNormals()
   const nrm = g.attributes.normal
   const n = pos.length / 3
+  const relief = Math.max(1, p.h - p.base)
   for (let v = 0; v < n; v++) {
     const x = pos[v * 3], y = pos[v * 3 + 1], z = pos[v * 3 + 2]
     const up = nrm.getY(v)
     const nn = fbm(x * 0.013 + p.seed, z * 0.013, 2)
-    // strata in the rock, darker in the gullies and on the sheerest faces
-    tmpC.copy(p.rock).lerp(p.rock2, 0.5 + 0.5 * Math.sin(y * 0.05 + nn * 3))
-    tmpC.multiplyScalar(0.78 + 0.32 * smoothstep(0.2, 0.75, up) + 0.12 * nn)
+    if (candy) {
+      // a gumdrop: one flavour, deep at its foot, clearing up its flanks
+      tmpC.copy(p.rock).lerp(p.rock2, smoothstep(0.05, 0.6, (yData[v] - p.base) / relief))
+      tmpC.multiplyScalar(0.86 + 0.14 * smoothstep(0.2, 0.75, up) + 0.06 * nn)
+    } else {
+      // strata in the rock, darker in the gullies and on the sheerest faces
+      tmpC.copy(p.rock).lerp(p.rock2, 0.5 + 0.5 * Math.sin(y * 0.05 + nn * 3))
+      tmpC.multiplyScalar(0.78 + 0.32 * smoothstep(0.2, 0.75, up) + 0.12 * nn)
+    }
     if (p.kind === 'volcano') {
       // rusty gullies near the crater, the odd ochre fumarole stain
       const phi = Math.atan2(z - p.z, x - p.x)
@@ -170,6 +198,13 @@ function peakGeometry(p: Peak) {
       const s = (phi / (Math.PI * 2)) * 3 + y / (p.h * 0.32)
       const band = smoothstep(0.08, 0.02, Math.abs(s - Math.floor(s) - 0.5) - 0.32)
       tmpC.lerp(p.stripe, band * 0.9)
+    }
+    if (candy) {
+      // its frosting: a cap over the top of its relief, the rim dripping down the flanks
+      const a = Math.atan2(z - p.z, x - p.x)
+      const drip = 0.07 * Math.sin(a * 7 + p.seed * 2.3) + 0.04 * Math.sin(a * 12 - p.seed * 1.7)
+      const cap = (p.snowLine - p.base) / relief
+      tmpC.lerp(p.snow, smoothstep(cap - 0.025, cap + 0.025, (yData[v] - p.base) / relief + drip))
     }
     look[v * 4 + 2] = fieldAmt
     col.push(tmpC.r, tmpC.g, tmpC.b)
