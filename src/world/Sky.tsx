@@ -8,7 +8,7 @@ export const SUN_DIR = new THREE.Vector3(-0.62, 0.16, -0.77).normalize()
 
 // Horizon colour, shared with the scene fog so distant hills melt into the sky.
 export const HAZE = '#a9b0e0'
-export const FOG_DENSITY = 0.0014
+export const FOG_DENSITY = 0.00085
 
 const vert = /* glsl */ `
 varying vec3 vDir;
@@ -77,7 +77,7 @@ export function Sky() {
         <shaderMaterial ref={mat} vertexShader={vert} fragmentShader={frag} uniforms={uniforms} side={THREE.BackSide} depthWrite={false} fog={false} />
       </mesh>
       {/* the first stars of the evening, high up on the dark side */}
-      <Stars radius={1000} depth={80} count={1800} factor={7} saturation={0} fade speed={0.3} />
+      <Stars radius={2600} depth={80} count={1800} factor={7} saturation={0} fade speed={0.3} />
     </group>
   )
 }

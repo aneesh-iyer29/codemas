@@ -11,7 +11,7 @@ const EYE = 1.6
 const CAPSULE_HALF = 0.5
 const CAPSULE_R = 0.38
 const WALK = 9
-const RUN = 18
+const RUN = 26
 const JUMP = 9
 const GRAVITY = 26
 

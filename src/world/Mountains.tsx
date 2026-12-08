@@ -58,8 +58,8 @@ function snowyRock() {
 }
 
 export function Mountains() {
-  const near = useMemo(() => makeRange(4, 520, 30, [100, 180]), [])
-  const far = useMemo(() => makeRange(8, 860, 34, [200, 330]), [])
+  const near = useMemo(() => makeRange(4, 1080, 44, [180, 320]), [])
+  const far = useMemo(() => makeRange(8, 1700, 52, [360, 600]), [])
   const mat = useMemo(snowyRock, [])
   return (
     <group>

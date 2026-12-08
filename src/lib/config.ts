@@ -9,10 +9,10 @@ export const TREE = {
 }
 
 // Scale: the tree clearing is about a sixth of the play area's diameter.
-export const CLEARING_RADIUS = 44 // the open snow around the tree
-export const POI_RING = 165 // distance from the tree to each point of interest
-export const PLAY_RADIUS = 260 // flat walkable land ends here, hills rise beyond
-export const DISCOVER_RADIUS = 26
+export const CLEARING_RADIUS = 90 // the open snow around the tree
+export const POI_RING = 330 // distance from the tree to each point of interest
+export const PLAY_RADIUS = 560 // walkable land ends here, hills rise beyond
+export const DISCOVER_RADIUS = 48
 
 /** [x, z] for a clock hour at a given distance from the tree. */
 export function clockPos(hour: number, r = POI_RING): [number, number] {

@@ -67,12 +67,12 @@ export function MapView() {
     u.uOpacity.value += (target - u.uOpacity.value) * Math.min(1, dt * 4)
     u.uTime.value += dt
     const list: [number, number, number][] = [
-      [0, 0, 62], // the tree clearing is always known
-      [SPAWN.x, SPAWN.z - 10, 48],
-      [player.pos.x, player.pos.z, 34], // wherever you're standing
+      [0, 0, 110], // the tree clearing is always known
+      [SPAWN.x, SPAWN.z - 10, 80],
+      [player.pos.x, player.pos.z, 60], // wherever you're standing
     ]
     POIS.forEach((p, i) => {
-      if (visited.includes(p.id)) list.push([centers[i].x, centers[i].z, p.id === 'rushmore' ? 58 : 44])
+      if (visited.includes(p.id)) list.push([centers[i].x, centers[i].z, p.id === 'rushmore' ? 100 : 80])
     })
     list.slice(0, MAX_REVEAL).forEach(([x, z, r], i) => u.uReveal.value[i].set(x, z, r))
     u.uCount.value = Math.min(list.length, MAX_REVEAL)
@@ -85,7 +85,7 @@ export function MapView() {
   return (
     <group>
       <mesh ref={fogRef} name="fog-of-war" position={[0, 70, 0]} rotation={[-Math.PI / 2, 0, 0]} renderOrder={5} visible={false}>
-        <planeGeometry args={[1100, 1100]} />
+        <planeGeometry args={[2400, 2400]} />
         <shaderMaterial ref={matRef} vertexShader={vert} fragmentShader={frag} uniforms={uniforms} transparent depthWrite={false} fog={false} />
       </mesh>
       {show && (

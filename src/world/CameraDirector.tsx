@@ -8,9 +8,9 @@ import { GROW_SECONDS } from './BranchPath'
 import { RECOVER_SECONDS } from './HiddenGifts'
 import { FOG_DENSITY } from './Sky'
 
-const ATTRACT_R = 290
-const ATTRACT_H = 200
-const MAP_HEIGHT = 660
+const ATTRACT_R = 620
+const ATTRACT_H = 430
+const MAP_HEIGHT = 1350
 // a camera (not a plain Object3D) so lookAt points its -Z at the target, like the real camera
 const tmpObj = new THREE.PerspectiveCamera()
 const tmpQ = new THREE.Quaternion()
@@ -46,7 +46,7 @@ export function CameraDirector() {
       tmpObj.position.copy(tmpP)
       tmpObj.up.set(0, 1, 0)
       // aim a little left of the tree so the valley sits to the right of the landing card
-      tmpObj.lookAt(-Math.cos(a) * 60, 0, Math.sin(a) * 60)
+      tmpObj.lookAt(-Math.cos(a) * 130, 0, Math.sin(a) * 130)
       fov = 60
       fogDensity = FOG_DENSITY * 0.55
     } else if (key === 'map') {
@@ -96,6 +96,19 @@ export function CameraDirector() {
       tmpObj.position.copy(player.pos)
       tmpObj.up.set(0, 1, 0)
       tmpObj.rotation.set(player.pitch, player.yaw, 0, 'YXZ')
+    }
+
+    // dev: __codemas.cam = { pos: [x, y, z], look: [x, y, z] } pins the camera (for reviewing the world)
+    const devCam = import.meta.env.DEV ? (window as unknown as { __codemas?: { cam?: { pos: number[]; look: number[] } | null } }).__codemas?.cam : null
+    if (devCam) {
+      tmpObj.position.set(devCam.pos[0], devCam.pos[1], devCam.pos[2])
+      tmpObj.up.set(0, 1, 0)
+      tmpObj.lookAt(devCam.look[0], devCam.look[1], devCam.look[2])
+      cam.position.copy(tmpObj.position)
+      cam.quaternion.copy(tmpObj.quaternion)
+      cam.fov = 60
+      cam.updateProjectionMatrix()
+      return
     }
 
     if (ease >= 1) {
