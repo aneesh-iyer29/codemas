@@ -416,6 +416,10 @@ kbd, .key {
 .clue-label { font-size: 12.5px; color: #6e5226; }
 .clue-text { margin: 6px 0 0; font: 400 18px/1.55 var(--font-mono); }
 .status-line { margin: 0; color: var(--text-2); }
+/* the answer's live region stays in place while empty, taking no room */
+.answer-status { margin: 10px 0 0; font-size: 13px; }
+.answer-status:empty { margin: 0; }
+.answer-status.retry { color: var(--text-2); }
 .question-tools { display: flex; gap: 8px; margin: 0 0 14px; flex-wrap: wrap; }
 .solved-banner { display: flex; align-items: center; gap: 12px; padding: 10px 18px 10px 10px; border-radius: 12px; background: var(--fill); }
 .solved-mark { flex: none; width: 30px; height: 30px; border-radius: 50%; display: grid; place-items: center; background: var(--accent-strong); color: #fff; }

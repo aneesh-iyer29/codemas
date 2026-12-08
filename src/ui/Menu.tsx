@@ -11,7 +11,7 @@ import { CheckGlyph, DocGlyph, HelpGlyph, MapGlyph, MenuGlyph, SignOutGlyph, Spe
  * The one control on screen while playing: a glass capsule at the top right that opens an anchored glass panel
  * with the day, your score, and everything else (map, leaderboard, help, profile, sign out).
  */
-type MenuState = { open: boolean; focus: 'menu' | 'first' | 'last' }
+type MenuState = { open: boolean; focus: 'menu' | 'first' }
 export const useMenu = create<MenuState>(() => ({ open: false, focus: 'menu' }))
 
 /**
@@ -21,13 +21,13 @@ export const useMenu = create<MenuState>(() => ({ open: false, focus: 'menu' }))
 let returnFocusTo: HTMLElement | null = null
 
 /**
- * Opens the menu, unless something else has the screen (a window, the cinematic, sign-in). `focus` says where
- * keyboard focus lands: the menu itself (opened by a click), or its first or last item. `from` is the button, when
- * the keyboard opened the menu from it.
+ * Opens the menu, unless something else has the screen (a window, the cinematic, sign-in, the loader) or the mouse
+ * is captured, when every key belongs to the game. `focus` says where keyboard focus lands: the menu itself (opened
+ * by a click) or its first item. `from` is the button, when the keyboard opened the menu from it.
  */
 export function openMenu(focus: MenuState['focus'] = 'menu', from: HTMLElement | null = null) {
   const g = useGame.getState()
-  if (g.phase !== 'ready' || g.modal || g.mode === 'cinematic') return
+  if (g.phase !== 'ready' || !g.worldReady || g.modal || g.mode === 'cinematic' || g.locked || document.pointerLockElement) return
   returnFocusTo = from
   useMenu.setState({ open: true, focus })
 }
@@ -138,8 +138,7 @@ export function Menu() {
   // focus moves into the menu when it opens (closeMenu hands it back)
   useEffect(() => {
     if (!open) return
-    const list = items()
-    const target = focusTarget === 'first' ? list[0] : focusTarget === 'last' ? list[list.length - 1] : listRef.current
+    const target = focusTarget === 'first' ? items()[0] : listRef.current
     target?.focus({ preventScroll: true })
   }, [open, focusTarget])
 
@@ -149,6 +148,8 @@ export function Menu() {
     const inside = (t: EventTarget | null) => t instanceof Node && (panelRef.current?.contains(t) || buttonRef.current?.contains(t))
     const onDown = (e: PointerEvent) => {
       if (inside(e.target)) return
+      // a right or middle press never ends in a click, so there's nothing to swallow: it only closes the menu
+      if (e.button !== 0) return closeMenu()
       e.stopPropagation()
       e.preventDefault()
       swallowNextClick()
@@ -200,7 +201,15 @@ export function Menu() {
       run: () => st().openModal({ kind: 'profile' }),
     },
     ...(SOUND_ENABLED ? [{ id: 'sound', label: 'Sound', icon: <SpeakerGlyph size={16} muted={muted} />, checked: !muted, run: () => st().toggleMute() }] : []),
-    { id: 'signout', label: 'Sign out', icon: <SignOutGlyph size={16} />, run: () => void backend.signOut() },
+    {
+      id: 'signout',
+      label: 'Sign out',
+      icon: <SignOutGlyph size={16} />,
+      run: () => {
+        if (document.pointerLockElement) document.exitPointerLock()
+        void backend.signOut()
+      },
+    },
   ]
 
   const onListKey = (e: React.KeyboardEvent) => {
@@ -254,12 +263,12 @@ export function Menu() {
           openMenu(keyboard ? 'first' : 'menu', keyboard ? e.currentTarget : null)
         }}
         onKeyDown={(e) => {
-          // only with keyboard focus on the button: otherwise these keys belong to the game
+          // Enter and Space open it, and only with keyboard focus on the button; the arrows always walk the player
           if (open || !e.currentTarget.matches(':focus-visible')) return
-          if (e.key === 'ArrowDown' || e.key === 'ArrowUp' || e.key === 'Enter' || e.key === ' ') {
+          if (e.key === 'Enter' || e.key === ' ') {
             e.preventDefault()
             e.stopPropagation()
-            openMenu(e.key === 'ArrowUp' ? 'last' : 'first', e.currentTarget)
+            openMenu('first', e.currentTarget)
           }
         }}
       >
@@ -267,7 +276,17 @@ export function Menu() {
         <MenuGlyph size={18} />
       </button>
       {rendered && (
-        <div ref={panelRef} className="menu-panel lg lg-thick lg-sheen lg-lens" data-state={open ? 'open' : 'closed'}>
+        <div
+          ref={panelRef}
+          className="menu-panel lg lg-thick lg-sheen lg-lens"
+          data-state={open ? 'open' : 'closed'}
+          onMouseDown={(e) => {
+            // a press on the panel's text (the status, the keys, the note) leaves the keyboard in the menu
+            if ((e.target as Element).closest('.menu-item')) return
+            e.preventDefault()
+            if (!panelRef.current?.contains(document.activeElement)) listRef.current?.focus({ preventScroll: true })
+          }}
+        >
           <MenuStatus />
           <div className="menu-sep" role="presentation" />
           <div

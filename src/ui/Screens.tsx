@@ -2,9 +2,14 @@ import { useState } from 'react'
 import { backend } from '../lib/backend'
 import { formatCountdown, useClock } from '../lib/clock'
 import { nextRelease } from '../lib/config'
+import { useGame } from '../lib/store'
 import { ProfileForm } from './ProfileForm'
 
+/** The loader still covers the screen: what's under it can't be tabbed to, typed into or read out yet. */
+const useCovered = () => !useGame((s) => s.worldReady)
+
 export function Landing() {
+  const covered = useCovered()
   const date = useClock(1)
   const next = nextRelease(date)
   const [busy, setBusy] = useState(false)
@@ -17,7 +22,7 @@ export function Landing() {
     }
   })
   return (
-    <div className="landing">
+    <div className="landing" inert={covered}>
       <main className="landing-card lg lg-thick lg-sheen lg-lens">
         <TitleBlock />
         {next && (
@@ -89,8 +94,9 @@ function TitleBlock() {
 }
 
 export function Onboarding() {
+  const covered = useCovered()
   return (
-    <div className="onboarding">
+    <div className="onboarding" inert={covered}>
       <main className="onboarding-card lg lg-thick lg-sheen lg-lens lg-window" aria-labelledby="onboarding-title">
         <h1 id="onboarding-title" className="display">
           Make your codebuster

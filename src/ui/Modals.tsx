@@ -125,6 +125,9 @@ function PresentModal({ day }: { day: number }) {
   )
 }
 
+/** Answers typed but not sent yet, by day: closing the window (Escape in the box, say) doesn't throw them away. */
+const drafts = new Map<number, string>()
+
 /** The question itself, once its envelope has been found: the cipher, a printable copy, and the answer box. */
 function QuestionModal({ day }: { day: number }) {
   const close = useGame((s) => s.closeModal)
@@ -133,7 +136,7 @@ function QuestionModal({ day }: { day: number }) {
   const toast = useGame((s) => s.toast)
   const date = useClock(1)
   const [question, setQuestion] = useState<Question | null>(null)
-  const [guess, setGuess] = useState('')
+  const [guess, setGuess] = useState(() => drafts.get(day) ?? '')
   const [status, setStatus] = useState<'idle' | 'checking' | 'wrong' | 'error'>('idle')
   const [message, setMessage] = useState('')
   const [shake, setShake] = useState(0)
@@ -168,6 +171,7 @@ function QuestionModal({ day }: { day: number }) {
     try {
       const r = await backend.submitAnswer(day, guess)
       if (r.correct) {
+        drafts.delete(day)
         chime('solve')
         toast({ title: `Day ${day} solved`, body: `+${(r.score ?? 0).toLocaleString()} points${day <= 11 ? ', and a branch is growing' : ''}`, tone: 'gold' })
         recordSolve(day, r.score ?? 0)
@@ -222,11 +226,14 @@ function QuestionModal({ day }: { day: number }) {
               value={guess}
               onChange={(e) => {
                 setGuess(e.target.value)
+                drafts.set(day, e.target.value)
                 if (status !== 'checking') setStatus('idle')
               }}
               placeholder="Type the plaintext"
               autoComplete="off"
               spellCheck={false}
+              aria-invalid={status === 'wrong'}
+              aria-describedby="answer-status"
             />
             <button className="btn primary" type="submit" disabled={status === 'checking' || !guess.trim()}>
               {status === 'checking' ? 'Checking…' : 'Submit'}
@@ -234,11 +241,10 @@ function QuestionModal({ day }: { day: number }) {
           </form>
         )
       )}
-      {(status === 'wrong' || status === 'error' || (message && !question)) && (
-        <p className={status === 'wrong' ? 'status-line retry' : 'error'} role="status">
-          {message}
-        </p>
-      )}
+      {/* One live region, always there, whose text changes: a region inserted along with its text often isn't read out. */}
+      <p id="answer-status" role="status" className={`answer-status ${status === 'wrong' ? 'retry' : 'error'}`}>
+        {status === 'wrong' || status === 'error' || !question ? message : ''}
+      </p>
       {!solve && elapsed > 0 && question && (
         <footer className="modal-foot">
           <span className="timer">

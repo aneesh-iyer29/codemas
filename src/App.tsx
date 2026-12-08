@@ -37,6 +37,10 @@ export default function App() {
     document.addEventListener('pointerlockchange', onChange)
     return () => document.removeEventListener('pointerlockchange', onChange)
   }, [])
+  // leaving the world (signed out here or in another tab) hands the mouse back to the page
+  useEffect(() => {
+    if (phase !== 'ready' && document.pointerLockElement) document.exitPointerLock()
+  }, [phase])
 
   // keyboard
   useEffect(() => {
@@ -46,7 +50,10 @@ export default function App() {
     }
     const down = (e: KeyboardEvent) => {
       const st = useGame.getState()
-      if (st.phase !== 'ready') return
+      // nothing answers keys until the world is up: until then the loader covers everything
+      if (st.phase !== 'ready' || !st.worldReady) return
+      // while the mouse is captured, Tab would only wander off into the page behind the game
+      if (e.code === 'Tab' && document.pointerLockElement) return e.preventDefault()
       const menuOpen = useMenu.getState().open
       if (typing(e)) {
         // a text field keeps its keys, except Escape, which still closes the window (or menu) it sits in
@@ -69,11 +76,12 @@ export default function App() {
         if (e.code !== 'KeyM' && e.code !== 'KeyL') return
         closeMenu()
       }
-      // so does an open window: Space and Enter go to its buttons, and only L (the leaderboard) still toggles
+      // so does an open window: Space and Enter go to its buttons, and only L (the leaderboard) still toggles, though
+      // never over a window holding input (a typed answer, profile edits), which it would throw away
       if (st.modal) {
         if (e.code === 'KeyL' && !e.repeat) {
           if (st.modal.kind === 'leaderboard') st.closeModal()
-          else st.openModal({ kind: 'leaderboard' })
+          else if (st.modal.kind === 'board' || st.modal.kind === 'present') st.openModal({ kind: 'leaderboard' })
         }
         return
       }

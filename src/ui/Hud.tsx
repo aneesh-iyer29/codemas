@@ -88,6 +88,7 @@ export function Hud() {
   const locked = useGame((s) => s.locked)
   const prompt = useGame((s) => s.prompt)
   const muted = useGame((s) => s.muted)
+  const worldReady = useGame((s) => s.worldReady)
   const menuOpen = useMenu((s) => s.open)
 
   useEffect(() => setMuted(muted), [muted])
@@ -101,8 +102,9 @@ export function Hud() {
 
   return (
     <>
-      {/* under an open window, nothing here can be clicked, tabbed to or read out */}
-      <div className={`hud mode-${mode}`} inert={!!modal}>
+      {/* Nothing here can be clicked, tabbed to or read out under an open window, under the loader, or while the mouse
+          is captured (Tab would otherwise reach the menu button, and the walk and jump keys would work it). */}
+      <div className={`hud mode-${mode}`} inert={!!modal || locked || !worldReady}>
         {free && (
           <div
             className="play-surface"
@@ -115,7 +117,8 @@ export function Hud() {
           />
         )}
         {mode === 'play' && locked && !modal && <div className="crosshair" />}
-        {mode === 'play' && prompt && !modal && (
+        {/* the open menu has the keyboard, so E wouldn't work: the prompt steps aside like Click to play */}
+        {mode === 'play' && prompt && !modal && !menuOpen && (
           <div className="prompt lg lg-thick lg-sheen lg-lens lg-capsule">
             <kbd>E</kbd>
             <span>{prompt.label}</span>
