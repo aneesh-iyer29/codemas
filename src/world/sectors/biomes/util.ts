@@ -51,17 +51,25 @@ export type Density = number | ((x: number, z: number, r: number, off: number) =
  *  - pines: 0..1, how much of the shared default pine forest grows here (0 = none, 1 = full).
  *  - rocks: 0..1, how many of the shared grey snowy boulders appear here.
  *  - pineTint: optional colour multiplied onto those shared pines (e.g. frosted blue, dusted pink).
+ *  - pineVeto(x, z, r): optional; true drops a shared pine that was already drawn at (x, z). Forest asks after the
+ *    random draws, so every other pine keeps its place, size and turn.
  */
 export type Biome = {
   pines: Density
   rocks: Density
   pineTint?: string
+  pineVeto?: (x: number, z: number, r: number) => boolean
   height: (x: number, z: number, r: number, off: number) => number
   color: (x: number, z: number, r: number, off: number, out: THREE.Color) => void
 }
 
 /** Evaluate a Density at a point. */
 export const densityAt = (d: Density, x: number, z: number, r: number, off: number) => (typeof d === 'number' ? d : d(x, z, r, off))
+
+/** The soft snow drifts under all the terrain (three sines, about ±0.7 m). shape.ts starts every height from it. */
+export function drift(x: number, z: number) {
+  return 0.38 * Math.sin(x * 0.075 + 1.3) * Math.cos(z * 0.068) + 0.22 * Math.sin(x * 0.19 + z * 0.16) + 0.1 * Math.sin(z * 0.43 - x * 0.31)
+}
 
 /**
  * The hills that ring the world past the walkable land: 0 inside r ≈ 550, rising ~95 m by r ≈ 730.

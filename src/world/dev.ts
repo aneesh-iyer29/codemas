@@ -68,8 +68,8 @@ export const VIEWS: Record<string, { from: [number, number, number]; to: [number
   'c-drone': { hour: 10, from: [130, 20, 30], to: [20, -25, 4], fov: 65 },
 
   // the frontier: hills, backdrop and the far world (these pick their own hour)
-  /** the landing orbit's view of the whole world */
-  'f-orbit': { hour: 4, from: [620, 0, 430], to: [130, -90, 0], fov: 60, fog: 0.55 },
+  /** from the landing orbit's height, across the whole world to the backdrop on the far side (hour 10) */
+  'f-orbit': { hour: 4, from: [620, 0, 430], to: [900, 180, 30], fov: 60, fog: 0.55 },
   /** from the edge of the walkable land, out at the hills */
   'f-edge': { hour: 9, from: [515, 0, 4], to: [900, 0, 70], fov: 70 },
   /** from inside the world, the skyline beyond a sector */
@@ -311,7 +311,7 @@ function coverage(hour: number, roots: THREE.Object3D[], forest: THREE.Object3D 
 
 /** Heights, slopes and cost of a sector's terrain (as the player walks it: groundHeight, all masks applied). */
 function terrain(hour: number) {
-  const out = { hour, min: Infinity, max: -Infinity, maxNearPoi90: 0, maxNearPoi130: 0, maxSlope: 0, steep30: 0, steep40: 0, unclimbable52: 0, pits: 0, samples: 0, spoke: [] as string[], spokeMaxSlope: 0, msPer100k: { height: 0, color: 0 } }
+  const out = { hour, min: Infinity, max: -Infinity, maxNearPoi90: 0, maxNearPoi130: 0, maxSlope: 0, steep30: 0, steep40: 0, unclimbable52: 0, pits: 0, samples: 0, spoke: [] as string[], spokeMaxSlope: 0, spokeEdgeMaxSlope: 0, msPer100k: { height: 0, color: 0 } }
   const poi = POIS.find((p) => p.hour === hour)
   const [qx, qz] = poi ? clockPos(hour, poi.id === 'rushmore' ? POI_RING + 18 : POI_RING) : [SPAWN.x, SPAWN.z]
   const slope = (x: number, z: number) => {
@@ -351,6 +351,11 @@ function terrain(hour: number) {
   for (let r = 96; r <= POI_RING; r += 2) {
     const p = polar(hour, r, 0)
     out.spokeMaxSlope = Math.max(out.spokeMaxSlope, slope(p.x, p.z))
+    // the path's edges, 2 m either side: a crease running along the path (a rail width change) shows only there
+    for (const side of [-2, 2]) {
+      const e = polar(hour, r, Math.asin(side / r))
+      out.spokeEdgeMaxSlope = Math.max(out.spokeEdgeMaxSlope, slope(e.x, e.z))
+    }
     if (r % 30 === 0) out.spoke.push(`r${r}:${p.y.toFixed(1)}m`)
   }
   const pct = (n: number) => +((n / out.samples) * 100).toFixed(1)

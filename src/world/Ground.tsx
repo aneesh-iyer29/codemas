@@ -1,12 +1,17 @@
-import { useMemo } from 'react'
+import { useEffect, useMemo, useRef } from 'react'
 import * as THREE from 'three'
-import { CuboidCollider, RigidBody, TrimeshCollider } from '@react-three/rapier'
+import { CuboidCollider, RigidBody, TrimeshCollider, type RapierCollider } from '@react-three/rapier'
 import { biomeAt, groundHeight, pathMask, smoothstep } from './shape'
 import { CLEARING_RADIUS, PLAY_RADIUS } from '../lib/config'
 import { BIOMES } from './sectors/biomes'
 import { snow } from './sectors/biomes/util'
 import { snowNormal } from './textures'
 import { PLAY, SHOT } from '../lib/devflags'
+import { railTint } from './rail/route'
+import { tagCollider } from '../activity/colliders'
+
+/** The rail bed's stone (the station track kit's ballast), tinted into the snow under the ring line. */
+const BALLAST = new THREE.Color('#6d655c')
 
 const SIZE = 2 * (PLAY_RADIUS + 320)
 const SEG = 440
@@ -47,6 +52,8 @@ function buildGround() {
     } else xyz[j + 1] = groundHeight(x, z)
     biomeColor(x, z, c)
     c.lerp(trodden, pathMask(x, z) * 0.7)
+    const rt = railTint(x, z)
+    if (rt > 0) c.lerp(BALLAST, rt * 0.55)
     colors[j] = c.r
     colors[j + 1] = c.g
     colors[j + 2] = c.b
@@ -89,6 +96,14 @@ export function Ground() {
     const idx = geometry.index!.array as Uint32Array
     return [new Float32Array(v), new Uint32Array(idx)]
   }, [geometry])
+  // the terrain's collider is tagged 'ground' (activity/colliders.ts)
+  const trimesh = useRef<RapierCollider>(null)
+  useEffect(() => {
+    const h = trimesh.current?.handle
+    if (h === undefined) return
+    tagCollider(h, 'ground')
+    return () => tagCollider(h, '')
+  }, [vertices, indices])
 
   // Invisible wall a little past where the hills start, so nobody wanders off the map.
   const walls = useMemo(() => {
@@ -102,9 +117,10 @@ export function Ground() {
 
   return (
     <>
-      <mesh geometry={geometry} material={material} receiveShadow />
+      {/* named for the rail surveys (conflicts.ts skips 'ground') */}
+      <mesh name="ground" geometry={geometry} material={material} receiveShadow />
       <RigidBody type="fixed" colliders={false}>
-        {(!SHOT || PLAY) && <TrimeshCollider args={[vertices, indices]} />}
+        {(!SHOT || PLAY) && <TrimeshCollider ref={trimesh} args={[vertices, indices]} />}
         {walls.map((w, i) => (
           <CuboidCollider key={i} args={[1, 40, (2 * Math.PI * (PLAY_RADIUS + 34)) / 120 / 2 + 0.5]} position={w.pos} rotation={w.rot} />
         ))}

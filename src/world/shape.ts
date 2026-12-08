@@ -1,5 +1,6 @@
 import { BIOMES } from './sectors/biomes'
-import { edgeHill } from './sectors/biomes/util'
+import { drift, edgeHill } from './sectors/biomes/util'
+import { railHeight, setRailBase } from './rail/route'
 import * as THREE from 'three'
 import { CLEARING_RADIUS, clockPos, POIS, POI_RING, SPAWN, TREE } from '../lib/config'
 
@@ -59,10 +60,9 @@ export function freeMask(x: number, z: number, r = Math.hypot(x, z)) {
   return flat
 }
 
-/** Ground height: soft snow drifts, each sector's biome terrain, flat plazas, hills at the edge. */
-export function groundHeight(x: number, z: number): number {
-  const r = Math.hypot(x, z)
-  let h = 0.38 * Math.sin(x * 0.075 + 1.3) * Math.cos(z * 0.068) + 0.22 * Math.sin(x * 0.19 + z * 0.16) + 0.1 * Math.sin(z * 0.43 - x * 0.31)
+/** The terrain before the railway: soft snow drifts, each sector's biome terrain, flat plazas, hills at the edge. */
+export function baseHeight(x: number, z: number, r = Math.hypot(x, z)): number {
+  let h = drift(x, z)
   const free = freeMask(x, z, r)
   if (free > 0) {
     const s = biomeAt(x, z)
@@ -74,6 +74,16 @@ export function groundHeight(x: number, z: number): number {
   h -= BASIN_DEPTH * (1 - smoothstep(5, 21, r)) // a soft hollow under the tree where the presents sit
   return h + edgeHill(x, z, r)
 }
+
+/**
+ * Ground height: the base terrain with the ring railway's bed and Central's level pad cut in (train.md §9.3). The
+ * corridor is part of the world whatever the feature flags say, so terrain, scatter and placements always agree.
+ */
+export function groundHeight(x: number, z: number): number {
+  const r = Math.hypot(x, z)
+  return railHeight(x, z, r, baseHeight(x, z, r))
+}
+setRailBase(baseHeight)
 
 export const RING_PATH = CLEARING_RADIUS + 8
 

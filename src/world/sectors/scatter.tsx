@@ -2,7 +2,8 @@
  * Shared toolkit for dressing the world cheaply. The rule of thumb: detail comes from MANY instances of a
  * FEW prop types, and every prop type is one or two draw calls.
  *
- *  - scatterWedge()      seeded, spacing-aware points over a sector's wedge (skips POI pads, paths, spawn).
+ *  - scatterWedge()      seeded, spacing-aware points over a sector's wedge (skips POI pads, paths, spawn and the
+ *                        rail corridor).
  *  - buildProp()         merge many primitive parts (each with its own colour) into one vertex-coloured
  *                        geometry, plus an optional glowing part (lit windows, lanterns, crystals).
  *  - <PropInstances>     draw a built prop at many places: 1 draw call for the solid part, 1 for the glow.
@@ -13,12 +14,14 @@
  *
  * Everything here works in WORLD coordinates unless you put it inside a transformed group yourself.
  */
-import { useLayoutEffect, useMemo, useRef } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef } from 'react'
 import { useFrame } from '@react-three/fiber'
 import * as THREE from 'three'
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js'
-import { BallCollider, CuboidCollider, CylinderCollider, RigidBody } from '@react-three/rapier'
+import { BallCollider, CuboidCollider, CylinderCollider, RigidBody, type RapierRigidBody } from '@react-three/rapier'
 import { groundHeight, rng } from '../shape'
+import { railBlocked } from '../rail/route'
+import { tagCollider } from '../../activity/colliders'
 import { makeSnowyMaterial } from '../materials'
 import { blocked, polar, SECTOR_HALF } from './frame'
 
@@ -28,6 +31,14 @@ type V3 = [number, number, number]
 // Placement
 
 export type Spot = { x: number; y: number; z: number; r: number; off: number; t: number; u: number }
+/**
+ * A scatterWedge point. `i` is its index among the call's accepted points before the rail corridor drops any, so a
+ * caller that picks a point's variant from `p.i` or draws its values from `rng(seed + p.i)` (rather than from one
+ * stream shared by every returned point) keeps each point's look whatever the corridor removes. Drawing from a shared
+ * stream per returned point reshuffles every later point when one is dropped; such a caller can pass `flagRail` and
+ * make a flagged point's draws without placing anything. `rail` is set only under `flagRail`.
+ */
+export type WedgeSpot = Spot & { i: number; rail?: boolean }
 
 export type ScatterOpts = {
   /** inner/outer radius from the tree (m) */
@@ -47,16 +58,24 @@ export type ScatterOpts = {
   ignoreBlocked?: boolean
   /** attempts per wanted point; default 12 */
   tries?: number
+  /**
+   * keep the rail corridor's points, flagged `rail: true`, instead of dropping them: for a caller that draws per point
+   * from one shared stream, so it can make a flagged point's draws, place nothing, and leave the rest of the wedge
+   * exactly as it was before the corridor
+   */
+  flagRail?: boolean
 }
 
 /**
  * Up to `n` points spread evenly by AREA over the wedge of sector `hour` between r0 and r1. Deterministic for
  * a given seed. `t` and `u` are extra random numbers per point (0..1) for size/rotation/variant choices.
+ * Points in the rail corridor (railBlocked with the same pad, even with ignoreBlocked) are dropped after all the
+ * draws (or flagged, with `flagRail`), so every other point keeps its place, its t and u, and its `i` (see WedgeSpot).
  */
-export function scatterWedge(hour: number, seed: number, n: number, o: ScatterOpts): Spot[] {
+export function scatterWedge(hour: number, seed: number, n: number, o: ScatterOpts): WedgeSpot[] {
   const rand = rng(seed)
   const edge = (o.edge ?? 0.92) * SECTOR_HALF
-  const out: Spot[] = []
+  const out: WedgeSpot[] = []
   const cell = Math.max(o.spacing ?? 0, 1)
   const grid = new Map<string, Spot[]>()
   const key = (x: number, z: number) => `${Math.floor(x / cell)},${Math.floor(z / cell)}`
@@ -81,7 +100,7 @@ export function scatterWedge(hour: number, seed: number, n: number, o: ScatterOp
     if (o.filter && !o.filter(p.x, p.z, r, off)) continue
     if (o.density && d > o.density(p.x, p.z, r, off)) continue
     if (near(p.x, p.z)) continue
-    const s: Spot = { x: p.x, y: p.y, z: p.z, r, off, t, u }
+    const s: WedgeSpot = { x: p.x, y: p.y, z: p.z, r, off, t, u, i: out.length }
     out.push(s)
     if (o.spacing) {
       const k = key(p.x, p.z)
@@ -90,6 +109,8 @@ export function scatterWedge(hour: number, seed: number, n: number, o: ScatterOp
       else grid.set(k, [s])
     }
   }
+  if (!o.flagRail) return out.filter((s) => !railBlocked(s.x, s.z, o.pad ?? 0))
+  for (const s of out) if (railBlocked(s.x, s.z, o.pad ?? 0)) s.rail = true
   return out
 }
 
@@ -424,6 +445,7 @@ export function groundDisc(cx: number, cz: number, radius: number, o: { seg?: nu
  * A ribbon `width` m wide following the polyline `pts` ([x, z] pairs) over the terrain — roads, rivers,
  * rail beds, ski runs, footpaths. `step` resamples long segments so it follows the ground (default 3 m).
  * `v` (0..1 along the length) and `side` (−1..1 across) are written as a uv attribute for textures/colour.
+ * Its triangles face up.
  */
 export function groundStrip(pts: [number, number][], width: number, o: { lift?: number; step?: number; flatY?: number } = {}) {
   const lift = o.lift ?? 0.07, step = o.step ?? 3
@@ -451,7 +473,7 @@ export function groundStrip(pts: [number, number][], width: number, o: { lift?: 
     }
     if (i > 0) {
       const a = (i - 1) * 2
-      idx.push(a, a + 2, a + 1, a + 1, a + 2, a + 3)
+      idx.push(a, a + 1, a + 2, a + 1, a + 3, a + 2) // wound to face up (it used to face down and vanish from above)
     }
   }
   for (let i = 1; i < uv.length; i += 2) uv[i] /= len || 1
@@ -471,10 +493,24 @@ export type Shape =
   | { kind: 'cyl'; x: number; y: number; z: number; r: number; hh: number }
   | { kind: 'ball'; x: number; y: number; z: number; r: number }
 
-/** Many static colliders in one fixed rigid body. y is the CENTRE of each shape. */
-export function StaticColliders({ shapes }: { shapes: Shape[] }) {
+/**
+ * Many static colliders in one fixed rigid body. y is the CENTRE of each shape. `tag` tags every one of them
+ * (activity/colliders.ts: 'rideable', 'water', 'ice' or a feature's own).
+ */
+export function StaticColliders({ shapes, tag }: { shapes: Shape[]; tag?: string }) {
+  const body = useRef<RapierRigidBody>(null)
+  useEffect(() => {
+    const b = body.current
+    if (!tag || !b) return
+    const handles: number[] = []
+    for (let i = 0; i < b.numColliders(); i++) handles.push(b.collider(i).handle)
+    for (const h of handles) tagCollider(h, tag)
+    return () => {
+      for (const h of handles) tagCollider(h, '')
+    }
+  }, [tag, shapes])
   return (
-    <RigidBody type="fixed" colliders={false}>
+    <RigidBody ref={body} type="fixed" colliders={false}>
       {shapes.map((s, i) =>
         s.kind === 'box' ? (
           <CuboidCollider key={i} args={[s.hx, s.hy, s.hz]} position={[s.x, s.y, s.z]} rotation={[0, s.ry ?? 0, 0]} />
