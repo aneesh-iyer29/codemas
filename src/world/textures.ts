@@ -196,3 +196,63 @@ export function woodTexture() {
     return t
   })
 }
+
+/** Grey-scale conifer needles in a herringbone, multiplied over vertex colours. Tiles seamlessly. */
+function drawNeedles(g: CanvasRenderingContext2D, ox: number, oy: number, w: number, h: number, seed: number) {
+  const rand = rng(seed)
+  g.save()
+  g.beginPath()
+  g.rect(ox, oy, w, h)
+  g.clip()
+  g.fillStyle = '#c4c4c4'
+  g.fillRect(ox, oy, w, h)
+  g.lineCap = 'round'
+  for (let i = 0; i < (w * h) / 26; i++) {
+    const x = rand() * w
+    const y = rand() * h
+    const side = rand() < 0.5 ? -1 : 1
+    const ang = side * (0.45 + rand() * 0.45)
+    const len = 7 + rand() * 13
+    const v = rand()
+    g.strokeStyle = v < 0.55 ? `rgba(70,70,70,${0.25 + v * 0.5})` : `rgba(255,255,255,${(v - 0.55) * 1.2})`
+    g.lineWidth = 1 + rand() * 1.4
+    const dx = Math.sin(ang) * len
+    const dy = -Math.cos(ang) * len
+    for (const sx of [-w, 0, w])
+      for (const sy of [-h, 0, h]) {
+        g.beginPath()
+        g.moveTo(ox + x + sx, oy + y + sy)
+        g.lineTo(ox + x + sx + dx, oy + y + sy + dy)
+        g.stroke()
+      }
+  }
+  g.restore()
+}
+
+export function needleTexture() {
+  return once('needles', () => {
+    const [c, g] = canvas(256, 256)
+    drawNeedles(g, 0, 0, 256, 256, 31)
+    const t = new THREE.CanvasTexture(c)
+    t.wrapS = t.wrapT = THREE.RepeatWrapping
+    t.anisotropy = 8
+    return t
+  })
+}
+
+/** Atlas for the forest pines: bark on the left quarter, needles on the rest. See PINE_UV. */
+export const PINE_UV = { bark: [0.0, 0.24] as const, needles: [0.27, 0.99] as const }
+export function pineAtlas() {
+  return once('pineAtlas', () => {
+    const [c, g] = canvas(1024, 256)
+    const bark = barkTexture().image as HTMLCanvasElement
+    g.drawImage(bark, 0, 0, 256, 256)
+    g.fillStyle = '#c4c4c4'
+    g.fillRect(256, 0, 768, 256)
+    drawNeedles(g, 276, 0, 740, 256, 47)
+    const t = new THREE.CanvasTexture(c)
+    t.colorSpace = THREE.SRGBColorSpace
+    t.anisotropy = 8
+    return t
+  })
+}

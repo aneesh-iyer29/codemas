@@ -1,5 +1,5 @@
 import * as THREE from 'three'
-import { clockPos, PLAY_RADIUS, POIS, POI_RING, SPAWN, TREE } from '../lib/config'
+import { CLEARING_RADIUS, clockPos, PLAY_RADIUS, POIS, POI_RING, SPAWN, TREE } from '../lib/config'
 
 export const smoothstep = (a: number, b: number, x: number) => {
   const t = Math.min(1, Math.max(0, (x - a) / (b - a)))
@@ -19,33 +19,37 @@ export function rng(seed: number) {
 }
 
 // --- Terrain -----------------------------------------------------------------------------------------------
+export const BASIN_DEPTH = 1.1
 const POI_XZ = POIS.map((p) => clockPos(p.hour))
 
 /** Ground height: soft snow drifts on the play area, flattened at plazas, rising into hills at the edge. */
 export function groundHeight(x: number, z: number): number {
   const r = Math.hypot(x, z)
   let h = 0.38 * Math.sin(x * 0.075 + 1.3) * Math.cos(z * 0.068) + 0.22 * Math.sin(x * 0.19 + z * 0.16) + 0.1 * Math.sin(z * 0.43 - x * 0.31)
-  let flat = smoothstep(20, 30, r) // tree clearing
-  for (const [px, pz] of POI_XZ) flat *= smoothstep(14, 22, Math.hypot(x - px, z - pz))
-  flat *= smoothstep(10, 18, Math.hypot(x - SPAWN.x, z - (SPAWN.z - 6)))
+  let flat = smoothstep(CLEARING_RADIUS - 10, CLEARING_RADIUS + 4, r) // tree clearing
+  for (const [px, pz] of POI_XZ) flat *= smoothstep(22, 32, Math.hypot(x - px, z - pz))
+  flat *= smoothstep(30, 44, Math.hypot(x - SPAWN.x, z - (SPAWN.z - 10)))
   h *= flat
+  h -= BASIN_DEPTH * (1 - smoothstep(5, 21, r)) // a soft hollow under the tree where the presents sit
   const a = Math.atan2(z, x)
-  const hill = smoothstep(PLAY_RADIUS - 6, PLAY_RADIUS + 70, r)
+  const hill = smoothstep(PLAY_RADIUS - 6, PLAY_RADIUS + 90, r)
   const ridge = 0.72 + 0.18 * Math.sin(a * 5 + 0.7) + 0.1 * Math.sin(a * 13 + 2.1)
-  h += hill * hill * 46 * ridge
+  h += hill * hill * 60 * ridge
   return h
 }
+
+export const RING_PATH = CLEARING_RADIUS + 8
 
 /** 0..1, how much a ground point is on a trodden path (spokes from the clearing to each POI, plus a ring). */
 export function pathMask(x: number, z: number): number {
   const r = Math.hypot(x, z)
-  const ring = r > 24 ? smoothstep(2.6, 1.2, Math.abs(r - 46)) : 0
+  const ring = r > CLEARING_RADIUS - 4 ? smoothstep(3, 1.4, Math.abs(r - RING_PATH)) : 0
   let spoke = 0
-  if (r > 22 && r < POI_RING - 6) {
+  if (r > CLEARING_RADIUS - 6 && r < POI_RING - 10) {
     const a = Math.atan2(x, -z) // clockwise from 12 o'clock
     const step = Math.PI / 6
     const lateral = Math.abs(Math.sin(a - Math.round(a / step) * step) * r)
-    spoke = smoothstep(2.1, 0.9, lateral) * smoothstep(22, 27, r) * smoothstep(POI_RING - 6, POI_RING - 12, r)
+    spoke = smoothstep(2.6, 1.1, lateral) * smoothstep(CLEARING_RADIUS - 6, CLEARING_RADIUS, r) * smoothstep(POI_RING - 10, POI_RING - 18, r)
   }
   return Math.max(spoke, ring)
 }
@@ -53,7 +57,7 @@ export function pathMask(x: number, z: number): number {
 // --- Tree --------------------------------------------------------------------------------------------------
 export const TIERS = Array.from({ length: 8 }, (_, i) => {
   const radius = TREE.baseRadius * (1 - i / 8.6)
-  const yBase = TREE.skirtBottom + i * 4.6
+  const yBase = TREE.skirtBottom + i * ((TREE.height - TREE.skirtBottom - 7) / 7)
   const top = i === 7 ? TREE.height : yBase + radius * 1.35
   return { radius, yBase, top }
 })

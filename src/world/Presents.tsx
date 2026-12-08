@@ -6,7 +6,7 @@ import { DAYS, dayDateLabel, releaseAt } from '../lib/config'
 import { registerInteractable } from '../lib/runtime'
 import { now } from '../lib/clock'
 import { useGame } from '../lib/store'
-import { TOP_PLATFORM } from './shape'
+import { groundHeight, TOP_PLATFORM } from './shape'
 import { useGlowTexture } from './Sky'
 import { wrappingPaper } from './textures'
 
@@ -19,8 +19,10 @@ const WRAPS: [string, string][] = [
 export function presentPosition(day: number): { pos: THREE.Vector3; size: number; yaw: number } {
   if (day === 12) return { pos: new THREE.Vector3(0, TOP_PLATFORM.y, 2.6), size: 1.7, yaw: 0 }
   const a = Math.PI + (day - 1) * ((Math.PI * 2) / 11) // day 1 faces spawn, then clockwise
-  const r = day % 2 ? 10.2 : 8.4
-  return { pos: new THREE.Vector3(Math.sin(a) * r, 0, -Math.cos(a) * r), size: 1.3 + ((day * 37) % 5) * 0.12, yaw: a + 0.4 * Math.sin(day * 3) }
+  const r = day % 2 ? 12.6 : 10.4
+  const x = Math.sin(a) * r
+  const z = -Math.cos(a) * r
+  return { pos: new THREE.Vector3(x, groundHeight(x, z) - 0.05, z), size: 1.3 + ((day * 37) % 5) * 0.12, yaw: a + 0.4 * Math.sin(day * 3) }
 }
 
 const fmtTime = (d: Date) =>
@@ -123,10 +125,10 @@ function Present({ day, state }: { day: number; state: 'locked' | 'open' | 'solv
           <planeGeometry args={[s * 0.62, s * 0.3]} />
           <meshStandardMaterial color="#f5ecd6" roughness={0.9} />
         </mesh>
-        <Text font="/fonts/fraunces-latin-700-normal.woff" fontSize={s * 0.12} color="#5a1520" position={[0, s * 0.04, 0.01]} anchorY="middle">
+        <Text font="/fonts/montserrat-latin-800-normal.woff" fontSize={s * 0.12} color="#5a1520" position={[0, s * 0.04, 0.01]} anchorY="middle">
           {`Day ${day}`}
         </Text>
-        <Text font="/fonts/inter-latin-500-normal.woff" fontSize={s * 0.065} color="#5a1520" position={[0, -s * 0.07, 0.01]} anchorY="middle">
+        <Text font="/fonts/nunito-latin-600-normal.woff" fontSize={s * 0.065} color="#5a1520" position={[0, -s * 0.07, 0.01]} anchorY="middle">
           {state === 'solved' ? 'Solved' : dayDateLabel(day)}
         </Text>
       </group>

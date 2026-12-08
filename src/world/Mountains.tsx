@@ -50,7 +50,7 @@ function snowyRock() {
         `#include <normal_fragment_maps>
         vec3 wn = inverseTransformDirection(normal, viewMatrix);
         // snow on everything that faces up, plus all of the high slopes
-        float snow = smoothstep(0.35, 0.6, wn.y + smoothstep(40.0, 110.0, vWPos.y) * 0.5);
+        float snow = smoothstep(0.35, 0.6, wn.y + smoothstep(60.0, 150.0, vWPos.y) * 0.5);
         diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.94, 0.95, 1.0), snow);`,
       )
   }
@@ -58,8 +58,8 @@ function snowyRock() {
 }
 
 export function Mountains() {
-  const near = useMemo(() => makeRange(4, 330, 26, [70, 130]), [])
-  const far = useMemo(() => makeRange(8, 560, 30, [140, 240]), [])
+  const near = useMemo(() => makeRange(4, 520, 30, [100, 180]), [])
+  const far = useMemo(() => makeRange(8, 860, 34, [200, 330]), [])
   const mat = useMemo(snowyRock, [])
   return (
     <group>

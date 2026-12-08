@@ -2,15 +2,17 @@
 // Spawn is at 6 o'clock (+Z), looking north at the tree.
 
 export const TREE = {
-  height: 46,
-  baseRadius: 15,
-  skirtBottom: 4.2, // height of the lowest branches; presents sit under here
-  trunkRadius: 2.4,
+  height: 58,
+  baseRadius: 18,
+  skirtBottom: 10, // height of the lowest branches: an open, walk-in hollow for the presents
+  trunkRadius: 2.6,
 }
 
-export const POI_RING = 80 // distance from the tree to each point of interest
-export const PLAY_RADIUS = 128 // flat walkable land ends here, hills rise beyond
-export const DISCOVER_RADIUS = 18
+// Scale: the tree clearing is about a sixth of the play area's diameter.
+export const CLEARING_RADIUS = 44 // the open snow around the tree
+export const POI_RING = 165 // distance from the tree to each point of interest
+export const PLAY_RADIUS = 260 // flat walkable land ends here, hills rise beyond
+export const DISCOVER_RADIUS = 26
 
 /** [x, z] for a clock hour at a given distance from the tree. */
 export function clockPos(hour: number, r = POI_RING): [number, number] {
@@ -25,7 +27,7 @@ export function faceTreeYaw(hour: number): number {
 }
 
 export const SPAWN = (() => {
-  const [x, z] = clockPos(6, POI_RING + 14)
+  const [x, z] = clockPos(6, POI_RING + 6)
   return { x, z, yaw: 0 }
 })()
 
@@ -77,3 +79,10 @@ export function nextRelease(now: Date): { day: number; at: Date } | null {
 export const CHRISTMAS = releaseAt(12) // the star lights up when Day 12 drops
 
 export const REFERENCE_PDF = '/codebusters-reference.pdf'
+
+// Before Day 1 the spawn plaza is fenced in. The fence only blocks people when VITE_LOCK_SPAWN=1 is set in
+// production (leave it unset while testing), or add ?lock=1 to the URL to preview the locked gate.
+export const LAUNCH = releaseAt(1)
+export const LOCK_SPAWN =
+  import.meta.env.VITE_LOCK_SPAWN === '1' || (typeof location !== 'undefined' && new URLSearchParams(location.search).has('lock'))
+export const spawnLocked = (at: Date) => LOCK_SPAWN && at.getTime() < LAUNCH.getTime()

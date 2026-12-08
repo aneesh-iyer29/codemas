@@ -123,10 +123,10 @@ export function Rushmore({ position, yaw }: { position: [number, number, number]
           <boxGeometry args={[9, 2.4, 0.5]} />
           <meshStandardMaterial color="#6d5a3c" metalness={0.7} roughness={0.35} />
         </mesh>
-        <Text font="/fonts/fraunces-latin-700-normal.woff" fontSize={0.7} color="#f1dca8" position={[0, 0.35, 0.27]} anchorY="middle" letterSpacing={0.1}>
+        <Text font="/fonts/montserrat-latin-800-normal.woff" fontSize={0.7} color="#f1dca8" position={[0, 0.35, 0.27]} anchorY="middle" letterSpacing={0.1}>
           MOUNT RUSHMORE
         </Text>
-        <Text font="/fonts/fraunces-latin-600-italic.woff" fontSize={0.38} color="#f1dca8" position={[0, -0.5, 0.27]} anchorY="middle">
+        <Text font="/fonts/montserrat-latin-500-italic.woff" fontSize={0.38} color="#f1dca8" position={[0, -0.5, 0.27]} anchorY="middle">
           Codemas edition
         </Text>
       </group>

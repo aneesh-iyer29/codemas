@@ -10,8 +10,8 @@ import { footstep } from '../lib/audio'
 const EYE = 1.6
 const CAPSULE_HALF = 0.5
 const CAPSULE_R = 0.38
-const WALK = 7.5
-const RUN = 13
+const WALK = 9
+const RUN = 18
 const JUMP = 9
 const GRAVITY = 26
 
@@ -24,6 +24,15 @@ export function Player() {
   const controller = useRef<ReturnType<typeof world.createCharacterController> | null>(null)
   const vy = useRef(0)
   const stepAcc = useRef(0)
+
+  useEffect(() => {
+    if (!import.meta.env.DEV) return
+    const w = window as unknown as { __codemas?: Record<string, unknown> }
+    w.__codemas = { ...w.__codemas, teleport: (x: number, y: number, z: number, yaw = player.yaw) => {
+      body.current?.setTranslation({ x, y, z }, true)
+      player.yaw = yaw
+    } }
+  }, [])
 
   useEffect(() => {
     const c = world.createCharacterController(0.05)

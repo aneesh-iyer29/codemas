@@ -5,8 +5,9 @@ import { player } from '../lib/runtime'
 import { useGame } from '../lib/store'
 import { RAMP, rampPoint } from './shape'
 import { GROW_SECONDS } from './BranchPath'
+import { FOG_DENSITY } from './Sky'
 
-const MAP_HEIGHT = 300
+const MAP_HEIGHT = 660
 // a camera (not a plain Object3D) so lookAt points its -Z at the target, like the real camera
 const tmpObj = new THREE.PerspectiveCamera()
 const tmpQ = new THREE.Quaternion()
@@ -32,14 +33,14 @@ export function CameraDirector() {
     const t = performance.now() / 1000
 
     let fov = 72
-    let fogDensity = 0.0022
+    let fogDensity = FOG_DENSITY
     if (key === 'attract') {
       const a = t * 0.05 + 2.4
-      tmpP.set(Math.sin(a) * 58, 30 + Math.sin(t * 0.13) * 4, Math.cos(a) * 58)
+      tmpP.set(Math.sin(a) * 84, 38 + Math.sin(t * 0.13) * 5, Math.cos(a) * 84)
       tmpObj.position.copy(tmpP)
       tmpObj.up.set(0, 1, 0)
       // aim a little left of the tree so it sits to the right of the landing card
-      tmpObj.lookAt(-Math.cos(a) * 16, 22, Math.sin(a) * 16)
+      tmpObj.lookAt(-Math.cos(a) * 22, 28, Math.sin(a) * 22)
       fov = 58
     } else if (key === 'map') {
       tmpP.set(0, MAP_HEIGHT, 0.01)
@@ -54,7 +55,7 @@ export function CameraDirector() {
       const tip = rampPoint((g.segment + p) / RAMP.segments).pos
       const mid = rampPoint((g.segment + 0.5) / RAMP.segments)
       const a = mid.angle + 0.5 - p * 0.9
-      tmpP.set(Math.sin(a) * 60, mid.pos.y + 10, -Math.cos(a) * 60)
+      tmpP.set(Math.sin(a) * 74, mid.pos.y + 12, -Math.cos(a) * 74)
       tmpObj.position.copy(tmpP)
       tmpObj.up.set(0, 1, 0)
       tmpObj.lookAt(tip.x * 0.6, tip.y, tip.z * 0.6)

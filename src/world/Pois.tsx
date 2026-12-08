@@ -49,10 +49,10 @@ function Plaza({ poi, discovered }: { poi: Poi; discovered: boolean }) {
           <boxGeometry args={[3.4, 1.0, 0.14]} />
           <meshStandardMaterial color="#7a5030" roughness={0.85} />
         </mesh>
-        <Text font="/fonts/fraunces-latin-700-normal.woff" fontSize={0.36} color="#f3ead6" position={[0, 2.45, 0.13]} anchorY="middle" maxWidth={3.2} textAlign="center">
+        <Text font="/fonts/montserrat-latin-800-normal.woff" fontSize={0.36} color="#f3ead6" position={[0, 2.45, 0.13]} anchorY="middle" maxWidth={3.2} textAlign="center">
           {discovered ? poi.name : '???'}
         </Text>
-        <Text font="/fonts/inter-latin-500-normal.woff" fontSize={0.16} color="#f3ead6" position={[0, 2.1, 0.13]} anchorY="middle">
+        <Text font="/fonts/nunito-latin-600-normal.woff" fontSize={0.16} color="#f3ead6" position={[0, 2.1, 0.13]} anchorY="middle">
           Under construction
         </Text>
       </group>
@@ -78,7 +78,7 @@ function Marker({ discovered, hasQuestion }: { discovered: boolean; hasQuestion:
         </mesh>
       ) : (
         <Billboard>
-          <Text font="/fonts/fraunces-latin-700-normal.woff" fontSize={3} color={color} anchorY="middle" outlineWidth={0.06} outlineColor="#1a2440">
+          <Text font="/fonts/montserrat-latin-800-normal.woff" fontSize={3} color={color} anchorY="middle" outlineWidth={0.06} outlineColor="#1a2440">
             ?
           </Text>
         </Billboard>

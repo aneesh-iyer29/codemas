@@ -25,7 +25,7 @@ void main() {
     float d = distance(vXZ, uReveal[i].xy);
     clear = max(clear, 1.0 - smoothstep(uReveal[i].z * 0.6, uReveal[i].z, d));
   }
-  float cloud = noise(vXZ * 0.04 + uTime * 0.02) * 0.6 + noise(vXZ * 0.11 - uTime * 0.03) * 0.4;
+  float cloud = noise(vXZ * 0.022 + uTime * 0.02) * 0.6 + noise(vXZ * 0.06 - uTime * 0.03) * 0.4;
   vec3 col = mix(vec3(0.05, 0.08, 0.17), vec3(0.12, 0.16, 0.3), cloud);
   float a = (1.0 - clear) * (0.78 + 0.12 * cloud) * uOpacity;
   gl_FragColor = vec4(col, a);
@@ -66,12 +66,12 @@ export function MapView() {
     u.uOpacity.value += (target - u.uOpacity.value) * Math.min(1, dt * 4)
     u.uTime.value += dt
     const list: [number, number, number][] = [
-      [0, 0, 34], // the tree clearing is always known
-      [SPAWN.x, SPAWN.z, 26],
-      [player.pos.x, player.pos.z, 20], // wherever you're standing
+      [0, 0, 62], // the tree clearing is always known
+      [SPAWN.x, SPAWN.z - 10, 48],
+      [player.pos.x, player.pos.z, 34], // wherever you're standing
     ]
     POIS.forEach((p, i) => {
-      if (visited.includes(p.id)) list.push([centers[i].x, centers[i].z, p.id === 'rushmore' ? 44 : 30])
+      if (visited.includes(p.id)) list.push([centers[i].x, centers[i].z, p.id === 'rushmore' ? 58 : 44])
     })
     list.slice(0, MAX_REVEAL).forEach(([x, z, r], i) => u.uReveal.value[i].set(x, z, r))
     u.uCount.value = Math.min(list.length, MAX_REVEAL)
@@ -84,7 +84,7 @@ export function MapView() {
   return (
     <group>
       <mesh ref={fogRef} name="fog-of-war" position={[0, 70, 0]} rotation={[-Math.PI / 2, 0, 0]} renderOrder={5} visible={false}>
-        <planeGeometry args={[700, 700]} />
+        <planeGeometry args={[1100, 1100]} />
         <shaderMaterial ref={matRef} vertexShader={vert} fragmentShader={frag} uniforms={uniforms} transparent depthWrite={false} fog={false} />
       </mesh>
       {show && (

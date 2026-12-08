@@ -5,8 +5,8 @@ import { groundHeight, pathMask, smoothstep } from './shape'
 import { PLAY_RADIUS } from '../lib/config'
 import { snowNormal } from './textures'
 
-const SIZE = 560
-const SEG = 230
+const SIZE = 860
+const SEG = 300
 
 function buildGround() {
   const g = new THREE.PlaneGeometry(SIZE, SIZE, SEG, SEG)
@@ -25,7 +25,7 @@ function buildGround() {
     const r = Math.hypot(x, z)
     c.copy(fresh).lerp(shade, 0.35 + 0.35 * Math.sin(x * 0.05) * Math.cos(z * 0.045))
     c.lerp(trodden, pathMask(x, z) * 0.85)
-    c.lerp(new THREE.Color('#eceaf6'), smoothstep(PLAY_RADIUS, PLAY_RADIUS + 60, r) * 0.6)
+    c.lerp(new THREE.Color('#eceaf6'), smoothstep(PLAY_RADIUS, PLAY_RADIUS + 80, r) * 0.6)
     colors.set([c.r, c.g, c.b], i * 3)
   }
   g.setAttribute('color', new THREE.BufferAttribute(colors, 3))

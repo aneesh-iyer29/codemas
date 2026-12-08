@@ -145,7 +145,7 @@ export function Hud() {
             <Key>W</Key>
             <Key>A</Key>
             <Key>S</Key>
-            <Key>D</Key> move · mouse to look · <Key>E</Key> interact
+            <Key>D</Key> move, mouse to look, <Key>E</Key> to interact
           </span>
         </button>
       )}

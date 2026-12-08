@@ -1,27 +1,8 @@
 import { useState } from 'react'
-import { useProgress } from '@react-three/drei'
 import { backend } from '../lib/backend'
 import { formatCountdown, useClock } from '../lib/clock'
 import { nextRelease } from '../lib/config'
 import { ProfileForm } from './ProfileForm'
-import { useGame } from '../lib/store'
-
-export function Loading() {
-  const { progress } = useProgress()
-  const ready = useGame((s) => s.worldReady)
-  const [gone, setGone] = useState(false)
-  if (gone) return null
-  const done = ready
-  return (
-    <div className={`loading ${done ? 'fade' : ''}`} onTransitionEnd={() => done && setGone(true)}>
-      <div className="loading-title">Codemas</div>
-      <div className="loading-bar">
-        <span style={{ width: `${done ? 100 : Math.max(8, Math.min(90, progress || 40))}%` }} />
-      </div>
-      <div className="loading-sub">Decorating the tree…</div>
-    </div>
-  )
-}
 
 export function Landing() {
   const date = useClock(1)
@@ -31,7 +12,7 @@ export function Landing() {
   return (
     <div className="landing">
       <div className="landing-card">
-        <div className="eyebrow">Dec 14 – 25 · a puzzle every day at noon ET</div>
+        <div className="eyebrow">A new puzzle every day at noon ET, Dec 14 to 25</div>
         <h1>
           Codemas
           <em>Twelve Days of Codebusters</em>

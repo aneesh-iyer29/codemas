@@ -21,16 +21,19 @@ The map is a clock face seen from above, with 12 o'clock to the north (-Z).
 
 | Where | What |
 |---|---|
-| Centre | The tree. Presents for days 1–11 sit underneath; Day 12 waits on a platform below the star |
-| 6 o'clock | Spawn: the notice board (rules, countdown, top 5), lamps and a campfire |
+| Centre | The tree, in a clearing about a sixth of the map across. Presents for days 1–11 sit in the hollow under its lowest branches; Day 12 waits on a platform below the star |
+| 6 o'clock | Spawn plaza: the town hall (its notice counts down to launch, then to each day), boards for how it works, scoring, controls and the top players, all inside a fence with a gate toward the tree |
 | 12 o'clock | Mount Rushmore (friends' faces: see below) |
 | 1–5, 7–11 | Placeholder plazas for the other POIs |
 
 - Each solve (days 1–11) grows one bough of a spiral walkway around the tree, in a different order for each player.
   When all 11 have grown, the walkway reaches the star and the Day 12 present appears there.
-- Walking within 18 units of a POI reveals it on your map (`M`). Until then it shows as `???` under cloud.
+- Walking within 26 units of a POI reveals it on your map (`M`). Until then it shows as `???` under cloud.
 - Tree lights turn on as everyone's solve count grows. The star lights up when Day 12 releases.
 - Snowfall gets heavier each day.
+
+- Before Day 1, the spawn fence can keep everyone in the plaza: set `VITE_LOCK_SPAWN=1` in Vercel when you're
+  ready to lock it (leave it unset while testing). `?lock=1` previews the locked gate locally.
 
 Layout constants live in `src/lib/config.ts` (POI names and ids, release times) and `src/world/shape.ts`
 (terrain, tree profile, branch spiral).

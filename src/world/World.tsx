@@ -18,7 +18,7 @@ import { Pois } from './Pois'
 import { Player } from './Player'
 import { Multiplayer } from './Players'
 import { Presents } from './Presents'
-import { HAZE, Sky, SUN_DIR } from './Sky'
+import { FOG_DENSITY, HAZE, Sky, SUN_DIR } from './Sky'
 import { Mountains } from './Mountains'
 import { Snow } from './Snow'
 import { Spawn } from './Spawn'
@@ -101,7 +101,7 @@ function Scene({ highQuality }: { highQuality: boolean }) {
   return (
     <>
       <color attach="background" args={[HAZE]} />
-      <fogExp2 attach="fog" args={[HAZE, 0.0022]} />
+      <fogExp2 attach="fog" args={[HAZE, FOG_DENSITY]} />
       {/* shadows take the cool sky colour; snow bounces light back up */}
       <hemisphereLight args={['#7f8fe0', '#e4dcef', 0.85]} />
       <Sunlight />
@@ -153,7 +153,7 @@ export function World() {
       shadows
       dpr={dpr}
       gl={{ antialias: false, powerPreference: 'high-performance', stencil: false }}
-      camera={{ fov: 72, near: 0.1, far: 2200, position: [0, 30, 90] }}
+      camera={{ fov: 72, near: 0.1, far: 3000, position: [0, 30, 90] }}
       onCreated={({ gl }) => {
         gl.toneMapping = THREE.NoToneMapping // the ToneMapping effect does it after bloom
       }}

@@ -4,9 +4,9 @@ import * as THREE from 'three'
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js'
 import { ConeCollider, CylinderCollider, RigidBody } from '@react-three/rapier'
 import { TREE } from '../lib/config'
-import { rng, TIERS, treeSurface } from './shape'
+import { BASIN_DEPTH, groundHeight, rng, TIERS, treeSurface } from './shape'
 import { useGlowTexture } from './Sky'
-import { barkTexture } from './textures'
+import { barkTexture, needleTexture } from './textures'
 
 const SCALLOPS = 11
 
@@ -26,11 +26,14 @@ function makeTier(i: number, radius: number, yBase: number, top: number) {
   const jitter = Array.from({ length: radial }, () => rand())
   const positions: number[] = []
   const colors: number[] = []
+  const uvs: number[] = []
   const indices: number[] = []
+  const cols = radial + 1 // one extra column so the texture wraps without a seam
   for (let row = 0; row <= rows; row++) {
     const t = row / rows // 0 at tip, 1 at skirt
-    for (let k = 0; k < radial; k++) {
-      const a = (k / radial) * Math.PI * 2
+    for (let kk = 0; kk <= radial; kk++) {
+      const k = kk % radial
+      const a = (kk / radial) * Math.PI * 2
       const scallop = Math.sin(a * SCALLOPS + i * 1.7)
       const clump = Math.sin(a * SCALLOPS * 3 + row * 0.9 + i) * 0.5 + 0.5
       const droop = t > 0.78 ? (t - 0.78) / 0.22 : 0
@@ -42,29 +45,50 @@ function makeTier(i: number, radius: number, yBase: number, top: number) {
       const snowy = t > 0.3 && t < 0.95 ? THREE.MathUtils.smoothstep(ridge * 0.8 + clump * 0.35 + jitter[k] * 0.15, 0.82, 1.0) : 0
       c.lerp(snow, snowy)
       colors.push(c.r, c.g, c.b)
+      uvs.push((kk / radial) * Math.round(radius * 2.2), t * height * 0.35)
     }
   }
   for (let row = 0; row < rows; row++) {
     for (let k = 0; k < radial; k++) {
-      const k2 = (k + 1) % radial
-      const a = row * radial + k
-      const b = row * radial + k2
-      const c = (row + 1) * radial + k
-      const d = (row + 1) * radial + k2
+      const k2 = k + 1
+      const a = row * cols + k
+      const b = row * cols + k2
+      const c = (row + 1) * cols + k
+      const d = (row + 1) * cols + k2
       indices.push(a, c, b, b, c, d)
     }
   }
   // underside, so the cone isn't hollow when you look up from beneath
-  const under = new THREE.Color('#10302b')
+  // its own vertices (so it gets its own normals), domed up into the tier and falling into deep shade
+  const under = new THREE.Color('#0c241f')
+  const rim = positions.length / 3
+  for (let k = 0; k < radial; k++) {
+    const v = (rows * cols + k) * 3
+    positions.push(positions[v] * 0.97, positions[v + 1] + 0.05, positions[v + 2] * 0.97)
+    colors.push(0.07, 0.19, 0.16)
+    uvs.push(k * 0.5, 0)
+  }
   const centre = positions.length / 3
-  positions.push(0, yBase + 1.6, 0)
+  positions.push(0, yBase + height * 0.32, 0)
   colors.push(under.r, under.g, under.b)
-  for (let k = 0; k < radial; k++) indices.push(rows * radial + k, centre, rows * radial + ((k + 1) % radial))
+  uvs.push(0, 2)
+  for (let k = 0; k < radial; k++) indices.push(rim + k, centre, rim + ((k + 1) % radial))
   const g = new THREE.BufferGeometry()
   g.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3))
   g.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3))
+  g.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2))
   g.setIndex(indices)
   g.computeVertexNormals()
+  // the duplicated seam column must share one normal or it shows as a crease
+  const nrm = g.attributes.normal
+  const n = new THREE.Vector3()
+  for (let row = 0; row <= rows; row++) {
+    const i0 = row * cols
+    const i1 = row * cols + radial
+    n.set(nrm.getX(i0) + nrm.getX(i1), nrm.getY(i0) + nrm.getY(i1), nrm.getZ(i0) + nrm.getZ(i1)).normalize()
+    nrm.setXYZ(i0, n.x, n.y, n.z)
+    nrm.setXYZ(i1, n.x, n.y, n.z)
+  }
   return g
 }
 
@@ -185,6 +209,14 @@ function starShape(outer: number, inner: number) {
   return s
 }
 
+function onGround(g: THREE.BufferGeometry, lift: number) {
+  g.rotateX(-Math.PI / 2)
+  const p = g.attributes.position
+  for (let i = 0; i < p.count; i++) p.setY(i, groundHeight(p.getX(i), p.getZ(i)) + lift)
+  g.computeVertexNormals()
+  return g
+}
+
 export function Star({ lit }: { lit: boolean }) {
   const group = useRef<THREE.Group>(null)
   const mat = useRef<THREE.MeshStandardMaterial>(null)
@@ -223,6 +255,9 @@ export function Star({ lit }: { lit: boolean }) {
 // --- Whole tree --------------------------------------------------------------------------------------------
 export function ChristmasTree({ litFraction, starLit }: { litFraction: number; starLit: boolean }) {
   const geometry = useTreeGeometry()
+  // the skirt drapes over the hollow, so bend flat discs onto the ground
+  const skirt = useMemo(() => onGround(new THREE.RingGeometry(TREE.trunkRadius, 15.6, 96, 8), 0.06), [])
+  const skirtTrim = useMemo(() => onGround(new THREE.RingGeometry(15.1, 16, 128, 1), 0.08), [])
   const trunkMap = useMemo(() => {
     const t = barkTexture().clone()
     t.repeat.set(3, 1)
@@ -232,19 +267,17 @@ export function ChristmasTree({ litFraction, starLit }: { litFraction: number; s
   return (
     <group>
       <mesh geometry={geometry} castShadow receiveShadow>
-        <meshStandardMaterial vertexColors roughness={0.9} metalness={0} side={THREE.DoubleSide} />
+        <meshStandardMaterial vertexColors map={needleTexture()} bumpMap={needleTexture()} bumpScale={1.2} roughness={0.9} metalness={0} side={THREE.DoubleSide} />
       </mesh>
-      <mesh position={[0, TREE.skirtBottom / 2 + 0.6, 0]} castShadow receiveShadow>
-        <cylinderGeometry args={[TREE.trunkRadius * 0.85, TREE.trunkRadius * 1.15, TREE.skirtBottom + 1.2, 24]} />
+      <mesh position={[0, (TREE.skirtBottom + 1.2 - BASIN_DEPTH) / 2, 0]} castShadow receiveShadow>
+        <cylinderGeometry args={[TREE.trunkRadius * 0.85, TREE.trunkRadius * 1.15, TREE.skirtBottom + 1.2 + BASIN_DEPTH, 24]} />
         <meshStandardMaterial map={trunkMap} color="#b89a86" roughness={0.95} />
       </mesh>
       {/* tree skirt: a red velvet disc around the trunk */}
-      <mesh position={[0, 0.06, 0]} rotation={[-Math.PI / 2, 0, 0]} receiveShadow>
-        <circleGeometry args={[13.5, 64]} />
+      <mesh geometry={skirt} receiveShadow>
         <meshStandardMaterial color="#7d1426" roughness={0.9} />
       </mesh>
-      <mesh position={[0, 0.07, 0]} rotation={[-Math.PI / 2, 0, 0]}>
-        <ringGeometry args={[13.1, 13.9, 96]} />
+      <mesh geometry={skirtTrim}>
         <meshStandardMaterial color="#f3ecdc" roughness={1} />
       </mesh>
       <Ornaments />

@@ -108,7 +108,7 @@ function RemotePlayer({ id }: { id: string }) {
         <AvatarModel look={look} legPhase={phase} />
       </group>
       <Billboard position={[0, 0.65, 0]}>
-        <Text font="/fonts/inter-latin-700-normal.woff" fontSize={0.26} color="#ffffff" outlineWidth={0.02} outlineColor="#0b1430" anchorY="bottom">
+        <Text font="/fonts/nunito-latin-800-normal.woff" fontSize={0.26} color="#ffffff" outlineWidth={0.02} outlineColor="#0b1430" anchorY="bottom">
           {r.state.username}
         </Text>
       </Billboard>
