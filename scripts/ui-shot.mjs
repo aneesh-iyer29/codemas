@@ -162,7 +162,9 @@ const SETUP = {
     "(() => { const s = useGame.getState(); useGame.setState({ solves: { ...s.solves, 2: { day: 2, score: 912, solved_at: new Date().toISOString() } } }); s.openModal({ kind: 'present', day: 2 }); return null })()",
     600,
   ],
-  cinematic: ["useGame.setState({ mode: 'cinematic', recovering: { day: 2 } })", 900],
+  // with a start time, as the game sets it: without one the camera's path is NaN and it draws only fog, into the next
+  // state too, until its blend to the new view completes
+  cinematic: ["useGame.setState({ mode: 'cinematic', recovering: { day: 2, start: performance.now() } })", 900],
   landing: ["useGame.setState({ phase: 'signed-out' })", 700],
   onboarding: ["useGame.setState({ phase: 'onboarding' })", 900],
 }
