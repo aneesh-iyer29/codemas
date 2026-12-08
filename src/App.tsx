@@ -4,6 +4,7 @@ import { Hud, requestPlay } from './ui/Hud'
 import { Modals } from './ui/Modals'
 import { DesktopOnly, Landing, Onboarding } from './ui/Screens'
 import { Loading } from './ui/Loading'
+import { WorldBoundary } from './ui/WorldBoundary'
 import { useGame } from './lib/store'
 import { interactables, keys, player } from './lib/runtime'
 import { startAudio } from './lib/audio'
@@ -11,6 +12,17 @@ import { startAudio } from './lib/audio'
 if (import.meta.env.DEV) { const w = window as unknown as { __codemas?: object }; w.__codemas = { ...w.__codemas, player, interactables, useGame } }
 
 const isDesktop = () => window.matchMedia('(pointer: fine)').matches && window.innerWidth >= 900
+
+/** WebGL 2, which three.js needs. Without it the world can't start, so the narrow-screen card shows instead. */
+const hasWebGL2 = (() => {
+  try {
+    const gl = document.createElement('canvas').getContext('webgl2')
+    gl?.getExtension('WEBGL_lose_context')?.loseContext()
+    return !!gl
+  } catch {
+    return false
+  }
+})()
 
 export default function App() {
   const phase = useGame((s) => s.phase)
@@ -78,16 +90,16 @@ export default function App() {
     }
   }, [])
 
-  if (!desktop) return <DesktopOnly />
+  if (!desktop || !hasWebGL2) return <DesktopOnly noWebGL={!hasWebGL2} />
 
   return (
-    <>
+    <WorldBoundary fallback={<DesktopOnly noWebGL />}>
       <World />
       {phase === 'ready' && <Hud />}
       {phase === 'signed-out' && <Landing />}
       {phase === 'onboarding' && <Onboarding />}
       <Modals />
       <Loading />
-    </>
+    </WorldBoundary>
   )
 }
