@@ -1,11 +1,13 @@
 import type { HidingSpot } from './places/kit'
-import { Suspense, useMemo } from 'react'
+import { FONT_BODY, FONT_DISPLAY } from './fonts'
+import { Suspense, useLayoutEffect, useMemo, useRef, type ReactNode } from 'react'
 import { Text, useGLTF } from '@react-three/drei'
+import { useFrame } from '@react-three/fiber'
 import * as THREE from 'three'
-import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js'
-import { CuboidCollider, RigidBody } from '@react-three/rapier'
-import { makeSnowyMaterial, roughen } from './materials'
-import { rng } from './shape'
+import { CuboidCollider, CylinderCollider, RigidBody } from '@react-three/rapier'
+import { makeSnowyMaterial } from './materials'
+import { glowMaterial, propMaterial, propMaterialBare } from './sectors/scatter'
+import { FACE_LAYOUT, headGeometry, monumentAt, shelfGeometries, type Inst, type Monument } from './sectors/rushmore/monument'
 
 /**
  * Friends' faces. Drop each scanned head into public/models/rushmore/ (GLB, facing +Z, about 1 unit tall)
@@ -17,87 +19,26 @@ export const RUSHMORE_FACES: string[] = [
 
 /**
  * Hiding places, in the POI frame Pois.tsx uses (centre of the clearing in front, +Z toward the tree).
- * The cliff itself sits 18 m further out, so its local z is shifted by −18 here.
+ * The cliff itself sits 18 m further out, so its local z is shifted by −18 here. The viewing terrace's paving
+ * is 0.45 m above the plaza.
  */
 export const RUSHMORE_SPOTS: HidingSpot[] = [
-  { id: 'plaque', label: 'Behind the plaque', x: 2.6, y: 0, z: 14.3 - 18 },
-  { id: 'crack', label: 'In a crack at the base of the cliff', x: -11, y: 0, z: 8.7 - 18 },
-  { id: 'boulder', label: 'Beside the boulder at the east end', x: 24, y: 0, z: 9.4 - 18 },
+  { id: 'plaque', label: 'Behind the plaque on the viewing terrace', x: 0.9, y: 0.45, z: 24.4 - 18 },
+  { id: 'crack', label: 'In a crack at the base of the cliff', x: -34, y: 0, z: 3.3 - 18 },
+  { id: 'boulder', label: 'Beside the big boulder east of the faces', x: 38.8, y: 0, z: 11.8 - 18 },
 ]
 
-const FACE_SPOTS: { x: number; y: number; z: number; tilt: number; scale: number }[] = [
-  { x: -15, y: 17, z: 8.5, tilt: 0.18, scale: 1 },
-  { x: -5, y: 18.5, z: 9.5, tilt: 0.05, scale: 1.06 },
-  { x: 5, y: 17.5, z: 9.2, tilt: -0.06, scale: 1.02 },
-  { x: 15, y: 16, z: 8, tilt: -0.2, scale: 0.97 },
-]
+/** Where each head is carved (cliff-local): centre, turn toward the approach, and scale. */
+const FACE_SPOTS: { x: number; y: number; z: number; tilt: number; scale: number }[] = FACE_LAYOUT
 
-function useCliffGeometry() {
-  return useMemo(() => {
-    const rand = rng(1776)
-    const parts: THREE.BufferGeometry[] = []
-    // main mass: a row of big boulders, taller in the middle
-    for (let i = 0; i < 9; i++) {
-      const x = -30 + i * 7.5 + (rand() - 0.5) * 3
-      const h = 20 + 10 * Math.sin((i / 8) * Math.PI) + rand() * 4
-      const g = roughen(new THREE.IcosahedronGeometry(1, 4).scale(8 + rand() * 3, h, 9 + rand() * 3), 1.1, 0.35, i * 1.3)
-      g.translate(x, h * 0.55, -2 + rand() * 2)
-      parts.push(g.toNonIndexed())
-    }
-    // rubble at the base
-    for (let i = 0; i < 14; i++) {
-      const s = 1.5 + rand() * 2.5
-      const g = new THREE.DodecahedronGeometry(s, 0)
-      g.translate(-32 + rand() * 64, s * 0.4, 8 + rand() * 6)
-      parts.push(g.toNonIndexed())
-    }
-    const merged = mergeGeometries(parts.map((p) => { p.deleteAttribute('uv'); return p }))!
-    merged.computeVertexNormals()
-    return merged
-  }, [])
-}
-
-/** Placeholder carved head: blocky features so it reads as a sculpture from across the map. */
+/** Placeholder carved head: one granite piece, four styles, so it reads as a sculpture from across the map. */
 function PlaceholderHead({ seed }: { seed: number }) {
-  const mat = useMemo(() => makeSnowyMaterial('#9a958c', { threshold: 0.62 }), [])
-  const head = useMemo(() => roughen(new THREE.IcosahedronGeometry(1, 3).scale(3.2, 4.2, 3), 0.12, 2.2, seed), [seed])
-  return (
-    <group>
-      <mesh geometry={head} material={mat} castShadow receiveShadow />
-      {/* brow */}
-      <mesh position={[0, 0.9, 2.55]} material={mat} castShadow>
-        <boxGeometry args={[4.2, 0.7, 1.1]} />
-      </mesh>
-      {/* nose */}
-      <mesh position={[0, 0, 3.05]} rotation={[0.25, 0, 0]} material={mat} castShadow>
-        <coneGeometry args={[0.55, 2.0, 4]} />
-      </mesh>
-      {/* eyes: shadowed sockets */}
-      {[-1.1, 1.1].map((x) => (
-        <mesh key={x} position={[x, 0.35, 2.55]}>
-          <sphereGeometry args={[0.45, 10, 8]} />
-          <meshStandardMaterial color="#4e4b46" roughness={1} />
-        </mesh>
-      ))}
-      {/* mouth line and chin */}
-      <mesh position={[0, -1.35, 2.62]}>
-        <boxGeometry args={[1.5, 0.16, 0.3]} />
-        <meshStandardMaterial color="#5b5852" roughness={1} />
-      </mesh>
-      <mesh position={[0, -2.6, 1.9]} material={mat} castShadow>
-        <boxGeometry args={[2.4, 1.3, 1.6]} />
-      </mesh>
-      {/* hair */}
-      <mesh position={[0, 2.9, -0.2]} material={mat} castShadow>
-        <icosahedronGeometry args={[2.9, 1]} />
-      </mesh>
-    </group>
-  )
+  return <mesh name="air-carved-head" geometry={headGeometry(seed)} material={propMaterial()} castShadow receiveShadow />
 }
 
 function ScannedHead({ url }: { url: string }) {
   const { scene } = useGLTF(url)
-  const mat = useMemo(() => makeSnowyMaterial('#9a958c', { threshold: 0.62 }), [])
+  const mat = useMemo(() => makeSnowyMaterial('#aaa29a', { threshold: 0.62 }), [])
   const clone = useMemo(() => {
     const c = scene.clone(true)
     c.traverse((o) => {
@@ -111,12 +52,86 @@ function ScannedHead({ url }: { url: string }) {
   return <primitive object={clone} scale={8.5} />
 }
 
+const FLAG = (() => {
+  const g = new THREE.PlaneGeometry(1.7, 1.05, 10, 2).translate(0.85, 0, 0)
+  const p = g.attributes.position
+  for (let i = 0; i < p.count; i++) {
+    const x = p.getX(i)
+    p.setZ(i, 0.15 * Math.sin(x * 3.2 - 0.4) * (x / 1.7) + 0.04 * Math.sin(p.getY(i) * 3 + x))
+  }
+  g.computeVertexNormals()
+  return g
+})()
+
+/** The Avenue of Flags' flags: one instanced draw, each flag swinging gently on its pole. */
+function Flags({ flags }: { flags: Monument['flags'] }) {
+  const ref = useRef<THREE.InstancedMesh>(null)
+  const mat = useMemo(() => new THREE.MeshStandardMaterial({ color: '#ffffff', side: THREE.DoubleSide, roughness: 0.75 }), [])
+  const o = useMemo(() => new THREE.Object3D(), [])
+  useLayoutEffect(() => {
+    const m = ref.current
+    if (!m) return
+    const c = new THREE.Color()
+    flags.forEach((f, i) => m.setColorAt(i, c.set(f.color)))
+    if (m.instanceColor) m.instanceColor.needsUpdate = true
+  }, [flags])
+  useFrame(({ clock }) => {
+    const m = ref.current
+    if (!m) return
+    const t = clock.elapsedTime
+    for (let i = 0; i < flags.length; i++) {
+      const f = flags[i]
+      o.position.set(f.x, f.y, f.z)
+      o.rotation.set(0, -0.75 + 0.22 * Math.sin(t * 1.25 + i * 1.7) + 0.08 * Math.sin(t * 3.1 + i), 0)
+      o.scale.set(0.94 + 0.06 * Math.sin(t * 2.2 + i * 0.9), 1, 1)
+      o.updateMatrix()
+      m.setMatrixAt(i, o.matrix)
+    }
+    m.instanceMatrix.needsUpdate = true
+  })
+  return <instancedMesh ref={ref} name="air-flags" args={[FLAG, mat, flags.length]} frustumCulled={false} />
+}
+
+/** A handful of props drawn as one instanced mesh (static: matrices written once). */
+function Shelf({ name, geometry, items }: { name: string; geometry: THREE.BufferGeometry; items: Inst[] }) {
+  const ref = useRef<THREE.InstancedMesh>(null)
+  useLayoutEffect(() => {
+    const m = ref.current
+    if (!m) return
+    const o = new THREE.Object3D()
+    items.forEach((it, i) => {
+      o.position.set(it.x, it.y, it.z)
+      o.rotation.set(0, it.ry, 0)
+      o.scale.setScalar(it.s)
+      o.updateMatrix()
+      m.setMatrixAt(i, o.matrix)
+    })
+    m.instanceMatrix.needsUpdate = true
+    m.computeBoundingSphere()
+  }, [items])
+  if (!items.length) return null
+  return <instancedMesh ref={ref} name={name} args={[geometry, propMaterial(), items.length]} castShadow receiveShadow />
+}
+
+function Lettering({ position, yaw = 0, tilt = 0, children }: { position: [number, number, number]; yaw?: number; tilt?: number; children: ReactNode }) {
+  return (
+    <group position={position} rotation={[tilt, yaw, 0]}>
+      {children}
+    </group>
+  )
+}
+
 export function Rushmore({ position, yaw }: { position: [number, number, number]; yaw: number }) {
-  const cliff = useCliffGeometry()
-  const stone = useMemo(() => makeSnowyMaterial('#8d8a84', { threshold: 0.5 }), [])
+  const m = monumentAt({ x: position[0], y: position[1], z: position[2], yaw })
+  const cream = '#f1dca8', ink = '#2a1a0e'
   return (
     <group position={position} rotation={[0, yaw, 0]}>
-      <mesh geometry={cliff} material={stone} castShadow receiveShadow />
+      <mesh name="rushmore-cliff" geometry={m.cliff.prop.solid!} material={propMaterial()} castShadow receiveShadow />
+      {m.cliff.bare.solid && <mesh name="rushmore-cliff-bare" geometry={m.cliff.bare.solid} material={propMaterialBare()} receiveShadow />}
+      {m.site.prop.solid && <mesh name="rushmore-site" geometry={m.site.prop.solid} material={propMaterial()} castShadow receiveShadow />}
+      {m.site.bare.solid && <mesh name="rushmore-paving" geometry={m.site.bare.solid} material={propMaterialBare()} receiveShadow />}
+      {m.site.prop.glow && <mesh name="rushmore-lamps~glow" geometry={m.site.prop.glow} material={glowMaterial()} />}
+      <mesh name="rushmore-avenue" geometry={m.avenue} material={propMaterialBare()} receiveShadow />
       {FACE_SPOTS.map((s, i) => (
         <group key={i} position={[s.x, s.y, s.z]} rotation={[0, s.tilt, 0]} scale={s.scale}>
           {RUSHMORE_FACES[i] ? (
@@ -128,26 +143,39 @@ export function Rushmore({ position, yaw }: { position: [number, number, number]
           )}
         </group>
       ))}
-      {/* plaque */}
-      <group position={[0, 1.6, 15.5]} rotation={[-0.25, 0, 0]}>
-        <mesh castShadow>
-          <boxGeometry args={[9, 2.4, 0.5]} />
-          <meshStandardMaterial color="#6d5a3c" metalness={0.7} roughness={0.35} />
-        </mesh>
-        <Text font="/fonts/lilita-one-latin-400-normal.woff" fontSize={0.7} color="#f1dca8" position={[0, 0.35, 0.27]} anchorY="middle" letterSpacing={0.1}>
-          MOUNT RUSHMORE
-        </Text>
-        <Text font="/fonts/m-plus-rounded-1c-latin-700-normal.woff" fontSize={0.38} color="#f1dca8" position={[0, -0.5, 0.27]} anchorY="middle">
-          Codemas edition
-        </Text>
+      <Flags flags={m.flags} />
+      <Shelf name="massif-pines" geometry={shelfGeometries().pine} items={m.shelf.pines} />
+      <Shelf name="massif-junipers" geometry={shelfGeometries().juniper} items={m.shelf.junipers} />
+      <Shelf name="massif-rocks" geometry={shelfGeometries().rock} items={m.shelf.rocks} />
+      <group name="air-poi-lettering">
+        {/* the plaque on the terrace */}
+        <Lettering position={[0, 2.4, 26.45]} tilt={-0.3}>
+          <Text font={FONT_DISPLAY} fontSize={0.38} color={cream} outlineWidth={0.012} outlineColor={ink} position={[0, 0.18, 0.13]} anchorY="middle">
+            Mount Rushmore
+          </Text>
+          <Text font={FONT_BODY} fontSize={0.22} color={cream} outlineWidth={0.008} outlineColor={ink} position={[0, -0.33, 0.13]} anchorY="middle">
+            Codemas edition
+          </Text>
+        </Lettering>
+        <Lettering position={[-18.44, m.kioskY + 3.0, 54]} yaw={Math.PI / 2}>
+          <Text font={FONT_DISPLAY} fontSize={0.5} color={cream} outlineWidth={0.014} outlineColor={ink} position={[0, 0, 0.07]} anchorY="middle">
+            Visitor Center
+          </Text>
+        </Lettering>
+        <Lettering position={[19.54, m.studioY + 3.02, 54]} yaw={-Math.PI / 2}>
+          <Text font={FONT_DISPLAY} fontSize={0.42} color={cream} outlineWidth={0.012} outlineColor={ink} position={[0, 0, 0.05]} anchorY="middle">
+            {'Sculptor\u2019s Studio'}
+          </Text>
+        </Lettering>
       </group>
-      <mesh position={[0, 0.6, 15.3]} castShadow>
-        <boxGeometry args={[1.2, 1.4, 0.6]} />
-        <meshStandardMaterial color="#5c5853" roughness={0.9} />
-      </mesh>
       <RigidBody type="fixed" colliders={false}>
-        <CuboidCollider args={[33, 18, 9]} position={[0, 18, -1]} />
-        <CuboidCollider args={[4.6, 1.5, 0.6]} position={[0, 1.5, 15.5]} />
+        {m.cols.map((c, i) =>
+          c.kind === 'box' ? (
+            <CuboidCollider key={i} args={[c.hx, c.hy, c.hz]} position={[c.x, c.y, c.z]} rotation={[c.rx ?? 0, c.ry ?? 0, 0]} />
+          ) : (
+            <CylinderCollider key={i} args={[c.hh, c.r]} position={[c.x, c.y, c.z]} />
+          ),
+        )}
       </RigidBody>
     </group>
   )

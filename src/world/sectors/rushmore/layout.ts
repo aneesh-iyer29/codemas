@@ -1,0 +1,1024 @@
+/**
+ * Where everything in the Granite Badlands goes (world coordinates, deterministic). Zones by radius:
+ *   entrance 104–176: the trailhead gate, a covered wagon and mule, a prairie dog town, the wash's lower reach
+ *   inner 176–260:    the ford with its plank bridge over the frozen trickle, the natural arch over the deep wash,
+ *                     the quarry, the balanced rock
+ *   POI 260–440:      the sculptors' camp, picnic rock, broken wagon, miners' camp, test pit, the mine yard
+ *   outer 440–552:    the View Butte (ramp to the top), the Mine Butte (mine portal), Castle Butte, the Needles
+ *   backdrop 552–860: granite ranges with fins, domes, spires and ponderosas, a fire lookout tower on the ridge
+ */
+import * as THREE from 'three'
+import { groundHeight, pathMask, rng } from '../../shape'
+import { blocked } from '../frame'
+import { groundDisc, groundStrip, scatterDisc, scatterWedge, type Item, type Shape, slopeAt } from '../scatter'
+import {
+  ARCH_AT, ARCH_S, BUTTES, butteRadius, canyonDepth, canyonFloorHalf, canyonPoint, canyonRim, CANYON_FORD_S, CANYON_LEN, inCanyon, onButteBand,
+  onButteTop, PORTAL_AT, portalLocal, ponderosaGrove, RAMP, rp, SITE_RD,
+} from '../biomes/rushmore'
+import { noise, ridged, smoothstep } from '../biomes/util'
+import { Asm } from './asm'
+import type { LShape } from './landmarks'
+import { inPoi } from './poi'
+
+export const HOUR = 12
+const D = Math.PI / 180
+const TAU = Math.PI * 2
+
+/** World position of a local point (lx, lz) in a frame at (cx, cz) turned by yaw. */
+export function toWorld(lx: number, lz: number, cx: number, cz: number, yaw: number): [number, number] {
+  const c = Math.cos(yaw), s = Math.sin(yaw)
+  return [cx + lx * c + lz * s, cz - lx * s + lz * c]
+}
+/** Yaw that turns local +z from (x, z) toward (tx, tz). */
+export const facing = (x: number, z: number, tx: number, tz: number) => Math.atan2(tx - x, tz - z)
+const gh = groundHeight
+/** Per-segment tints so neighbouring cliff segments don't read as identical panels. */
+const WASH_TINT = ['#f6e6d6', '#ecdccc', '#fbeee2']
+const BUTTE_TINT = ['#ffffff', '#f1e6de', '#e5dbd4', '#f7ede2']
+
+/** Butte cliff faces are anchored this far up their height (where their middle meets the slope). */
+export const CLIFF_ANCHOR = 0.33
+
+export type Placed = { key: string; x: number; y: number; z: number; yaw: number; cols?: LShape[] }
+
+/** Landmark sites: centre, yaw, how far to sink it. */
+function site(key: string, rd: readonly [number, number], yawTo?: [number, number], yaw = 0, sink = 0.15): Placed {
+  const [x, z] = rp(rd[0], rd[1])
+  return { key, x, y: gh(x, z) - sink, z, yaw: yawTo ? facing(x, z, yawTo[0], yawTo[1]) : yaw }
+}
+const CLIFF: [number, number] = [0, -348]
+
+/** Inside the wedge (|off| < 14.5°) with `m` metres to spare. */
+const inWedge = (x: number, z: number, m = 0) => Math.abs(Math.atan2(x, -z)) < 14.5 * D - m / Math.max(60, Math.hypot(x, z))
+
+// ---------------------------------------------------------------------------------------------------------
+// Landmark sites
+
+/** Where the spoke path fords the wash: the plank bridge stands over the frozen trickle here. */
+const FORD = canyonPoint(CANYON_FORD_S)
+
+export const SITES = (() => {
+  const S: Record<string, Placed> = {}
+  const add = (p: Placed) => (S[p.key] = p)
+  const R = SITE_RD
+  add(site('gate', R.gate, undefined, 0, 0.3))
+  add(site('wagon', R.wagon, [0, -150]))
+  add(site('mule', R.mule, undefined, -1.2))
+  add(site('prairie', R.prairie))
+  add(site('quarry', R.quarry, [-4, -185]))
+  add(site('balanced', R.balanced, undefined, 0.6, 0.4))
+  add(site('sculptors', R.sculptors, CLIFF))
+  add(site('picnic', R.picnic, CLIFF, 0, 0.3))
+  add(site('brokenWagon', R.brokenWagon, undefined, 0.9))
+  add(site('minersCamp', R.minersCamp, [40, -330]))
+  add(site('testPit', R.testPit, undefined, 0.4, 0))
+  add(site('blast', R.blast, [10, -340]))
+  // the arch spans the wash where its right-hand deep run begins
+  {
+    const p = ARCH_AT
+    const yaw = Math.atan2(p.dx, p.dz)
+    const ly = Math.min(gh(p.x + p.dz * 13, p.z - p.dx * 13), gh(p.x - p.dz * 13, p.z + p.dx * 13))
+    add({ key: 'arch', x: p.x, y: ly - 0.6, z: p.z, yaw })
+  }
+  // the plank footbridge over the frozen trickle at the bottom of the ford (its origin on the wash floor)
+  add({ key: 'footbridge', x: 0, y: gh(0, FORD.z) - 0.05, z: FORD.z, yaw: 0 })
+  // the mine portal in the Mine Butte's tree-facing foot, its yard and tipple out in front
+  {
+    const P = PORTAL_AT
+    add({ key: 'portal', x: P.x, y: gh(P.x + P.ux * 2, P.z + P.uz * 2) - 0.1, z: P.z, yaw: P.yaw })
+    const [tx, tz] = portalLocal(0, 30)
+    add({ key: 'tipple', x: tx, y: gh(tx, tz) - 0.1, z: tz, yaw: P.yaw })
+    const [wx, wz] = portalLocal(-11, 22)
+    add({ key: 'waterTower', x: wx, y: gh(wx, wz) - 0.2, z: wz, yaw: 0.4 })
+  }
+  // the derrick at the quarry yard's right-hand corner, the shed on its left
+  {
+    const q = S.quarry
+    const [dx, dz] = toWorld(13, 2, q.x, q.z, q.yaw)
+    add({ key: 'derrick', x: dx, y: gh(dx, dz) - 0.1, z: dz, yaw: q.yaw + Math.PI })
+    const [sx, sz] = toWorld(-12, 2, q.x, q.z, q.yaw)
+    add({ key: 'toolShed', x: sx, y: gh(sx, sz) - 0.1, z: sz, yaw: q.yaw + 0.5 })
+  }
+  // the summit of the View Butte, by the top of the ramp
+  {
+    const b = BUTTES[0]
+    const [x, z] = [b.x + (RAMP.B[0] - b.x) * 0.55, b.z + (RAMP.B[1] - b.z) * 0.55]
+    add({ key: 'summit', x, y: gh(x, z) - 0.05, z, yaw: facing(x, z, CLIFF[0], CLIFF[1]) })
+  }
+  add(site('lookout', R.lookout, CLIFF, 0, 0.6))
+  return S
+})()
+
+/** Ground keep-outs around the builds: [x, z, radius]. */
+const KEEP: [number, number, number][] = [
+  [SITES.gate.x, SITES.gate.z, 8], [SITES.wagon.x, SITES.wagon.z, 8], [SITES.mule.x, SITES.mule.z, 4], [SITES.prairie.x, SITES.prairie.z, 11],
+  [SITES.quarry.x, SITES.quarry.z, 20], [SITES.balanced.x, SITES.balanced.z, 9], [SITES.sculptors.x, SITES.sculptors.z, 15],
+  [SITES.picnic.x, SITES.picnic.z, 5], [SITES.brokenWagon.x, SITES.brokenWagon.z, 6], [SITES.minersCamp.x, SITES.minersCamp.z, 8],
+  [SITES.testPit.x, SITES.testPit.z, 5], [SITES.blast.x, SITES.blast.z, 5], [SITES.arch.x, SITES.arch.z, 14], [SITES.portal.x, SITES.portal.z, 10],
+  [SITES.tipple.x, SITES.tipple.z, 10], [SITES.waterTower.x, SITES.waterTower.z, 5], [SITES.derrick.x, SITES.derrick.z, 12],
+  [SITES.toolShed.x, SITES.toolShed.z, 5], [SITES.footbridge.x, SITES.footbridge.z, 8],
+]
+const kept = (x: number, z: number, pad = 0) => KEEP.some(([kx, kz, kr]) => (x - kx) ** 2 + (z - kz) ** 2 < (kr + pad) ** 2)
+/** Clear line of sight from the path to the faces: no tall things in this corridor. */
+const sightline = (x: number, z: number) => -z < 336 && Math.abs(x) < 9 + Math.max(0, -z - 160) * 0.05
+const onButte = (x: number, z: number, extra = 0) => onButteTop(x, z, extra + 2)
+const onRamp = (x: number, z: number, pad = 0) => {
+  const px = x - RAMP.A[0], pz = z - RAMP.A[1]
+  const t = (px * RAMP.dx + pz * RAMP.dz) / RAMP.L
+  const lat = Math.abs(px * RAMP.dz - pz * RAMP.dx)
+  return t > -0.1 && t < 1.05 && lat < RAMP.half + pad
+}
+/** Free of the spoke path (and the ford bridge) by `pad` m. */
+const offPath = (x: number, z: number, pad = 0) => pathMask(x, z) === 0 && Math.abs(x) > 2.8 + pad && !kept(x, z)
+
+// ---------------------------------------------------------------------------------------------------------
+// Items
+
+/**
+ * Fit a cliff face between `bottom` and `top` whose middle stands on a slope at height `mid`: its origin (anchored
+ * CLIFF_ANCHOR of the way up) is kept at or below the slope, lowering the bottom if need be.
+ */
+function cliffFit(bottom: number, top: number, mid: number) {
+  if (bottom + CLIFF_ANCHOR * (top - bottom) > mid + 0.2) bottom = (mid + 0.2 - CLIFF_ANCHOR * top) / (1 - CLIFF_ANCHOR)
+  const h = top - bottom
+  return { bottom, h, y: bottom + CLIFF_ANCHOR * h }
+}
+
+const it = (x: number, z: number, s: number, ry: number, sink = 0.1, extra: Partial<Item> = {}): Item => ({ x, y: gh(x, z) - sink * s, z, s, ry, ...extra })
+/** Height of a snag's broken tip (props.snag at scale 1), where a raven perches. */
+const SNAG_TOP = 11.2
+
+/** Outward normal of a butte's outline at angle a (the outline isn't round, so it isn't radial). */
+function butteNormal(b: (typeof BUTTES)[number], a: number): [number, number] {
+  const e = 0.01
+  const R = butteRadius(b, a), dR = (butteRadius(b, a + e) - butteRadius(b, a - e)) / (2 * e)
+  const ca = Math.cos(a), sa = Math.sin(a)
+  const tx = dR * ca - R * sa, tz = dR * sa + R * ca
+  const l = Math.hypot(tx, tz) || 1
+  return [tz / l, -tx / l]
+}
+
+export type Needle = { x: number; y: number; z: number; h: number; w: number }
+
+export const L = (() => {
+  const R = rng(1201)
+  const out = {
+    pinesTall: [] as Item[], pinesYoung: [] as Item[], snags: [] as Item[], junipers: [] as Item[], sage: [] as Item[], grass: [] as Item[],
+    spiresA: [] as Item[], spiresB: [] as Item[], spiresC: [] as Item[], hoodoos: [] as Item[], boulders: [] as Item[], slabs: [] as Item[], cliffs: [] as Item[], scree: [] as Item[], fallen: [] as Item[],
+    cairns: [] as Item[], fence: [] as Item[], crates: [] as Item[], tnt: [] as Item[], barrels: [] as Item[], lanterns: [] as Item[], signs: [] as Item[],
+    blocks: [] as Item[], stacks2: [] as Item[], stacks3: [] as Item[], carts: [] as Item[], flatcars: [] as Item[], sleepers: [] as Item[], hitch: [] as Item[], buckets: [] as Item[], ropes: [] as Item[],
+    logs: [] as Item[], stumps: [] as Item[], tumbleweeds: [] as Item[], burrows: [] as Item[], shards: [] as Item[],
+    yuccas: [] as Item[], pears: [] as Item[], skulls: [] as Item[],
+    farPines: [] as Item[], fins: [] as Item[], domes: [] as Item[],
+    sheep: [] as { x: number; y: number; z: number; yaw: number; s: number; ledge?: boolean }[],
+    dogs: [] as { x: number; y: number; z: number; yaw: number }[],
+    ravens: [] as { x: number; y: number; z: number; yaw: number }[],
+    colliders: [] as Shape[],
+    nest: { x: 0, y: 0, z: 0 },
+  }
+  const C = out.colliders
+  const bigBoulder = (x: number, z: number, s: number) => C.push({ kind: 'cyl', x, y: gh(x, z) + s * 0.3, z, r: s * 0.85, hh: s * 0.45 })
+
+  // --- the wash: rock banks on its walls, junipers and dead wood on its rims, scree and driftwood on its floor -
+  {
+    type Face = { x: number; z: number; bottom: number; h: number; yaw: number }
+    const faces: Face[][] = [[], []]
+    for (let s = 6; s < CANYON_LEN - 4; s += 5.5) {
+      const p = canyonPoint(s)
+      const fordish = Math.abs(s - CANYON_FORD_S) < 26
+      const depth = canyonDepth(s)
+      const rim = canyonRim(s)
+      const floor = gh(p.x, p.z)
+      ;[-1, 1].forEach((side, si) => {
+        const lx = -p.dz * side, lz = p.dx * side // outward across the wash on this side
+        // a granite bank on the wall, facing into the wash (the walls read as rock, not snow slopes)
+        if (!fordish && depth > 2.6) {
+          const fx = p.x + lx * 6.9, fz = p.z + lz * 6.9
+          if (!kept(fx, fz, 1) && pathMask(fx, fz) < 0.2 && inWedge(fx, fz, 4)) {
+            const rimH = Math.min(gh(p.x + lx * 10, p.z + lz * 10), gh(p.x + lx * 12, p.z + lz * 12))
+            const yaw = Math.atan2(-lx, -lz)
+            const f = cliffFit(floor - 0.6, rimH - 0.25 + R() * 0.3, gh(fx, fz))
+            out.cliffs.push({ x: fx, y: f.y, z: fz, sx: 7.6, sy: f.h, sz: 2.6, ry: yaw + (R() - 0.5) * 0.2, color: WASH_TINT[Math.abs(Math.floor(fx * 7.3 + fz * 3.1)) % 3] })
+            faces[si].push({ x: fx - lx * 0.4, z: fz - lz * 0.4, bottom: f.bottom, h: f.h, yaw })
+          }
+        }
+        if (R() < 0.3) return
+        const off = rim + 1.4 + R() * 4.5
+        const x = p.x + lx * off, z = p.z + lz * off
+        if (!offPath(x, z, 3) || blocked(x, z) || kept(x, z, 2) || !inWedge(x, z, 2.5)) return
+        const k = R()
+        if (k < 0.4) out.boulders.push(it(x, z, 0.7 + R() * 0.7, R() * 6, 0.25))
+        else if (k < 0.7) out.junipers.push(it(x, z, 0.7 + R() * 0.5, R() * 6))
+        else if (k < 0.85) out.slabs.push(it(x, z, 0.8 + R() * 0.6, R() * 6, 0.15))
+        else {
+          const sn = it(x, z, 0.75 + R() * 0.35, R() * 6)
+          out.snags.push(sn)
+          C.push({ kind: 'cyl', x, y: gh(x, z) + 2.5, z, r: 0.4, hh: 2.5 })
+          // a raven perched on the snag's broken top
+          if (out.ravens.length < 6) out.ravens.push({ x, y: sn.y + SNAG_TOP * (sn.s ?? 1), z, yaw: R() * TAU })
+        }
+      })
+      // the floor: scree beside the frozen trickle, a few boulders and driftwood
+      if (!fordish) {
+        const half = canyonFloorHalf(s)
+        for (let k = 0; k < 3; k++) {
+          const side = R() < 0.5 ? -1 : 1, lat = side * (1.9 + R() * (half - 1.6))
+          const x = p.x - p.dz * lat + p.dx * (R() - 0.5) * 4, z = p.z + p.dx * lat + p.dz * (R() - 0.5) * 4
+          out.scree.push(it(x, z, 0.25 + R() * 0.45, R() * 6, 0.2, { rx: R() * 0.4 }))
+        }
+        // driftwood: a bleached log washed down and left lying along the floor
+        if (R() < 0.3) out.fallen.push(it(p.x + (R() - 0.5) * 3, p.z + (R() - 0.5) * 3, 0.42, Math.atan2(-p.dz, p.dx) + (R() - 0.5) * 0.5, 0.15, { color: '#d9d2ca' }))
+        if (R() < 0.25) {
+          const lat = (R() < 0.5 ? -1 : 1) * (2 + R() * 1.5)
+          out.tumbleweeds.push(it(p.x - p.dz * lat, p.z + p.dx * lat, 0.8 + R() * 0.4, R() * 6, 0))
+        }
+      }
+    }
+    // the wall colliders: one box per pair of neighbouring faces
+    for (const list of faces) {
+      for (let i = 0; i < list.length; i++) {
+        const f = list[i], g = list[i + 1]
+        if (g && Math.hypot(g.x - f.x, g.z - f.z) < 7.5) {
+          const mx = (f.x + g.x) / 2, mz = (f.z + g.z) / 2
+          const h = Math.max(f.h, g.h), bottom = Math.min(f.bottom, g.bottom)
+          const yaw = Math.atan2(Math.sin(f.yaw) + Math.sin(g.yaw), Math.cos(f.yaw) + Math.cos(g.yaw))
+          C.push({ kind: 'box', x: mx, y: bottom + h / 2, z: mz, hx: Math.hypot(g.x - f.x, g.z - f.z) / 2 + 3.6, hy: h / 2, hz: 1.0, ry: yaw })
+          i++
+        } else C.push({ kind: 'box', x: f.x, y: f.bottom + f.h / 2, z: f.z, hx: 3.6, hy: f.h / 2, hz: 1.0, ry: f.yaw })
+      }
+    }
+  }
+
+  // --- buttes: columnar cliff rings with a stepped crest, talus aprons and chutes with scree and boulders ----
+  const portal = SITES.portal
+  BUTTES.forEach((b, bi) => {
+    const walk = bi === 0
+    const faces: { x: number; z: number; y: number; h: number; yaw: number }[] = []
+    let a = 0
+    while (a < TAU) {
+      const Rr = butteRadius(b, a)
+      const ca = Math.cos(a), sa = Math.sin(a)
+      const [nx, nz] = butteNormal(b, a)
+      const ring = Rr + b.W * 0.55
+      const step = 7.6 / ring
+      const ex = b.x + ca * Rr, ez = b.z + sa * Rr // the rim
+      const cx = ex + nx * b.W * 0.55, cz = ez + nz * b.W * 0.55
+      a += step
+      // a gap where the ramp climbs the View Butte (the mine portal stands in front of its wall)
+      if (walk && onRamp(cx, cz, 4.5)) continue
+      const top = gh(ex - nx * 2.5, ez - nz * 2.5)
+      const foot = gh(ex + nx * (b.W + 1), ez + nz * (b.W + 1))
+      const yaw = Math.atan2(nx, nz)
+      // the crest steps: most columns stop just above the top, some stand proud of it
+      const proud = R() < 0.28 ? 2 + R() * 2.2 : 0.6 + R() * 0.9
+      const f = cliffFit(foot - 0.6, top + proud, gh(cx, cz))
+      out.cliffs.push({ x: cx, y: f.y, z: cz, sx: 9, sy: f.h, sz: 5, ry: yaw + (R() - 0.5) * 0.12, color: BUTTE_TINT[Math.abs(Math.floor(cx * 7.3 + cz * 3.1)) % 4] })
+      faces.push({ x: cx + nx * 0.3, z: cz + nz * 0.3, y: f.bottom, h: f.h, yaw })
+      // the apron below: scree fans and boulders
+      for (let k = 0; k < 4; k++) {
+        const d = b.W + 1 + R() * 13
+        const aa = (R() - 0.5) * 6
+        const x = ex + nx * d - nz * aa, z = ez + nz * d + nx * aa
+        if (walk && onRamp(x, z, 1)) continue
+        if (Math.hypot(x - portal.x, z - portal.z) < 8 || !inWedge(x, z, 1)) continue
+        out.scree.push(it(x, z, 0.3 + R() * 0.6, R() * 6, 0.2, { rx: R() * 0.5 }))
+      }
+      if (R() < 0.22) {
+        const d = b.W + 2 + R() * 9
+        const x = ex + nx * d, z = ez + nz * d
+        if (!(walk && onRamp(x, z, 2)) && Math.hypot(x - portal.x, z - portal.z) > 12 && !kept(x, z) && inWedge(x, z, 3)) {
+          const s = 1.0 + R() * 1.8
+          out.boulders.push(it(x, z, s, R() * 6, 0.3))
+          if (s > 1.45 && Math.hypot(x, z) < 594) bigBoulder(x, z, s)
+        }
+      }
+      if (R() < 0.25) {
+        const d = b.W + 3 + R() * 10
+        const x = ex + nx * d + nz * 2, z = ez + nz * d - nx * 2
+        if (!(walk && onRamp(x, z, 2)) && Math.hypot(x - portal.x, z - portal.z) > 12 && inWedge(x, z, 2)) out.junipers.push(it(x, z, 0.6 + R() * 0.6, R() * 6))
+      }
+    }
+    // walls: one box per face on the View Butte (people walk its top), one per pair of faces elsewhere
+    if (walk) for (const f of faces) C.push({ kind: 'box', x: f.x, y: f.y + f.h / 2, z: f.z, hx: 4.6, hy: f.h / 2, hz: 1.6, ry: f.yaw })
+    else
+      for (let i = 0; i < faces.length; i += 2) {
+        const f = faces[i], g = faces[(i + 1) % faces.length]
+        const mx = (f.x + g.x) / 2, mz = (f.z + g.z) / 2
+        const chord = Math.hypot(g.x - f.x, g.z - f.z)
+        const h = Math.max(f.h, g.h)
+        const yaw = Math.atan2(Math.sin(f.yaw) + Math.sin(g.yaw), Math.cos(f.yaw) + Math.cos(g.yaw))
+        C.push({ kind: 'box', x: mx, y: Math.min(f.y, g.y) + h / 2, z: mz, hx: chord / 2 + 4.4, hy: h / 2, hz: 1.6, ry: yaw })
+      }
+    // the talus chutes below the notches: a spill of boulders and scree
+    for (const n of b.notch) {
+      const rN = butteRadius(b, n)
+      const ux = Math.cos(n), uz = Math.sin(n), vx = -uz, vz = ux
+      let bigs = 0
+      for (let k = 0; k < 20; k++) {
+        const u = b.W * 0.7 + Math.pow(R(), 0.8) * 21
+        const v = (R() - 0.5) * 2 * (2.2 + u * 0.38)
+        const x = b.x + ux * (rN + u) + vx * v, z = b.z + uz * (rN + u) + vz * v
+        if ((walk && onRamp(x, z, 2)) || Math.hypot(x - portal.x, z - portal.z) < 12 || !inWedge(x, z, 2)) continue
+        if (k < 7) {
+          const s = 0.7 + R() * (k < 2 ? 1.6 : 0.8)
+          out.boulders.push(it(x, z, s, R() * 6, 0.3))
+          if (s > 1.45 && bigs++ < 2 && Math.hypot(x, z) < 594) bigBoulder(x, z, s)
+        } else out.scree.push(it(x, z, 0.35 + R() * 0.7, R() * 6, 0.25, { rx: R() * 0.6 }))
+      }
+    }
+    // ponderosas on the butte tops (a few, wind-bent)
+    for (let k = 0; k < (bi === 2 ? 5 : 3); k++) {
+      const aa = R() * TAU, d = R() * butteRadius(b, aa) * 0.65
+      const x = b.x + Math.cos(aa) * d, z = b.z + Math.sin(aa) * d
+      if (walk && Math.hypot(x - SITES.summit.x, z - SITES.summit.z) < 9) continue
+      const young = R() < 0.4
+      ;(young ? out.pinesYoung : out.pinesTall).push(it(x, z, young ? 0.8 + R() * 0.3 : 0.55 + R() * 0.25, R() * 6))
+      if (walk) C.push({ kind: 'cyl', x, y: gh(x, z) + 2, z, r: young ? 0.6 : 0.45, hh: 2 })
+    }
+  })
+  // the ramp: boulders along its edges and cairns
+  for (let t = 0.08; t < 0.98; t += 0.07) {
+    for (const side of [-1, 1]) {
+      const bx = RAMP.A[0] + RAMP.dx * RAMP.L * t, bz = RAMP.A[1] + RAMP.dz * RAMP.L * t
+      const x = bx + RAMP.dz * side * (RAMP.half + 0.6), z = bz - RAMP.dx * side * (RAMP.half + 0.6)
+      if (R() < 0.5) out.boulders.push(it(x, z, 0.5 + R() * 0.4, R() * 6, 0.3))
+      else out.cairns.push(it(x, z, 0.55, R() * 6, 0.05))
+    }
+  }
+
+  // --- the Needles: a field of granite spires, the tallest with an eagle's nest ---------------------------
+  {
+    const needles = scatterWedge(HOUR, 1220, 30, {
+      r0: 412, r1: 548, edge: 0.86, spacing: 14,
+      filter: (x, z) => !onButte(x, z, 6) && !kept(x, z, 6) && !onRamp(x, z, 8) && Math.hypot(x - CLIFF[0], z - CLIFF[1]) > 62 && !inPoi(x, z, 6),
+      density: (x, z) => 0.35 + 0.65 * (0.5 + 0.5 * noise(x * 0.03 + 7, z * 0.03 - 3)),
+    })
+    let tallest = { h: 0, i: -1 }
+    const lists = [out.spiresA, out.spiresB, out.spiresC]
+    const items: Item[] = []
+    needles.forEach((p, i) => {
+      const h = 14 + p.t * 17 + (p.r > 470 ? 4 : 0)
+      const w = 2.5 + p.u * 2.4 + (i % 5 === 0 ? 1.4 : 0)
+      const item: Item = { x: p.x, y: p.y - 0.8, z: p.z, sx: w, sy: h, sz: w * (0.78 + p.t * 0.35), ry: p.t * TAU }
+      items.push(item)
+      if (h > tallest.h) tallest = { h, i }
+      C.push({ kind: 'cyl', x: p.x, y: p.y + h * 0.3 - 0.8, z: p.z, r: w * 0.75, hh: h * 0.3 })
+      // scree at their feet, and a boulder now and then
+      for (let k = 0; k < 6; k++) {
+        const aa = R() * TAU, d = w + 0.5 + R() * 5
+        out.scree.push(it(p.x + Math.cos(aa) * d, p.z + Math.sin(aa) * d, 0.25 + R() * 0.5, R() * 6, 0.2, { rx: R() * 0.5 }))
+      }
+      if (R() < 0.2) {
+        const aa = R() * TAU, d = w + 3 + R() * 3
+        const x = p.x + Math.cos(aa) * d, z = p.z + Math.sin(aa) * d
+        const s2 = 1 + R() * 1.4
+        out.boulders.push(it(x, z, s2, R() * 6, 0.3))
+        if (s2 > 1.45) bigBoulder(x, z, s2)
+      }
+    })
+    items.forEach((item, i) => (i === tallest.i ? out.spiresB : lists[i % 3]).push(item))
+    if (tallest.i >= 0) {
+      const item = items[tallest.i]
+      // variant B is broken off flat at 0.95 of its height: the nest sits on that ledge
+      out.nest = { x: item.x, y: item.y + item.sy! * 0.95, z: item.z }
+    }
+    // hoodoos in little families around the field's inner edge and near the wash
+    const hood = scatterWedge(HOUR, 1221, 10, {
+      r0: 236, r1: 430, edge: 0.86, spacing: 9,
+      filter: (x, z) => !sightline(x, z) && !onButte(x, z, 4) && !kept(x, z, 3) && inCanyon(x, z) < 0.05 && Math.hypot(x - CLIFF[0], z - CLIFF[1]) > 58,
+      density: (x, z) => 0.5 + 0.5 * noise(x * 0.04 - 5, z * 0.04 + 1),
+    })
+    hood.forEach((p) => {
+      const n = 2 + Math.floor(p.t * 3)
+      for (let k = 0; k < n; k++) {
+        const aa = R() * TAU, d = k === 0 ? 0 : 3 + R() * 3
+        const x = p.x + Math.cos(aa) * d, z = p.z + Math.sin(aa) * d
+        if (blocked(x, z, 1) || !inWedge(x, z, 2)) continue
+        const h = (k === 0 ? 6.5 : 3.5) + R() * 3.5
+        out.hoodoos.push({ x, y: gh(x, z) - 0.3, z, sx: 1.3 + R() * 0.7, sy: h, sz: 1.2 + R() * 0.6, ry: R() * 6 })
+        C.push({ kind: 'cyl', x, y: gh(x, z) + h / 2, z, r: 1.0, hh: h / 2 })
+      }
+    })
+    // lone rock spires in the middle country (rock gardens past the quarry), off the sightline
+    const lone = scatterWedge(HOUR, 1222, 12, {
+      r0: 228, r1: 405, edge: 0.84, spacing: 30,
+      filter: (x, z) => !sightline(x, z) && Math.abs(x) > 18 && !kept(x, z, 6) && inCanyon(x, z) < 0.02 && Math.hypot(x - CLIFF[0], z - CLIFF[1]) > 64,
+    })
+    lone.forEach((p, i) => {
+      const h = 7 + p.t * 9
+      const w = 1.8 + p.u * 1.6
+      lists[i % 3].push({ x: p.x, y: p.y - 0.6, z: p.z, sx: w, sy: h, sz: w * 0.85, ry: p.t * TAU })
+      C.push({ kind: 'cyl', x: p.x, y: p.y + h * 0.3, z: p.z, r: w * 0.75, hh: h * 0.3 })
+      for (let k = 0; k < 3; k++) {
+        const aa = R() * TAU, d = w + 1 + R() * 3
+        const x = p.x + Math.cos(aa) * d, z = p.z + Math.sin(aa) * d
+        if (k === 0) out.slabs.push(it(x, z, 0.7 + R() * 0.5, R() * 6, 0.2))
+        else out.junipers.push(it(x, z, 0.6 + R() * 0.4, R() * 6))
+      }
+    })
+  }
+
+  // --- ponderosa groves -----------------------------------------------------------------------------------
+  const treeOk = (x: number, z: number) =>
+    !sightline(x, z) && inCanyon(x, z) < 0.05 && onButteBand(x, z) < 0.05 && !onButte(x, z, 2) && !kept(x, z, 3) && !onRamp(x, z, 6) && slopeAt(x, z) < 22 && inWedge(x, z, 3)
+  scatterWedge(HOUR, 1230, 120, {
+    r0: 122, r1: 548, edge: 0.9, spacing: 8,
+    filter: treeOk,
+    density: (x, z, r) => (ponderosaGrove(x, z) ** 2) * (r < 200 ? 0.7 : 1),
+  }).forEach((p) => {
+    const s = 0.72 + p.t * 0.45
+    out.pinesTall.push(it(p.x, p.z, s, p.u * TAU, 0.15))
+    C.push({ kind: 'cyl', x: p.x, y: p.y + 3, z: p.z, r: 0.5 * s + 0.1, hh: 3 })
+    // young trees at the grove's edge
+    if (p.u < 0.3) {
+      const aa = p.t * 12, d = 5 + p.u * 4
+      const x = p.x + Math.cos(aa) * d, z = p.z + Math.sin(aa) * d
+      if (treeOk(x, z) && !blocked(x, z, 1)) {
+        out.pinesYoung.push(it(x, z, 0.7 + p.t * 0.5, aa, 0.1))
+        C.push({ kind: 'cyl', x, y: gh(x, z) + 1.5, z, r: 0.55, hh: 1.5 })
+      }
+    }
+  })
+  scatterWedge(HOUR, 1231, 30, {
+    r0: 112, r1: 548, edge: 0.9, spacing: 9,
+    filter: treeOk,
+    density: (x, z) => 0.2 + ponderosaGrove(x, z) * 0.8,
+  }).forEach((p) => {
+    out.pinesYoung.push(it(p.x, p.z, 0.75 + p.t * 0.5, p.u * TAU, 0.1))
+    C.push({ kind: 'cyl', x: p.x, y: p.y + 1.5, z: p.z, r: 0.55, hh: 1.5 })
+  })
+  scatterWedge(HOUR, 1232, 9, { r0: 200, r1: 540, edge: 0.88, spacing: 30, filter: treeOk }).forEach((p) => {
+    const sn = it(p.x, p.z, 0.8 + p.t * 0.4, p.u * TAU, 0.1)
+    out.snags.push(sn)
+    C.push({ kind: 'cyl', x: p.x, y: p.y + 2.5, z: p.z, r: 0.4, hh: 2.5 })
+    if (out.ravens.length < 9) out.ravens.push({ x: p.x, y: sn.y + SNAG_TOP * (sn.s ?? 1), z: p.z, yaw: p.t * TAU })
+  })
+
+  // --- rock: boulders, outcrop slabs, frosted boulders and ice toward 11, erratics toward 1 -----------------
+  scatterWedge(HOUR, 1240, 70, {
+    r0: 108, r1: 548, edge: 0.92, spacing: 7,
+    filter: (x, z) => !kept(x, z, 2) && !onButte(x, z, 1) && inCanyon(x, z) < 0.3 && !onRamp(x, z, 3),
+    density: (x, z) => 0.3 + 0.7 * (0.5 + 0.5 * noise(x * 0.025 + 11, z * 0.025)),
+  }).forEach((p) => {
+    const big = p.t < 0.18
+    const s = big ? 1.5 + p.u * 1.8 : 0.5 + p.u * 0.9
+    const frost = p.off < -0.17, erratic = p.off > 0.18
+    out.boulders.push(it(p.x, p.z, s * (erratic ? 1.3 : 1), p.t * 20, 0.25, frost ? { color: '#dbe8f6' } : erratic ? { color: '#c4c4cc' } : {}))
+    if (s > 1.45 && !sightline(p.x, p.z)) bigBoulder(p.x, p.z, s)
+    if (frost && p.u < 0.6) out.shards.push(it(p.x + s * 1.1, p.z + 0.4, 0.7 + p.u * 0.5, p.t * 6, 0.1))
+  })
+  scatterWedge(HOUR, 1241, 34, {
+    r0: 120, r1: 548, edge: 0.9, spacing: 12,
+    filter: (x, z) => !kept(x, z, 3) && !onButte(x, z, 2) && inCanyon(x, z) < 0.05 && !onRamp(x, z, 4),
+    density: (x, z) => 0.5 + 0.5 * noise(x * 0.02 - 4, z * 0.02 + 9),
+  }).forEach((p) => {
+    out.slabs.push(it(p.x, p.z, 0.8 + p.t * 0.9, p.u * TAU, 0.2))
+    if (offPath(p.x + 2.4, p.z - 1.2, 1) && inWedge(p.x + 2.4, p.z - 1.2, 2)) out.junipers.push(it(p.x + 2.4, p.z - 1.2, 0.5 + p.u * 0.5, p.t * 6, 0.1))
+  })
+  // the frosted border toward the Frost Kingdom: ice shards among the boulders
+  scatterWedge(HOUR, 1242, 10, { r0: 140, r1: 540, edge: 0.97, spacing: 25, filter: (_x, _z, _r, off) => off < -0.2 }).forEach((p) => {
+    out.shards.push(it(p.x, p.z, 0.9 + p.t * 0.6, p.u * 6, 0.1))
+    out.boulders.push(it(p.x - 1.6, p.z + 1, 1.0 + p.t, p.u * 6, 0.3, { color: '#d7e6f7' }))
+  })
+
+  // --- rock gardens: boulder clusters with a juniper and sage tucked among them ---------------------------
+  scatterWedge(HOUR, 1243, 28, {
+    r0: 116, r1: 545, edge: 0.9, spacing: 24,
+    filter: (x, z) => !kept(x, z, 6) && !onButte(x, z, 3) && inCanyon(x, z) < 0.05 && !onRamp(x, z, 6) && !sightline(x, z),
+  }).forEach((p) => {
+    const tint = p.off < -0.17 ? { color: '#d9e6f5' } : p.off > 0.18 ? { color: '#c6c6ce' } : {}
+    const n = 3 + Math.floor(p.t * 4)
+    for (let k = 0; k < n; k++) {
+      const aa = R() * TAU, d = k === 0 ? 0 : 2.6 + R() * 3.4
+      const x = p.x + Math.cos(aa) * d, z = p.z + Math.sin(aa) * d
+      if (blocked(x, z, 1) || !inWedge(x, z, 2)) continue
+      const s = k === 0 ? 1.7 + R() * 1.1 : 0.5 + R() * 0.8
+      out.boulders.push(it(x, z, s, R() * 20, 0.25, tint))
+      if (s > 1.45) bigBoulder(x, z, s)
+    }
+    const jx = p.x + 3.8, jz = p.z - 2.2
+    if (offPath(jx, jz, 1) && inWedge(jx, jz, 2)) out.junipers.push(it(jx, jz, 0.6 + p.u * 0.5, p.t * 6, 0.1))
+    for (let k = 0; k < 3; k++) {
+      const x = p.x - 3 + k * 2.2, z = p.z + 3.5 - k
+      if (offPath(x, z) && inWedge(x, z, 1)) out.sage.push(it(x, z, 0.9 + R() * 0.5, R() * 6, 0.12))
+    }
+    if (p.u < 0.3 && offPath(p.x - 4, p.z - 3, 1) && inWedge(p.x - 4, p.z - 3, 2)) out.slabs.push(it(p.x - 4, p.z - 3, 0.8 + p.t * 0.5, p.u * 6, 0.2))
+  })
+  // fallen trunks in the groves
+  scatterWedge(HOUR, 1244, 16, { r0: 130, r1: 540, edge: 0.9, spacing: 24, filter: treeOk, density: (x, z) => ponderosaGrove(x, z) }).forEach((p) =>
+    out.fallen.push(it(p.x, p.z, 0.8 + p.t * 0.35, p.u * TAU, 0.12)),
+  )
+
+  // --- ground cover: sagebrush in drifts, golden grass (both culled by distance) ----------------------------
+  const sageDrift = (x: number, z: number) => smoothstep(0.04, 0.4, noise(x * 0.018 + 40.2, z * 0.018 + 40.7))
+  scatterWedge(HOUR, 1250, 330, {
+    r0: 104, r1: 470, edge: 0.95, spacing: 2.7,
+    filter: (x, z) => !kept(x, z) && !onButte(x, z, -2) && inCanyon(x, z) < 0.5,
+    density: (x, z, r) => sageDrift(x, z) * (r > 380 ? 0.6 : 1),
+  }).forEach((p) => out.sage.push(it(p.x, p.z, 0.8 + p.t * 0.7, p.u * TAU, 0.12)))
+  scatterWedge(HOUR, 1251, 600, {
+    r0: 104, r1: 550, edge: 0.95, spacing: 2.8,
+    filter: (x, z) => !kept(x, z) && !onRamp(x, z, 1),
+    density: (x, z) => 0.3 + 0.7 * (0.5 + 0.5 * noise(x * 0.02 - 7.7, z * 0.02 + 1.3)),
+  }).forEach((p) => out.grass.push(it(p.x, p.z, 0.9 + p.t * 0.8, p.u * TAU, 0.08)))
+  // tumbleweeds caught against old stumps (the stump goes on whichever side is clear of the path)
+  scatterWedge(HOUR, 1252, 14, { r0: 110, r1: 520, edge: 0.9, spacing: 20, filter: (x, z) => !kept(x, z) }).forEach((p) => {
+    out.tumbleweeds.push(it(p.x, p.z, 0.8 + p.t * 0.5, p.u * 6, 0))
+    for (const k of [1, -1]) {
+      const x = p.x + 3 * k, z = p.z + 1 * k
+      if (offPath(x, z, 1) && !blocked(x, z) && inWedge(x, z, 1)) {
+        out.stumps.push(it(x, z, 0.8 + p.u * 0.4, p.t * 6, 0.1))
+        break
+      }
+    }
+  })
+
+  // --- yuccas and prickly pear on the dry ground between the drifts, bison skulls bleaching in the grass ------
+  scatterWedge(HOUR, 1253, 150, {
+    r0: 112, r1: 450, edge: 0.93, spacing: 5,
+    filter: (x, z) => offPath(x, z, 0.5) && !onButte(x, z, 1) && inCanyon(x, z) < 0.15 && !onRamp(x, z, 1),
+    // where the sage thins out: yuccas stand in their own loose colonies
+    density: (x, z) => (1 - sageDrift(x, z)) * smoothstep(-0.1, 0.35, noise(x * 0.03 + 21.7, z * 0.03 - 4.4)),
+  }).forEach((p) => {
+    out.yuccas.push(it(p.x, p.z, 0.8 + p.t * 0.6, p.u * TAU, 0.05))
+    // a pup or two beside the parent plant
+    if (p.t < 0.45) {
+      const aa = p.u * 17, d = 0.9 + p.t * 1.4
+      const x = p.x + Math.cos(aa) * d, z = p.z + Math.sin(aa) * d
+      if (offPath(x, z) && inWedge(x, z, 1)) out.yuccas.push(it(x, z, 0.45 + p.t * 0.4, aa * 3, 0.05))
+    }
+  })
+  scatterWedge(HOUR, 1254, 90, {
+    r0: 112, r1: 430, edge: 0.93, spacing: 6,
+    filter: (x, z) => offPath(x, z, 0.5) && !onButte(x, z, 1) && inCanyon(x, z) < 0.3 && !onRamp(x, z, 1),
+    // on the stony, sunny ground (the same noise that bares the granite)
+    density: (x, z) => smoothstep(-0.05, 0.3, noise(x * 0.017 + 5.3, z * 0.017 - 9.1)) * 0.8 + 0.1,
+  }).forEach((p) => out.pears.push(it(p.x, p.z, 0.8 + p.t * 0.7, p.u * TAU, 0.06)))
+  scatterWedge(HOUR, 1255, 11, {
+    r0: 118, r1: 520, edge: 0.9, spacing: 34,
+    filter: (x, z) => offPath(x, z, 1) && !onButte(x, z, 1) && !onRamp(x, z, 1),
+  }).forEach((p) => out.skulls.push(it(p.x, p.z, 0.9 + p.t * 0.3, p.u * TAU, 0.06, { rx: (p.t - 0.5) * 0.3, rz: (p.u - 0.5) * 0.3 })))
+
+  // --- a rock garden on the slope east of the massif's wing (inside the POI's reach, outside its pad) ----------
+  {
+    const cx = 72, cz = -344
+    const pick: [number, number, number][] = [
+      [0, 0, 0], [-6, 3, 1], [5, -4, 2], [-3, -6, 3], [7, 4, 4], [2, 7, 5], [-8, -2, 6], [9, -1, 7], [-4, 9, 8], [4, -9, 9], [-9, 6, 10], [1, -2, 11],
+    ]
+    for (const [dx, dz, k] of pick) {
+      const x = cx + dx, z = cz + dz
+      if (!inWedge(x, z, 2) || kept(x, z, 1)) continue
+      if (k % 6 === 0) out.junipers.push(it(x, z, 0.7 + (k % 3) * 0.15, k))
+      else if (k % 6 === 1 || k % 6 === 4) out.boulders.push(it(x, z, 0.7 + (k % 4) * 0.3, k * 1.7, 0.25))
+      else if (k % 6 === 2) out.sage.push(it(x, z, 1.0, k, 0.12))
+      else if (k % 6 === 3) out.yuccas.push(it(x, z, 1.0, k, 0.05))
+      else out.grass.push(it(x, z, 1.1, k, 0.08))
+    }
+  }
+
+  // --- talus round the foot of the quarry's hill --------------------------------------------------------------
+  {
+    const q = SITES.quarry
+    for (let i = 0; i < 26; i++) {
+      // around the back knoll and the two shoulders, just outside their footprints
+      const k = i % 3
+      const [cx, cz, ax, az] = k === 0 ? [0, -27, 27.5, 18.5] : k === 1 ? [-17, -12, 10.5, 11.5] : [17, -12, 10.5, 11.5]
+      const ang = (i / 26) * TAU * 3.7 + R() * 0.6
+      const lx = cx + Math.cos(ang) * ax * (1 + R() * 0.15), lz = cz + Math.sin(ang) * az * (1 + R() * 0.15)
+      if (lz > -4) continue // not out in the yard
+      const [x, z] = toWorld(lx, lz, q.x, q.z, q.yaw)
+      if (!inWedge(x, z, 2) || !offPath(x, z, 1)) continue
+      const t = R()
+      if (t < 0.45) out.boulders.push(it(x, z, 0.6 + R() * 0.9, R() * 6, 0.25))
+      else if (t < 0.8) out.scree.push(it(x, z, 0.4 + R() * 0.6, R() * 6, 0.2, { rx: R() * 0.5 }))
+      else out.junipers.push(it(x, z, 0.6 + R() * 0.4, R() * 6))
+    }
+  }
+
+  // --- the spoke path: cairns, split-rail fences, lanterns toward the monument, signposts ------------------
+  for (let r = 124, i = 0; r < 280; r += 24, i++) {
+    const x = i % 2 ? 4.7 : -4.7
+    if (Math.abs(r - 182) < 16) continue
+    out.cairns.push(it(x, -r, 0.85, i, 0.05))
+  }
+  const fenceRun = (x: number, z0: number, z1: number) => {
+    for (let z = z0; z > z1; z -= 3) out.fence.push({ x, y: gh(x, z - 1.5) - 0.05, z: z - 1.5, s: 1, ry: Math.PI / 2 })
+    C.push({ kind: 'box', x, y: gh(x, (z0 + z1) / 2) + 0.6, z: (z0 + z1) / 2, hx: 0.12, hy: 0.6, hz: Math.abs(z0 - z1) / 2 })
+  }
+  fenceRun(-5.4, -104, -110)
+  fenceRun(5.4, -104, -110)
+  fenceRun(-5.4, -123, -162)
+  fenceRun(5.4, -123, -143)
+  fenceRun(5.4, -152, -165)
+  for (const r of [258, 274]) for (const x of [-4.3, 4.3]) out.lanterns.push(it(x, -r, 1, x < 0 ? 0 : Math.PI, 0.05))
+  for (const [x, z, ry] of [[5.2, -106, 0.3], [-5.0, -205, 2.6], [5.2, -268, -0.4]]) {
+    out.signs.push(it(x, z, 1, ry, 0.05))
+    C.push({ kind: 'cyl', x, y: gh(x, z) + 1.2, z, r: 0.15, hh: 1.2 })
+  }
+
+  // --- the entrance: covered wagon and pack mule, prairie dog town ----------------------------------------
+  {
+    const w = SITES.wagon
+    const [hx, hz] = toWorld(-3.2, 2.5, w.x, w.z, w.yaw)
+    out.hitch.push(it(SITES.mule.x - 1.4, SITES.mule.z + 0.4, 1, SITES.mule.yaw + Math.PI / 2, 0.05))
+    out.barrels.push(it(hx, hz, 1, 0.2, 0.02))
+    const [bx, bz] = toWorld(2.4, -1.2, w.x, w.z, w.yaw)
+    out.crates.push(it(bx, bz, 1, w.yaw + 0.3, 0.02), it(bx + 0.2, bz + 0.9, 0.9, w.yaw - 0.2, 0.02))
+    out.buckets.push(it(hx + 0.8, hz - 0.3, 1, 0, 0.02))
+    const p = SITES.prairie
+    for (let k = 0; k < 12; k++) {
+      const aa = k * 2.4 + 0.3, d = 2.5 + (k % 4) * 2.3
+      const x = p.x + Math.cos(aa) * d, z = p.z + Math.sin(aa) * d
+      out.burrows.push(it(x, z, 0.9 + (k % 3) * 0.2, aa, 0.12))
+      out.dogs.push({ x, y: gh(x, z) + 0.12, z, yaw: facing(x, z, 0, z + 20) + (k % 3) * 0.6 })
+    }
+  }
+
+  // --- the quarry yard: block stacks, flatcars on the spur, crates, lanterns -------------------------------
+  {
+    const q = SITES.quarry
+    const stacks: [number, number, number][] = [[-6, 2, 3], [-2.5, 4, 2], [3, 3.5, 3], [6.5, 6, 2], [-8.5, 7, 1], [0, 8.5, 2], [10, 9, 1]]
+    stacks.forEach(([lx, lz, n], si) => {
+      const [x, z] = toWorld(lx, lz, q.x, q.z, q.yaw)
+      const y0 = gh(x, z) - 0.05
+      ;(n === 1 ? out.blocks : n === 2 ? out.stacks2 : out.stacks3).push({ x, y: y0, z, s: 1, ry: q.yaw + si * 0.4 })
+      C.push({ kind: 'box', x, y: y0 + n * 0.5, z, hx: 0.9, hy: n * 0.5, hz: 0.65, ry: q.yaw + si * 0.4 })
+    })
+    for (const [lx, lz, kind] of [[-10, 6, 'c'], [-9.2, 7.2, 't'], [-11, 4.6, 'b'], [5, 10, 'c'], [11.5, 4, 'b'], [-4.5, 11, 'r'], [7.5, 0.5, 'k']] as [number, number, string][]) {
+      const [x, z] = toWorld(lx, lz, q.x, q.z, q.yaw)
+      const target = kind === 'c' ? out.crates : kind === 't' ? out.tnt : kind === 'b' ? out.barrels : kind === 'r' ? out.ropes : out.buckets
+      target.push(it(x, z, 1, q.yaw + lx, 0.02))
+    }
+    for (const [lx, lz] of [[-13, 9], [13, 8]]) {
+      const [x, z] = toWorld(lx, lz, q.x, q.z, q.yaw)
+      out.lanterns.push(it(x, z, 1, q.yaw, 0.05))
+    }
+    // a split-rail fence along the yard's front edge, with a gap for the trail
+    for (let lx = -15; lx <= 15; lx += 3) {
+      if (Math.abs(lx - 1.5) < 4) continue
+      const [x, z] = toWorld(lx, 15, q.x, q.z, q.yaw)
+      out.fence.push({ x, y: gh(x, z) - 0.05, z, s: 1, ry: q.yaw })
+    }
+    for (const [a0, a1] of [[-15, -3], [6, 15]]) {
+      const [x, z] = toWorld((a0 + a1) / 2 + 1.5, 15, q.x, q.z, q.yaw)
+      C.push({ kind: 'box', x, y: gh(x, z) + 0.6, z, hx: (a1 - a0) / 2, hy: 0.6, hz: 0.12, ry: q.yaw })
+    }
+  }
+
+  // --- the rail spur: from the quarry yard out to the sculptors' camp ---------------------------------------
+  const spur: [number, number][] = (() => {
+    const q = SITES.quarry, c = SITES.sculptors
+    const [ax, az] = toWorld(4, -2, q.x, q.z, q.yaw)
+    const [bx, bz] = toWorld(14, 12, q.x, q.z, q.yaw)
+    const [ex, ez] = toWorld(6, 4, c.x, c.z, c.yaw)
+    return [[ax, az], [bx, bz], [(bx + ex) / 2 + 6, (bz + ez) / 2], [ex, ez]]
+  })()
+  // the mine tramway: out of the portal to the foot of the tipple ramp
+  const tram: [number, number][] = [portalLocal(0, -1.5), portalLocal(0, 9), portalLocal(0.5, 18.5)]
+  for (const line of [spur, tram]) {
+    for (let i = 0; i < line.length - 1; i++) {
+      const [ax, az] = line[i], [bx, bz] = line[i + 1]
+      const len = Math.hypot(bx - ax, bz - az)
+      const yaw = Math.atan2(bx - ax, bz - az)
+      for (let d = 0.4; d < len; d += 0.9) {
+        const x = ax + ((bx - ax) * d) / len, z = az + ((bz - az) * d) / len
+        out.sleepers.push({ x, y: gh(x, z) + 0.02, z, s: 1, ry: yaw + Math.PI / 2 })
+      }
+    }
+  }
+  {
+    // flatcars on the spur, ore carts on the tramway
+    const put = (line: [number, number][], seg: number, t: number, list: Item[], cols = true) => {
+      const [ax, az] = line[seg], [bx, bz] = line[seg + 1]
+      const x = ax + (bx - ax) * t, z = az + (bz - az) * t
+      const yaw = Math.atan2(bx - ax, bz - az)
+      list.push({ x, y: gh(x, z) + 0.12, z, s: 1, ry: yaw })
+      if (cols) C.push({ kind: 'box', x, y: gh(x, z) + 1, z, hx: 1.0, hy: 1, hz: 1.7, ry: yaw })
+    }
+    put(spur, 1, 0.35, out.flatcars)
+    put(spur, 2, 0.55, out.flatcars)
+    put(tram, 0, 0.75, out.carts)
+    put(tram, 1, 0.6, out.carts)
+  }
+
+  // --- the mine yard, the tipple, the miners' camp, the blast site --------------------------------------
+  {
+    const p = SITES.portal
+    for (const [lx, lz, kind] of [[3.4, 4, 'c'], [3.8, 5.2, 't'], [4.6, 4.4, 't'], [-3.6, 5, 'b'], [-4.2, 6.2, 'b'], [-3.2, 8, 'k'], [5, 9, 'l'], [-6, 10, 'r'], [6.5, 12, 'c']] as [number, number, string][]) {
+      const [x, z] = toWorld(lx, lz, p.x, p.z, p.yaw)
+      const target = kind === 'c' ? out.crates : kind === 't' ? out.tnt : kind === 'b' ? out.barrels : kind === 'k' ? out.buckets : kind === 'l' ? out.logs : out.ropes
+      target.push(it(x, z, 1, p.yaw + lx * 0.3, 0.02))
+    }
+    for (const [lx, lz] of [[-3.5, 1.8], [4.2, 14]]) {
+      const [x, z] = toWorld(lx, lz, p.x, p.z, p.yaw)
+      out.lanterns.push(it(x, z, 1, p.yaw, 0.05))
+    }
+    const mc = SITES.minersCamp
+    for (const [lx, lz, kind] of [[3.2, -1, 'k'], [-3.4, 3.4, 'l'], [3.4, 1.8, 'b']] as [number, number, string][]) {
+      const [x, z] = toWorld(lx, lz, mc.x, mc.z, mc.yaw)
+      ;(kind === 'k' ? out.buckets : kind === 'l' ? out.logs : out.barrels).push(it(x, z, 1, mc.yaw + lz, 0.02))
+    }
+    const [hx2, hz2] = toWorld(-4.2, -1.5, mc.x, mc.z, mc.yaw)
+    out.hitch.push(it(hx2, hz2, 1, mc.yaw + 1.2, 0.05))
+    const bs = SITES.blast
+    for (const [lx, lz] of [[-2.6, 2.4], [-3.3, 3.0], [2.6, 2.8]]) {
+      const [x, z] = toWorld(lx, lz, bs.x, bs.z, bs.yaw)
+      out.tnt.push(it(x, z, 1, bs.yaw + lx, 0.02))
+    }
+  }
+
+  // --- the sculptors' camp: blocks waiting to be carved, crates, buckets, rope ---------------------------
+  {
+    const c = SITES.sculptors
+    for (const [lx, lz, kind] of [[-6, 6, 'blk'], [-7.4, 7.2, 'blk'], [6.5, 6.5, 'blk'], [-2.5, 6.2, 'k'], [-2, 6.9, 'k'], [2.8, 6.6, 'r'], [9.5, 1, 'c'], [9.8, 2.2, 'c'], [-9.6, 2, 'b']] as [number, number, string][]) {
+      const [x, z] = toWorld(lx, lz, c.x, c.z, c.yaw)
+      const target = kind === 'blk' ? out.blocks : kind === 'k' ? out.buckets : kind === 'r' ? out.ropes : kind === 'c' ? out.crates : out.barrels
+      target.push(it(x, z, kind === 'blk' ? 0.9 : 1, c.yaw + lx * 0.2, 0.02))
+    }
+    for (const [lx, lz] of [[-10, 5], [10, 6]]) {
+      const [x, z] = toWorld(lx, lz, c.x, c.z, c.yaw)
+      out.lanterns.push(it(x, z, 1, c.yaw, 0.05))
+    }
+  }
+
+  // --- the ford: stones along the frozen trickle either side of the plank bridge ----------------------------
+  for (let k = 0; k < 14; k++) {
+    const s = CANYON_FORD_S + (k < 7 ? -1 : 1) * (6 + (k % 7) * 2.6 + R() * 1.2)
+    const p = canyonPoint(s)
+    const lat = (k % 2 ? 1 : -1) * (1.7 + R() * 0.8)
+    const x = p.x - p.dz * lat, z = p.z + p.dx * lat
+    if (!offPath(x, z, 0.5)) continue
+    out.boulders.push(it(x, z, 0.45 + R() * 0.5, R() * 6, 0.3))
+  }
+
+  // --- bighorn sheep: on the Mine Butte rim, the View Butte apron, the quarry terraces ---------------------
+  {
+    const addSheep = (x: number, z: number, yaw: number, s = 1) => out.sheep.push({ x, y: gh(x, z) - 0.05, z, yaw, s })
+    const mb = BUTTES[1]
+    for (const [aa, dd] of [[2.2, 0.55], [2.5, 0.72], [2.0, 0.82]]) {
+      const rr = butteRadius(mb, aa) * dd
+      const x = mb.x + Math.cos(aa) * rr, z = mb.z + Math.sin(aa) * rr
+      addSheep(x, z, facing(x, z, CLIFF[0], CLIFF[1]) + (dd - 0.7), 1.15)
+    }
+    const vb = BUTTES[0]
+    for (const [aa, dd] of [[0.4, 1.0], [0.6, 1.0], [0.25, 1.0]]) {
+      const rr = butteRadius(vb, aa) + vb.W + 4 + dd * 3 * aa
+      const x = vb.x + Math.cos(aa) * rr, z = vb.z + Math.sin(aa) * rr
+      addSheep(x, z, aa * 3, 1.1)
+    }
+    const q = SITES.quarry
+    for (const [lx, lz, top] of [[-8, -8, 3.0], [5, -12.5, 6.0]]) {
+      const [x, z] = toWorld(lx, lz, q.x, q.z, q.yaw)
+      out.sheep.push({ x, y: q.y + 0.15 + top, z, yaw: q.yaw + lx * 0.2, s: 1.1, ledge: true })
+    }
+  }
+
+  // --- round the monument: the generic scatter leaves 80 m about the cliff to the POI, which builds within ~55 m;
+  // the ring between gets its own dressing (never on the POI's footprint, the paths or the camps) ------------
+  {
+    const ringOk = (x: number, z: number) => {
+      const d = Math.hypot(x - CLIFF[0], z - CLIFF[1])
+      return d > 44 && d < 90 && inWedge(x, z, 2) && Math.hypot(x, z) < 546 && !inPoi(x, z, 3) && pathMask(x, z) < 0.2 &&
+        !kept(x, z, 2) && !onRamp(x, z, 4) && !onButte(x, z, 2) && inCanyon(x, z) < 0.05
+    }
+    const tall = (x: number, z: number) => ringOk(x, z) && slopeAt(x, z) < 20
+    scatterDisc(CLIFF[0], CLIFF[1], 90, 1270, 16, { ignoreBlocked: true, spacing: 12, filter: tall }).forEach((p) => {
+      const s = 0.75 + p.t * 0.4
+      out.pinesTall.push(it(p.x, p.z, s, p.u * TAU, 0.15))
+      C.push({ kind: 'cyl', x: p.x, y: p.y + 3, z: p.z, r: 0.5 * s + 0.1, hh: 3 })
+    })
+    scatterDisc(CLIFF[0], CLIFF[1], 90, 1271, 14, { ignoreBlocked: true, spacing: 8, filter: tall }).forEach((p) => {
+      out.pinesYoung.push(it(p.x, p.z, 0.75 + p.t * 0.5, p.u * TAU, 0.1))
+      C.push({ kind: 'cyl', x: p.x, y: p.y + 1.5, z: p.z, r: 0.55, hh: 1.5 })
+    })
+    scatterDisc(CLIFF[0], CLIFF[1], 90, 1272, 34, { ignoreBlocked: true, spacing: 5, filter: ringOk }).forEach((p) => {
+      const s = 0.5 + p.t * 1.3
+      out.boulders.push(it(p.x, p.z, s, p.u * 20, 0.25))
+      if (s > 1.45) bigBoulder(p.x, p.z, s)
+    })
+    scatterDisc(CLIFF[0], CLIFF[1], 90, 1273, 26, { ignoreBlocked: true, spacing: 5, filter: ringOk }).forEach((p) => out.junipers.push(it(p.x, p.z, 0.55 + p.t * 0.6, p.u * TAU, 0.1)))
+    scatterDisc(CLIFF[0], CLIFF[1], 90, 1274, 10, { ignoreBlocked: true, spacing: 10, filter: ringOk }).forEach((p) => out.slabs.push(it(p.x, p.z, 0.7 + p.t * 0.7, p.u * TAU, 0.2)))
+    scatterDisc(CLIFF[0], CLIFF[1], 90, 1275, 70, { ignoreBlocked: true, spacing: 2.6, filter: (x, z) => ringOk(x, z) && sageDrift(x, z) > 0.3 }).forEach((p) => out.sage.push(it(p.x, p.z, 0.8 + p.t * 0.7, p.u * TAU, 0.12)))
+    scatterDisc(CLIFF[0], CLIFF[1], 90, 1276, 150, { ignoreBlocked: true, spacing: 2.4, filter: ringOk }).forEach((p) => out.grass.push(it(p.x, p.z, 0.9 + p.t * 0.8, p.u * TAU, 0.08)))
+  }
+
+  // --- backdrop: ponderosa slopes, granite fins and domes on the crests, needles on the hills (no colliders) --
+  const lk = SITES.lookout
+  const awayFromLookout = (x: number, z: number, r: number) => Math.hypot(x - lk.x, z - lk.z) > r
+  scatterWedge(HOUR, 1260, 190, {
+    r0: 562, r1: 830, edge: 0.96, spacing: 9, ignoreBlocked: true,
+    density: (x, z) => 0.25 + 0.75 * (0.5 + 0.5 * noise(x * 0.01 + 2, z * 0.01 - 5)),
+    filter: (x, z) => slopeAt(x, z) < 34 && awayFromLookout(x, z, 20),
+  }).forEach((p) => out.farPines.push(it(p.x, p.z, 0.9 + p.t * 0.6, p.u * TAU, 0.2)))
+  scatterWedge(HOUR, 1261, 26, {
+    r0: 570, r1: 800, edge: 0.96, spacing: 26, ignoreBlocked: true,
+    filter: (x, z) => awayFromLookout(x, z, 22),
+  }).forEach((p, i) => {
+    const h = 20 + p.t * 26, w = 4 + p.u * 4
+    ;(i % 2 ? out.spiresB : out.spiresA).push({ x: p.x, y: p.y - 2, z: p.z, sx: w, sy: h, sz: w * 0.8, ry: p.t * TAU })
+  })
+  // the crests of the backdrop's granite ranges (where its ridged noise peaks)
+  const crest = (x: number, z: number) => ridged(x * 0.0062 + 3.3, z * 0.0062 - 7.1, 3)
+  scatterWedge(HOUR, 1262, 34, {
+    r0: 590, r1: 845, edge: 0.96, spacing: 22, ignoreBlocked: true,
+    density: (x, z) => smoothstep(0.5, 0.75, crest(x, z)),
+    filter: (x, z) => awayFromLookout(x, z, 24),
+  }).forEach((p) => {
+    const w = 12 + p.t * 12, h = 14 + p.u * 18
+    out.fins.push({ x: p.x, y: p.y - 2.2, z: p.z, sx: w, sy: h, sz: 4 + p.u * 3, ry: p.t * Math.PI + 0.3 * Math.sin(p.x) })
+  })
+  scatterWedge(HOUR, 1263, 18, {
+    r0: 600, r1: 850, edge: 0.96, spacing: 40, ignoreBlocked: true,
+    density: (x, z) => smoothstep(0.35, 0.65, crest(x, z)),
+    filter: (x, z) => awayFromLookout(x, z, 30),
+  }).forEach((p) => {
+    const rr = 12 + p.t * 12
+    out.domes.push({ x: p.x, y: p.y - 2.2, z: p.z, sx: rr, sy: rr * (0.6 + p.u * 0.35), sz: rr * (0.8 + p.t * 0.3), ry: p.u * TAU })
+  })
+  return out
+})()
+
+// ---------------------------------------------------------------------------------------------------------
+// Trails, yards and rail beds: one merged ground-hugging mesh with vertex colours
+
+export const TRAILS: [number, number][][] = (() => {
+  const q = SITES.quarry, c = SITES.sculptors, p = SITES.portal, mc = SITES.minersCamp
+  const [qx, qz] = toWorld(1.5, 16, q.x, q.z, q.yaw)
+  // along the outer bank of the wash from the path to the arch
+  const bank: [number, number][] = [[-1.5, FORD.z - 20]]
+  for (let s = CANYON_FORD_S - 24; s > 40; s -= 8) {
+    const pt = canyonPoint(s)
+    const off = canyonRim(s) + 3.2
+    bank.push([pt.x - pt.dz * off, pt.z + pt.dx * off])
+  }
+  {
+    const pa = canyonPoint(ARCH_S + 5), off = canyonRim(ARCH_S + 5) + 5
+    bank.push([pa.x - pa.dz * off, pa.z + pa.dx * off])
+  }
+  return [
+    // path → quarry
+    [[-2, -205], [-12, -207], [qx, qz]],
+    // POI west → round the west end of the massif → the View Butte ramp
+    [[-30, -318], [-58, -326], [-84, -346], [-91, -372], [-82, -398], [-60, -415], [RAMP.A[0] + 4, RAMP.A[1] + 8], [RAMP.A[0], RAMP.A[1]]],
+    // POI east → round the east end, past the miners' camp → mine yard
+    [[32, -316], [60, -326], [84, -348], [86, -372], [80, -394], [62, -410], toWorld(0, 26, p.x, p.z, p.yaw), toWorld(0, 3, p.x, p.z, p.yaw)],
+    // mine trail → miners' camp
+    [[85, -360], [mc.x + 3, mc.z]],
+    // path → wagon and prairie dogs
+    [[3, -146], [12, -142], [SITES.wagon.x - 3, SITES.wagon.z - 1]],
+    [[3, -150], [SITES.prairie.x - 6, SITES.prairie.z + 2]],
+    // the wash's outer bank → the arch
+    bank,
+    // sculptors' camp ← POI
+    [[-24, -305], [c.x + 6, c.z - 2]],
+    // picnic rock ← POI
+    [[26, -306], [SITES.picnic.x - 3, SITES.picnic.z]],
+  ]
+})()
+
+function colorize(g: THREE.BufferGeometry, hex: string, jitter = 0) {
+  const n = g.attributes.position.count
+  const c = new THREE.Color(hex)
+  const col = new Float32Array(n * 3)
+  for (let i = 0; i < n; i++) {
+    const k = 1 + (jitter ? (((i * 7919) % 13) / 13 - 0.5) * jitter : 0)
+    col[i * 3] = c.r * k
+    col[i * 3 + 1] = c.g * k
+    col[i * 3 + 2] = c.b * k
+  }
+  const out = g.index ? g.toNonIndexed() : g
+  if (out.attributes.uv) out.deleteAttribute('uv')
+  out.setAttribute('color', new THREE.BufferAttribute(g.index ? (() => {
+    const ni = new Float32Array(out.attributes.position.count * 3)
+    const idx = g.index!.array
+    for (let i = 0; i < idx.length; i++) ni.set(col.subarray(idx[i] * 3, idx[i] * 3 + 3), i * 3)
+    return ni
+  })() : col, 3))
+  return faceUp(out)
+}
+
+/**
+ * Turn every triangle of a ground decal to face up (a strip's winding follows the direction it was drawn in, so
+ * one running toward +z would face down and be culled). Non-indexed geometry; swaps two corners of each flipped
+ * triangle, positions and colours alike.
+ */
+function faceUp(g: THREE.BufferGeometry) {
+  const p = g.attributes.position.array as Float32Array
+  const c = g.attributes.color.array as Float32Array
+  for (let t = 0; t < p.length; t += 9) {
+    const ax = p[t + 3] - p[t], az = p[t + 5] - p[t + 2]
+    const bx = p[t + 6] - p[t], bz = p[t + 8] - p[t + 2]
+    if (az * bx - ax * bz >= 0) continue // normal y = az·bx − ax·bz
+    for (let k = 0; k < 3; k++) {
+      const u = p[t + 3 + k], v = c[t + 3 + k]
+      p[t + 3 + k] = p[t + 6 + k]
+      p[t + 6 + k] = u
+      c[t + 3 + k] = c[t + 6 + k]
+      c[t + 6 + k] = v
+    }
+  }
+  g.attributes.position.needsUpdate = true
+  g.deleteAttribute('normal')
+  return g
+}
+
+export function buildDecals() {
+  const parts: THREE.BufferGeometry[] = []
+  for (const t of TRAILS) parts.push(colorize(groundStrip(t, 2.4, { lift: 0.07, step: 3 }), '#dccbb8', 0.08))
+  const q = SITES.quarry, c = SITES.sculptors, p = SITES.portal, pr = SITES.prairie
+  parts.push(colorize(groundDisc(q.x + Math.sin(q.yaw) * 4, q.z + Math.cos(q.yaw) * 4, 15, { lift: 0.06, wobble: 0.25, seed: 3, seg: 30, rings: 4 }), '#cdbfb2', 0.1))
+  parts.push(colorize(groundDisc(c.x, c.z, 11, { lift: 0.06, wobble: 0.2, seed: 5, seg: 26, rings: 3 }), '#d8ccbe', 0.08))
+  const [my, mz] = toWorld(0, 14, p.x, p.z, p.yaw)
+  parts.push(colorize(groundDisc(my, mz, 13, { lift: 0.06, wobble: 0.3, seed: 7, seg: 26, rings: 4 }), '#a99482', 0.12))
+  parts.push(colorize(groundDisc(pr.x, pr.z, 10, { lift: 0.05, wobble: 0.35, seed: 9, seg: 24, rings: 3 }), '#c4a57e', 0.12))
+  parts.push(colorize(groundDisc(SITES.minersCamp.x, SITES.minersCamp.z, 6, { lift: 0.06, wobble: 0.3, seed: 11, seg: 20, rings: 2 }), '#d2c2ae', 0.1))
+  return mergeAll(parts)
+}
+
+/** Iron rails along the spur and the tramway (one merged mesh). */
+export function buildRails() {
+  const a = new Asm()
+  const lines: [number, number][][] = []
+  const q = SITES.quarry, c = SITES.sculptors
+  lines.push([toWorld(4, -2, q.x, q.z, q.yaw), toWorld(14, 12, q.x, q.z, q.yaw)])
+  const [bx, bz] = toWorld(14, 12, q.x, q.z, q.yaw)
+  const [ex, ez] = toWorld(6, 4, c.x, c.z, c.yaw)
+  lines.push([[bx, bz], [(bx + ex) / 2 + 6, (bz + ez) / 2], [ex, ez]])
+  lines.push([portalLocal(0, -1.5), portalLocal(0, 9), portalLocal(0.5, 18.5)])
+  for (const line of lines) {
+    for (let i = 0; i < line.length - 1; i++) {
+      const [ax, az] = line[i], [bx2, bz2] = line[i + 1]
+      const len = Math.hypot(bx2 - ax, bz2 - az)
+      const dx = (bx2 - ax) / len, dz = (bz2 - az) / len
+      const n = Math.max(1, Math.ceil(len / 2))
+      for (let k = 0; k < n; k++) {
+        const t0 = (k / n) * len, t1 = ((k + 1) / n) * len
+        for (const side of [-0.55, 0.55]) {
+          const x0 = ax + dx * t0 - dz * side, z0 = az + dz * t0 + dx * side
+          const x1 = ax + dx * t1 - dz * side, z1 = az + dz * t1 + dx * side
+          a.bar([x0, gh(x0, z0) + 0.16, z0], [x1, gh(x1, z1) + 0.16, z1], 0.08, 0.1, '#55555c')
+        }
+      }
+    }
+  }
+  return a.build().prop.solid!
+}
+
+function mergeAll(list: THREE.BufferGeometry[]) {
+  // all parts are non-indexed with position, normal and color
+  let n = 0
+  for (const g of list) n += g.attributes.position.count
+  const pos = new Float32Array(n * 3), nor = new Float32Array(n * 3), col = new Float32Array(n * 3)
+  let o = 0
+  for (const g of list) {
+    if (!g.attributes.normal) g.computeVertexNormals()
+    pos.set(g.attributes.position.array as Float32Array, o * 3)
+    nor.set(g.attributes.normal.array as Float32Array, o * 3)
+    col.set(g.attributes.color.array as Float32Array, o * 3)
+    o += g.attributes.position.count
+  }
+  const out = new THREE.BufferGeometry()
+  out.setAttribute('position', new THREE.BufferAttribute(pos, 3))
+  out.setAttribute('normal', new THREE.BufferAttribute(nor, 3))
+  out.setAttribute('color', new THREE.BufferAttribute(col, 3))
+  out.computeBoundingSphere()
+  return out
+}
+
+/** Frozen ponds toward the Glacier Lakelands (1 o'clock), with erratic boulders on their shores. */
+export const PONDS: [number, number, number][] = [
+  [...rp(318, 12.6), 7.5],
+  [...rp(452, 12.4), 9],
+  [...rp(262, 12.8), 5.5],
+]
+/** The frozen ponds and the frozen trickle down the floor of the wash (it drains into the first pond). */
+export function buildPonds() {
+  const parts = PONDS.map(([x, z, r], i) => colorize(groundDisc(x, z, r, { lift: 0.07, wobble: 0.3, seed: 20 + i, seg: 24, rings: 3 }), '#cfe4f2'))
+  const creek: [number, number][] = []
+  for (let s = 2; s < CANYON_LEN - 10; s += 3) {
+    const p = canyonPoint(s)
+    const w = 0.35 * Math.sin(s * 0.21) // a gentle meander within the floor
+    creek.push([p.x - p.dz * w, p.z + p.dx * w])
+  }
+  // the frozen trickle: pale blue ice, wider and narrower by turns (overlapping runs of different widths), with a
+  // glaze of clear ice down the middle of the wider runs
+  for (let i = 0, k = 0; i < creek.length - 2; i += 4, k++) {
+    const run = creek.slice(i, i + 6)
+    const w = 2.1 + 1.3 * (0.5 + 0.5 * Math.sin(k * 2.3 + 0.7))
+    parts.push(colorize(groundStrip(run, w, { lift: 0.15 + (k % 2) * 0.01, step: 2 }), '#b4cfe4', 0.08))
+    if (w > 2.8) parts.push(colorize(groundStrip(run, w * 0.35, { lift: 0.18, step: 2 }), '#e4f0f8', 0.05))
+  }
+  return mergeAll(parts)
+}
+
+/** Landmark colliders to world space. */
+export function worldCols(p: Placed, cols: LShape[]): Shape[] {
+  return cols.map((c) => {
+    const [x, z] = toWorld(c.x, c.z, p.x, p.z, p.yaw)
+    if (c.kind === 'box') return { kind: 'box', x, y: p.y + c.y, z, hx: c.hx, hy: c.hy, hz: c.hz, ry: (c.ry ?? 0) + p.yaw }
+    if (c.kind === 'ball') return { kind: 'ball', x, y: p.y + c.y, z, r: c.r }
+    return { kind: 'cyl', x, y: p.y + c.y, z, r: c.r, hh: c.hh }
+  })
+}
+
+export { D as DEG }
