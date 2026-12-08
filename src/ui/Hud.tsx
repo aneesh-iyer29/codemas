@@ -1,77 +1,16 @@
 import { useEffect } from 'react'
-import { backend } from '../lib/backend'
-import { setMuted, SOUND_ENABLED, startAudio } from '../lib/audio'
-import { formatCountdown, useClock } from '../lib/clock'
-import { currentDay, nextRelease, POIS } from '../lib/config'
+import { setMuted, startAudio } from '../lib/audio'
+import { POIS } from '../lib/config'
 import { useGame } from '../lib/store'
-import { CheckGlyph, PinGlyph, SpeakerGlyph } from './icons'
+import { CheckGlyph, PinGlyph } from './icons'
+import { closeMenu, Menu, useMenu } from './Menu'
 
 export function requestPlay() {
   const canvas = document.querySelector<HTMLCanvasElement>('#world canvas')
   startAudio(useGame.getState().muted)
+  // a focused HUD control would otherwise catch Space (jump) and Enter while playing
+  ;(document.activeElement as HTMLElement | null)?.blur?.()
   void canvas?.requestPointerLock()?.catch?.(() => {})
-}
-
-const chip = 'lg lg-thick lg-capsule'
-
-function TopBar() {
-  const date = useClock(1)
-  const profile = useGame((s) => s.profile)
-  const muted = useGame((s) => s.muted)
-  const toggleMute = useGame((s) => s.toggleMute)
-  const openModal = useGame((s) => s.openModal)
-  const setMode = useGame((s) => s.setMode)
-  const mode = useGame((s) => s.mode)
-  const solves = useGame((s) => s.solves)
-  const remoteCount = useGame((s) => s.remoteCount)
-  const day = currentDay(date)
-  const next = nextRelease(date)
-  const total = Object.values(solves).reduce((a, s) => a + s.score, 0)
-
-  useEffect(() => setMuted(muted), [muted])
-
-  return (
-    <div className="topbar">
-      <div className={`brand-chip ${chip}`}>
-        <span className="brand">Codemas</span>
-        <span className="sep" />
-        <span>{day ? `Day ${day} of 12` : 'Starts Dec 14'}</span>
-        {next && (
-          <>
-            <span className="sep" />
-            <span className="muted">
-              Day {next.day} in <span className="mono">{formatCountdown(next.at.getTime() - date.getTime())}</span>
-            </span>
-          </>
-        )}
-      </div>
-      <div className="top-actions">
-        <div className={`stat-chip ${chip}`} title="Your total score">
-          <span className="mono">{total.toLocaleString()}</span> points, {Object.keys(solves).length}/12 solved
-        </div>
-        <div className={`stat-chip ${chip}`} title="Other players here right now">
-          <span className="live-dot" /> {remoteCount + 1} online
-        </div>
-        <button className={`chip-btn ${chip}`} onClick={() => setMode(mode === 'map' ? 'play' : 'map')} aria-pressed={mode === 'map'}>
-          Map <kbd>M</kbd>
-        </button>
-        <button className={`chip-btn ${chip}`} onClick={() => openModal({ kind: 'leaderboard' })}>
-          Scores <kbd>L</kbd>
-        </button>
-        {SOUND_ENABLED && (
-          <button className={`chip-btn icon ${chip}`} onClick={toggleMute} aria-label={muted ? 'Unmute sound' : 'Mute sound'} aria-pressed={!muted}>
-            <SpeakerGlyph muted={muted} />
-          </button>
-        )}
-        {profile && (
-          <button className={`chip-btn ${chip}`} onClick={() => openModal({ kind: 'profile' })} aria-label="Edit profile">
-            <span className="coat-dot" style={{ background: profile.avatar.coat }} />
-            {profile.username}
-          </button>
-        )}
-      </div>
-    </div>
-  )
 }
 
 function MapPanel() {
@@ -133,11 +72,32 @@ export function Hud() {
   const modal = useGame((s) => s.modal)
   const locked = useGame((s) => s.locked)
   const prompt = useGame((s) => s.prompt)
+  const muted = useGame((s) => s.muted)
+  const menuOpen = useMenu((s) => s.open)
+
+  useEffect(() => setMuted(muted), [muted])
+  // anything that takes over the screen closes the menu
+  useEffect(() => {
+    if (locked || modal || mode === 'cinematic') closeMenu()
+  }, [locked, modal, mode])
+  useEffect(() => closeMenu, [])
+
+  const free = mode === 'play' && !locked && !modal
 
   return (
     <>
       <div className={`hud mode-${mode}`}>
-        <TopBar />
+        {free && (
+          <div
+            className="play-surface"
+            aria-hidden
+            onPointerDown={(e) => {
+              if (e.button !== 0) return
+              if (useMenu.getState().open) closeMenu()
+              else requestPlay()
+            }}
+          />
+        )}
         {mode === 'play' && locked && !modal && <div className="crosshair" />}
         {mode === 'play' && prompt && !modal && (
           <div className="prompt lg lg-thick lg-sheen lg-lens lg-capsule">
@@ -145,15 +105,9 @@ export function Hud() {
             <span>{prompt.label}</span>
           </div>
         )}
-        {mode === 'play' && !locked && !modal && (
-          <button className="resume lg lg-thick lg-sheen lg-lens" onClick={requestPlay}>
-            <span className="resume-title">Click to explore</span>
-            <span className="resume-sub">
-              <kbd>W</kbd>
-              <kbd>A</kbd>
-              <kbd>S</kbd>
-              <kbd>D</kbd> move, mouse to look, <kbd>E</kbd> to interact
-            </span>
+        {free && !menuOpen && (
+          <button type="button" className="play-hint lg lg-thick lg-sheen lg-lens lg-capsule" onClick={requestPlay}>
+            Click to play
           </button>
         )}
         {mode === 'map' && <MapPanel />}
@@ -162,11 +116,7 @@ export function Hud() {
             {recovering ? `The Day ${recovering.day} gift comes home` : 'A new branch grows toward the star'}
           </div>
         )}
-        {backend.mode === 'local' && (
-          <div className={`demo-badge ${chip}`} title="Progress is saved in this browser only.">
-            Local test mode
-          </div>
-        )}
+        <Menu />
       </div>
       <Toasts />
     </>

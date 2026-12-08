@@ -324,7 +324,7 @@ function BoardModal() {
             <dt><kbd>E</kbd></dt><dd>Open, read, use</dd>
             <dt><kbd>M</kbd></dt><dd>Map</dd>
             <dt><kbd>L</kbd></dt><dd>Leaderboard</dd>
-            <dt><kbd>Esc</kbd></dt><dd>Free the mouse</dd>
+            <dt><kbd>Esc</kbd></dt><dd>Free the mouse, then open the menu</dd>
           </dl>
           <a className="btn" href={REFERENCE_PDF} target="_blank" rel="noreferrer">
             <DocGlyph /> Open the reference sheet
