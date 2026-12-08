@@ -132,8 +132,9 @@ button returns with it).
 
 ### Scoring
 
-`codemas_score()` in the migration is the single place the formula lives: a solve is worth 1000 points at the
-noon release and 1 point less for every 3 minutes after it, never below 0 (so nothing after 50 hours).
+`codemas_score()` in the migration is the single place the formula lives: a solve is worth 1000 points, plus
+a speed bonus of 1500 at the noon release that drops 1 point a minute and runs out after 25 hours (so up to 2500
+on the first day, and 1000 for any later solve).
 `scoreFor()` in `src/lib/backend.ts` mirrors it for the local demo and for the "worth N points now" line in the
 question window. Scores are calculated from timestamps, never stored, so changing the function recalculates the
 whole leaderboard.

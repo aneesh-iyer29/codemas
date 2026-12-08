@@ -122,13 +122,14 @@ alter table public.finds enable row level security;
 create policy "read own finds" on public.finds for select using (auth.uid() = user_id);
 
 -- ---------------------------------------------------------------------------
--- Scoring: a solve is worth 1000 points at the noon release and 1 point less for every 3 minutes after it,
--- never below 0 (so nothing 50 hours after release). Change only this function and every score on the
--- leaderboard is recalculated, because scores are derived from timestamps, never stored.
+-- Scoring: a solve is worth 1000 points, plus a speed bonus of 1500 at the noon release that drops 1 point a
+-- minute and runs out after 25 hours (so up to 2500 on the first day, 1000 after that). Change only this
+-- function and every score on the leaderboard is recalculated, because scores are derived from timestamps,
+-- never stored.
 -- ---------------------------------------------------------------------------
 create or replace function public.codemas_score(release_at timestamptz, solved_at timestamptz) returns int
 language sql immutable as $$
-  select greatest(0, 1000 - floor(greatest(0, extract(epoch from (solved_at - release_at))) / 180)::int)
+  select 1000 + greatest(0, 1500 - floor(greatest(0, extract(epoch from (solved_at - release_at))) / 60)::int)
 $$;
 
 -- ---------------------------------------------------------------------------

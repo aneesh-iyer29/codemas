@@ -10,14 +10,19 @@ import { DEFAULT_AVATAR } from './types'
 const SUPABASE_URL = import.meta.env.VITE_SUPABASE_URL as string | undefined
 const SUPABASE_ANON_KEY = import.meta.env.VITE_SUPABASE_ANON_KEY as string | undefined
 
+/** Every solve earns the base; solving early adds a bonus that starts at BONUS_POINTS and drops 1 point a minute. */
+export const BASE_POINTS = 1000
+export const BONUS_POINTS = 1500
+
 /**
- * 1000 points at release, 1 less for every 3 minutes after it, never below 0. The same formula as codemas_score()
- * in the migration, which is what really scores a solve; this one runs the local demo and shows what a solve is
- * worth right now.
+ * 1000 points for a solve, plus a speed bonus of 1500 at the noon release that drops 1 point a minute and runs
+ * out after 25 hours: up to 2500 on the first day, 1000 after that. The same formula as codemas_score() in the
+ * migration, which is what really scores a solve; this one runs the local demo and shows what a solve is worth
+ * right now.
  */
 export function scoreFor(release: Date, solved: Date): number {
-  const ms = Math.max(0, solved.getTime() - release.getTime())
-  return Math.max(0, 1000 - Math.floor(ms / 180_000))
+  const minutes = Math.floor(Math.max(0, solved.getTime() - release.getTime()) / 60_000)
+  return BASE_POINTS + Math.max(0, BONUS_POINTS - minutes)
 }
 
 function friendlyError(e: { message?: string; code?: string } | null): Error {
@@ -307,10 +312,11 @@ function localBackend(): Backend {
         early,
       })
       const rows: LeaderRow[] = [
-        fake('frostbyte', '#3b6fb6', [987, 962, 915], 3, [1, 2]),
-        fake('vigenere_vibes', '#7a4fb0', [971, 884], 1, [3]),
-        fake('patristocrat', '#2f8f6f', [920, 0, 851], 0, []),
-        fake('mistletoe_hill', '#d0743c', [806], 0, []),
+        // solved 13, 38 and 55 minutes after release; 29 and 21; 80, a day late and 149; 194
+        fake('frostbyte', '#3b6fb6', [2487, 2462, 2445], 3, [1, 3]),
+        fake('vigenere_vibes', '#7a4fb0', [2471, 2479], 2, [2]),
+        fake('patristocrat', '#2f8f6f', [2420, 1000, 2351], 0, []),
+        fake('mistletoe_hill', '#d0743c', [2306], 0, []),
       ]
       if (prof) {
         rows.push({
