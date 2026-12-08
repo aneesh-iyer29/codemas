@@ -1,11 +1,12 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef } from 'react'
 import { create } from 'zustand'
 import { backend } from '../lib/backend'
 import { SOUND_ENABLED, startAudio } from '../lib/audio'
 import { formatCountdown, useClock } from '../lib/clock'
 import { currentDay, DAY_COUNT, nextRelease, REFERENCE_PDF } from '../lib/config'
 import { useGame } from '../lib/store'
-import { CheckGlyph, DocGlyph, HelpGlyph, MapGlyph, MenuGlyph, SignOutGlyph, SpeakerGlyph, TrophyGlyph } from './icons'
+import { CheckGlyph, ChevronGlyph, DocGlyph, HelpGlyph, MapGlyph, SignOutGlyph, SpeakerGlyph, TrophyGlyph } from './icons'
+import { usePresence } from './presence'
 
 /**
  * The one control on screen while playing: a glass capsule at the top right that opens an anchored glass panel
@@ -53,8 +54,6 @@ export function requestPlay() {
   void canvas?.requestPointerLock()?.catch?.(() => {})
 }
 
-const reducedMotion = () => typeof matchMedia !== 'undefined' && matchMedia('(prefers-reduced-motion: reduce)').matches
-
 /** Eats the click that ends a press, so the press that closed the menu doesn't also act on what's under it. */
 function swallowNextClick() {
   const stop = (e: Event) => {
@@ -75,7 +74,8 @@ type Item = {
   label: string
   icon: React.ReactNode
   shortcut?: string
-  detail?: string
+  /** A second line under the label, in secondary text (the username under "Your codebuster"). */
+  sub?: string
   checked?: boolean
   href?: string
   run?: () => void
@@ -94,7 +94,8 @@ function MenuStatus() {
       <div className="menu-next">
         {next ? `Day ${next.day} unwraps in ${formatCountdown(next.at.getTime() - date.getTime())}` : 'All twelve days are out'}
       </div>
-      <dl className="menu-stats">
+      {/* plain info rows, the way a macOS menu shows status: nothing here looks pressable */}
+      <dl className="menu-info">
         <div>
           <dt>Points</dt>
           <dd>{total.toLocaleString()}</dd>
@@ -102,7 +103,7 @@ function MenuStatus() {
         <div>
           <dt>Solved</dt>
           <dd>
-            {Object.keys(solves).length}/{DAY_COUNT}
+            {Object.keys(solves).length} of {DAY_COUNT}
           </dd>
         </div>
         <div>
@@ -124,14 +125,8 @@ export function Menu() {
   const panelRef = useRef<HTMLDivElement>(null)
   const listRef = useRef<HTMLDivElement>(null)
 
-  // stay mounted for the closing animation
-  const [rendered, setRendered] = useState(open)
-  if (open && !rendered) setRendered(true)
-  useEffect(() => {
-    if (open) return
-    const t = setTimeout(() => setRendered(false), reducedMotion() ? 0 : 160)
-    return () => clearTimeout(t)
-  }, [open])
+  // stays mounted for the closing animation
+  const rendered = usePresence(open, 160)
 
   const items = (): HTMLElement[] => [...(listRef.current?.querySelectorAll<HTMLElement>('[role^="menuitem"]') ?? [])]
 
@@ -197,7 +192,7 @@ export function Menu() {
       id: 'profile',
       label: 'Your codebuster',
       icon: <span className="coat-dot" style={{ background: profile.avatar.coat }} />,
-      detail: profile.username,
+      sub: profile.username,
       run: () => st().openModal({ kind: 'profile' }),
     },
     ...(SOUND_ENABLED ? [{ id: 'sound', label: 'Sound', icon: <SpeakerGlyph size={16} muted={muted} />, checked: !muted, run: () => st().toggleMute() }] : []),
@@ -215,7 +210,11 @@ export function Menu() {
   const onListKey = (e: React.KeyboardEvent) => {
     const all = items()
     const at = all.indexOf(document.activeElement as HTMLElement)
-    const go = (i: number) => all[(i + all.length) % all.length]?.focus({ preventScroll: true })
+    const go = (i: number) => {
+      const row = all[(i + all.length) % all.length]
+      row?.focus({ preventScroll: true })
+      row?.scrollIntoView({ block: 'nearest' }) // a short window scrolls the menu
+    }
     switch (e.key) {
       case 'ArrowDown':
         go(at < 0 ? 0 : at + 1)
@@ -254,7 +253,7 @@ export function Menu() {
         aria-haspopup="menu"
         aria-expanded={open}
         aria-controls={open ? 'game-menu' : undefined}
-        // a press doesn't leave focus parked on the button, where Space and the arrows would reopen the menu
+        // a press doesn't leave focus parked on the button, where Space (jump) would reopen the menu
         onMouseDown={(e) => e.preventDefault()}
         onClick={(e) => {
           if (open) return closeMenu()
@@ -273,7 +272,7 @@ export function Menu() {
         }}
       >
         <span className="coat-dot" style={{ background: profile.avatar.coat }} />
-        <MenuGlyph size={18} />
+        <ChevronGlyph size={14} className="chev" />
       </button>
       {rendered && (
         <div
@@ -287,83 +286,74 @@ export function Menu() {
             if (!panelRef.current?.contains(document.activeElement)) listRef.current?.focus({ preventScroll: true })
           }}
         >
-          <MenuStatus />
-          <div className="menu-sep" role="presentation" />
-          <div
-            ref={listRef}
-            id="game-menu"
-            role="menu"
-            aria-label="Menu"
-            aria-describedby="menu-status"
-            tabIndex={-1}
-            className="menu-list"
-            onKeyDown={onListKey}
-            onPointerLeave={() => {
-              // the pointer leaving unhighlights the row; a closing panel (it stops taking the pointer) keeps its hands off focus
-              if (useMenu.getState().open && panelRef.current?.contains(document.activeElement)) listRef.current?.focus({ preventScroll: true })
-            }}
-          >
-            {list.map((item, i) =>
-              item === 'sep' ? (
-                <div key={`sep-${i}`} className="menu-sep" role="separator" />
-              ) : (
-                <MenuRow key={item.id} item={item} onChoose={choose} />
-              ),
-            )}
+          {/* the glass stays put and this scrolls inside it (in a short window), so the sheen and the rim keep to its edges */}
+          <div className="menu-scroll">
+            <MenuStatus />
+            <div className="menu-sep" role="presentation" />
+            <div
+              ref={listRef}
+              id="game-menu"
+              role="menu"
+              aria-label="Menu"
+              aria-describedby="menu-status"
+              tabIndex={-1}
+              className="menu-list"
+              onKeyDown={onListKey}
+              onPointerLeave={() => {
+                // the pointer leaving unhighlights the row; a closing panel (it stops taking the pointer) keeps its hands off focus
+                if (useMenu.getState().open && panelRef.current?.contains(document.activeElement)) listRef.current?.focus({ preventScroll: true })
+              }}
+            >
+              {list.map((item, i) =>
+                item === 'sep' ? (
+                  <div key={`sep-${i}`} className="menu-sep" role="separator" />
+                ) : (
+                  <MenuRow key={item.id} item={item} onChoose={choose} />
+                ),
+              )}
+            </div>
+            <div className="menu-sep" role="presentation" />
+            {/* the keys in the menu's own shortcut style: plain text, in a column of their own so the actions line up */}
+            <ul className="menu-keys" aria-label="Controls">
+              {KEYS.map(([keys, action]) => (
+                <li key={keys}>
+                  <span className="keys">{keys}</span>
+                  {action}
+                </li>
+              ))}
+            </ul>
+            {backend.mode === 'local' && <p className="menu-note">Local test mode: progress is saved in this browser only.</p>}
           </div>
-          <div className="menu-sep" role="presentation" />
-          <ul className="menu-keys" aria-label="Controls">
-            <li>
-              <kbd>W</kbd>
-              <kbd>A</kbd>
-              <kbd>S</kbd>
-              <kbd>D</kbd>
-              <span>Walk</span>
-            </li>
-            <li>
-              <kbd>E</kbd>
-              <span>Interact</span>
-            </li>
-            <li>
-              <kbd>Shift</kbd>
-              <span>Run</span>
-            </li>
-            <li>
-              <kbd>Space</kbd>
-              <span>Jump</span>
-            </li>
-          </ul>
-          {backend.mode === 'local' && <p className="menu-note">Local test mode: progress is saved in this browser only.</p>}
         </div>
       )}
     </>
   )
 }
 
+const KEYS = [
+  ['WASD', 'Walk'],
+  ['Shift', 'Run'],
+  ['Space', 'Jump'],
+  ['E', 'Interact'],
+] as const
+
 function MenuRow({ item, onChoose }: { item: Item; onChoose: (item: Item) => void }) {
   const hover = (e: React.PointerEvent<HTMLElement>) => {
     if (document.activeElement !== e.currentTarget) e.currentTarget.focus({ preventScroll: true })
   }
-  const trailing = item.checked || item.detail || item.shortcut || item.href
+  const shortcut = item.shortcut ?? (item.href ? '↗' : null)
   const body = (
     <>
-      <span className="icon">{item.icon}</span>
-      <span className="label">{item.label}</span>
+      {/* a checked row shows its checkmark up front, in the icon's place, as a macOS pull-down menu does */}
+      <span className="icon">{item.checked ? <CheckGlyph size={14} strokeWidth={2.25} /> : item.icon}</span>
+      <span className="label">
+        {item.label}
+        {item.sub && <span className="sub">{item.sub}</span>}
+      </span>
       {item.href && <span className="sr-only"> (opens in a new tab)</span>}
-      {trailing && (
-        <span className="trail">
-          {item.checked && <CheckGlyph size={14} className="check" />}
-          {item.detail && <span className="detail">{item.detail}</span>}
-          {item.shortcut && (
-            <span className="shortcut" aria-hidden>
-              {item.shortcut}
-            </span>
-          )}
-          {item.href && (
-            <span className="shortcut" aria-hidden>
-              ↗
-            </span>
-          )}
+      {shortcut && (
+        <span className="shortcut" aria-hidden>
+          {shortcut}
         </span>
       )}
     </>

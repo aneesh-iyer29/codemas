@@ -4,6 +4,7 @@ import { POIS } from '../lib/config'
 import { useGame, type Toast } from '../lib/store'
 import { CheckGlyph, CloseGlyph, PinGlyph } from './icons'
 import { closeMenu, Menu, requestPlay, useMenu } from './Menu'
+import { usePresence } from './presence'
 
 /** Back to the world from the map, the way M does it: the mouse is captured again. */
 function leaveMap() {
@@ -11,42 +12,51 @@ function leaveMap() {
   requestPlay()
 }
 
-function MapPanel() {
+/** The map's side panel. It shares the menu's anchor under the button, so the two trade places without a jump. */
+function MapPanel({ closing }: { closing: boolean }) {
   const visited = useGame((s) => s.visited)
   const questions = useGame((s) => s.questions)
   const finds = useGame((s) => s.finds)
   const found = POIS.filter((p) => visited.includes(p.id)).length
   return (
-    <aside className="map-panel lg lg-thick lg-sheen lg-lens lg-panel" aria-labelledby="map-title">
-      <header className="map-head">
-        <div>
-          <h2 id="map-title">Map</h2>
-          <p className="map-count">
-            {found} of {POIS.length} sites found
-          </p>
-        </div>
-        <button type="button" className="close-btn" onClick={leaveMap} aria-label="Close the map">
-          <CloseGlyph size={16} />
-        </button>
-      </header>
-      <ul>
-        {[...POIS, { id: 'spawn', hour: 6, name: 'Spawn', built: true, blurb: '' }]
-          .sort((a, b) => a.hour - b.hour)
-          .map((p) => {
-            const known = p.id === 'spawn' || visited.includes(p.id)
-            const q = questions.find((x) => x.hide.poi === p.id && finds.includes(x.day))
-            return (
-              <li key={p.id} className={known ? 'known' : ''}>
-                <span className="hour">{p.hour}:00</span>
-                <span className="name">{known ? p.name : '???'}</span>
-                {q && known && <span className="tag">Day {q.day} found here</span>}
-              </li>
-            )
-          })}
-      </ul>
-      <p className="map-foot">
-        Walk into a site to reveal it. Press <kbd>M</kbd> to go back.
-      </p>
+    <aside
+      className="map-panel lg lg-thick lg-sheen lg-lens lg-panel"
+      aria-labelledby="map-title"
+      data-state={closing ? 'closed' : 'open'}
+      inert={closing}
+    >
+      {/* the glass stays put and this scrolls inside it (in a short window), so the sheen and the rim keep to its edges */}
+      <div className="map-scroll">
+        <header className="map-head">
+          <div>
+            <h2 id="map-title">Map</h2>
+            <p className="map-count">
+              {found} of {POIS.length} sites found
+            </p>
+          </div>
+          <button type="button" className="close-btn" onClick={leaveMap} aria-label="Close the map">
+            <CloseGlyph size={16} />
+          </button>
+        </header>
+        <ul>
+          {[...POIS, { id: 'spawn', hour: 6, name: 'Spawn', built: true, blurb: '' }]
+            .sort((a, b) => a.hour - b.hour)
+            .map((p) => {
+              const known = p.id === 'spawn' || visited.includes(p.id)
+              const q = questions.find((x) => x.hide.poi === p.id && finds.includes(x.day))
+              return (
+                <li key={p.id} className={known ? 'known' : ''}>
+                  <span className="hour">{p.hour}:00</span>
+                  <span className="name">{known ? p.name : '???'}</span>
+                  {q && known && <span className="tag">Day {q.day} found here</span>}
+                </li>
+              )
+            })}
+        </ul>
+        <p className="map-foot">
+          Walk into a site to reveal it. Press <kbd>M</kbd> to go back.
+        </p>
+      </div>
     </aside>
   )
 }
@@ -99,6 +109,9 @@ export function Hud() {
   useEffect(() => closeMenu, [])
 
   const free = mode === 'play' && !locked && !modal
+  // the menu opens in the same corner, so the map panel steps aside while it's open; both animate out
+  const mapShown = mode === 'map' && !menuOpen
+  const mapRendered = usePresence(mapShown, 140)
 
   return (
     <>
@@ -129,8 +142,7 @@ export function Hud() {
             Click to play
           </button>
         )}
-        {/* the menu opens in the same corner, so the map panel steps aside while it's open */}
-        {mode === 'map' && !menuOpen && <MapPanel />}
+        {mapRendered && <MapPanel closing={!mapShown} />}
         {mode === 'cinematic' && (
           <p className="cinematic-caption display" key={recovering ? 'r' : 'g'}>
             {recovering ? `The Day ${recovering.day} gift comes home` : 'A new branch grows toward the star'}

@@ -18,8 +18,6 @@
      a lit rim, and a soft shadow scaled to the surface. */
   --lg-tint: rgb(255 255 255 / 0.62);
   --lg-tint-thick: rgb(255 255 255 / 0.78);
-  --lg-tint-clear: rgb(255 255 255 / 0.34);
-  --lg-tint-chrome: rgb(255 255 255 / 0.26);
   --lg-rim: rgb(255 255 255 / 0.85);
   --lg-rim-soft: rgb(255 255 255 / 0.45);
   --lg-edge: rgb(0 0 0 / 0.08);
@@ -81,11 +79,16 @@ p { text-wrap: pretty; }
 .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 .fine { font-size: 12.5px; color: var(--text-2); margin: 14px 0 0; }
 .error { color: var(--danger); font-size: 13px; margin: 6px 0 0; }
-:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+/* in the deeper button blue: the system blue drops under 3:1 on glass over the dark scenery */
+:focus-visible { outline: 2px solid var(--accent-strong); outline-offset: 3px; }
 ::selection { background: var(--accent-soft); }
 * { scrollbar-width: thin; scrollbar-color: rgb(0 0 0 / 0.22) transparent; }
 
 /* ---------- Liquid Glass ---------- */
+
+/* A press or hover fill laid over the glass as an image, so the tint (or the solid fallback) stays underneath. Registered,
+   so it can fade like the site's control fills. */
+@property --lg-press { syntax: '<color>'; inherits: false; initial-value: rgb(0 0 0 / 0); }
 
 /* Base glass. It isolates, so the sheen can sit between the tint and the content. */
 .lg {
@@ -101,19 +104,10 @@ p { text-wrap: pretty; }
     var(--lg-shadow-sm);
 }
 .lg-thick { background: var(--lg-tint-thick); }
-.lg-clear { background: var(--lg-tint-clear); --lg-blur: 20px; }
-/* Thin system glass that mostly refracts what is behind it, with a brighter rim. */
-.lg-chrome {
-  background: var(--lg-tint-chrome);
-  --lg-blur: 22px;
-  --lg-saturate: 190%;
-  box-shadow:
-    inset 0 1px 0 rgb(255 255 255 / 0.55),
-    inset 0 0 0 0.5px rgb(255 255 255 / 0.28),
-    inset 0 -1px 0 rgb(255 255 255 / 0.12),
-    0 10px 30px rgb(0 0 0 / 0.22),
-    0 1px 2px rgb(0 0 0 / 0.1);
-}
+/* HUD capsules darken a touch on hover and while open, as the site's .lg-control does */
+.menu-button, .play-hint { background-image: linear-gradient(var(--lg-press), var(--lg-press)); }
+.menu-button:hover, .play-hint:hover { --lg-press: var(--fill); }
+.menu-button[aria-expanded='true'] { --lg-press: var(--fill-2); }
 /* Specular sheen: a soft highlight sweeping from the top-left corner, above the tint, below the content. */
 .lg-sheen::before {
   content: '';
@@ -152,10 +146,6 @@ p { text-wrap: pretty; }
     0 0 0 0.5px var(--lg-edge),
     var(--lg-shadow-focus);
 }
-/* Interactive glass: rows and capsule buttons fill on hover, press in a touch. */
-.lg-control { border-radius: var(--r-control); color: var(--text); transition: background-color 120ms ease-out, transform 100ms ease-out; }
-.lg-control:hover { background: var(--fill); }
-.lg-control:active { background: var(--fill-2); transform: scale(0.97); }
 
 /* ---------- controls ---------- */
 .btn {
@@ -223,71 +213,70 @@ kbd, .key {
 
 .menu-button {
   position: absolute; top: 16px; right: 16px; z-index: 2;
-  display: inline-flex; align-items: center; gap: 7px; height: 36px; padding: 0 10px 0 12px;
+  display: inline-flex; align-items: center; gap: 6px; height: 36px; padding: 0 10px 0 12px;
   border: 0; cursor: pointer; color: var(--text);
-  transition: background-color 140ms ease-out, transform 120ms ease-out, opacity 0.4s ease, visibility 0s;
+  transition: --lg-press 120ms ease-out, transform 120ms ease-out, opacity 0.4s ease, visibility 0s;
 }
-.menu-button:hover, .menu-button[aria-expanded='true'] { background: rgb(255 255 255 / 0.9); }
 .menu-button:active { transform: scale(0.95); }
+/* the chevron says it opens a menu, and turns over while it's open */
+.menu-button .chev { color: var(--text-2); transition: transform 240ms var(--ease-panel); }
+.menu-button[aria-expanded='true'] .chev { transform: rotate(180deg); }
 /* Gone, not just transparent, while the cinematic plays: nothing to click or tab to. */
 .hud.mode-cinematic .menu-button { opacity: 0; visibility: hidden; transition: opacity 0.4s ease, visibility 0s 0.4s; }
-/* The only controls drawn straight over the world get a two-tone ring: white reads on the evening sky, the dark
-   halo on bright snow. */
+/* The only controls drawn straight over the world get a ring of their own: blue between two white bands, which reads
+   on the evening sky and on bright snow alike. */
 .menu-button:focus-visible, .play-hint:focus-visible {
-  outline: 2px solid #fff; outline-offset: 2px;
-  box-shadow: inset 0 1px 0 var(--lg-rim), inset 0 0 0 0.5px var(--lg-rim-soft), inset 0 -1px 0 var(--lg-edge), 0 0 0 5px rgb(0 0 0 / 0.72), var(--lg-shadow-sm);
+  outline: 2px solid var(--accent-strong); outline-offset: 2px;
+  box-shadow:
+    inset 0 1px 0 var(--lg-rim), inset 0 0 0 0.5px var(--lg-rim-soft), inset 0 -1px 0 var(--lg-edge),
+    0 0 0 2px #fff, 0 0 0 5px rgb(255 255 255 / 0.85), var(--lg-shadow-sm);
 }
 .coat-dot {
   flex: none; width: 14px; height: 14px; border-radius: 50%;
   box-shadow: inset 0 0 0 0.5px rgb(0 0 0 / 0.22), inset 0 1px 1px rgb(255 255 255 / 0.4);
 }
 
-/* The menu: the site's .os-menu metrics (12px panel corners, 5px padding, 13px rows), with the day's status on top. */
+/* The menu: the site's .os-menu metrics (12px panel corners, 5px padding, 13px rows), with the day's status on top.
+   It and the map panel share one anchor under the button (8px below it), so they trade places without a jump. */
 .menu-panel {
-  position: absolute; top: 60px; right: 16px; z-index: 3; width: 280px; padding: 5px;
-  max-height: calc(100dvh - 76px); overflow: auto; overscroll-behavior: contain;
+  position: absolute; top: 60px; right: 16px; z-index: 3; width: 280px; overflow: hidden;
   border-radius: var(--r-menu); color: var(--text); font-size: 13px; transform-origin: top right;
-  animation: menu-grow 300ms var(--ease-panel) backwards, fade 120ms ease-out backwards;
+  animation: panel-grow 300ms var(--ease-panel) backwards, fade 120ms ease-out backwards;
 }
-.menu-panel[data-state='closed'] { animation: menu-shrink 150ms cubic-bezier(0.4, 0, 1, 1) forwards; pointer-events: none; }
-@keyframes menu-grow { from { transform: translateY(-6px) scale(0.96); } }
-@keyframes menu-shrink { to { opacity: 0; transform: translateY(-4px) scale(0.98); } }
-.menu-status { padding: 8px 10px 9px; }
+.menu-panel[data-state='closed'] { animation: panel-shrink 150ms cubic-bezier(0.4, 0, 1, 1) forwards; pointer-events: none; }
+.menu-scroll { max-height: calc(100dvh - 76px); overflow: auto; overscroll-behavior: contain; padding: 5px; }
+@keyframes panel-grow { from { transform: translateY(-6px) scale(0.96); } }
+@keyframes panel-shrink { to { opacity: 0; transform: translateY(-4px) scale(0.98); } }
+.menu-status { padding: 8px 10px 4px; }
 .menu-day { font: 600 15px/1.3 var(--font); letter-spacing: -0.01em; }
 .menu-next { margin-top: 1px; font-size: 12px; color: var(--text-2); font-variant-numeric: tabular-nums; }
-.menu-stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; margin: 11px 0 0; }
-.menu-stats > div { display: flex; flex-direction: column-reverse; gap: 1px; padding: 6px 10px 8px; border-radius: 8px; background: var(--fill); }
-.menu-stats dt { font-size: 11px; color: var(--text-2); }
-/* big numbers the site's way: SF Display, light, tight, tabular */
-.menu-stats dd { margin: 0; font: 300 22px/1.15 var(--font-display); letter-spacing: -0.03em; font-variant-numeric: tabular-nums; color: var(--text); }
+/* the score as plain info rows: the label on the left, the value lined up on the right with the shortcuts below */
+.menu-info { margin: 8px 0 0; }
+.menu-info > div { display: flex; justify-content: space-between; gap: 24px; padding: 2px 0; line-height: 1.45; }
+.menu-info dt { color: var(--text-2); }
+.menu-info dd { margin: 0; font-variant-numeric: tabular-nums; }
 .menu-list { outline: none; }
 .menu-sep { height: 1px; margin: 5px 10px; background: var(--separator); }
 .menu-item {
-  display: flex; align-items: center; gap: 8px; width: 100%; padding: 4px 10px;
+  display: flex; align-items: center; width: 100%; padding: 4px 10px;
   border: 0; border-radius: 7px; background: transparent; color: var(--text);
-  font: 400 13px/1.45 var(--font); text-align: left; text-decoration: none; cursor: default;
-  /* transparent, so forced-colors mode can paint it */
-  outline: 2px solid transparent; outline-offset: -2px;
+  font: 400 13px/1.45 var(--font); text-align: left; text-decoration: none; cursor: default; outline: none;
 }
-.menu-item:focus-visible { outline: 2px solid transparent; outline-offset: -2px; }
 /* the highlighted row (hover or keyboard), as on the site: accent fill, white text */
 .menu-item:focus { background: var(--accent-strong); color: #fff; }
-.menu-item .icon { flex: none; width: 16px; display: inline-grid; place-items: center; color: rgb(0 0 0 / 0.72); }
+.menu-item .icon { flex: none; width: 16px; margin-right: 8px; display: inline-grid; place-items: center; color: rgb(0 0 0 / 0.72); }
 .menu-item:focus .icon { color: inherit; }
-.menu-item .label { flex: none; white-space: nowrap; }
-.menu-item .trail { flex: 1 1 auto; min-width: 0; display: flex; align-items: center; justify-content: flex-end; gap: 6px; margin-left: 24px; }
-.menu-item .detail { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-2); }
-.menu-item .shortcut { flex: none; letter-spacing: 0.04em; color: var(--text-2); }
+.menu-item .label { flex: 1 1 auto; min-width: 0; display: grid; white-space: nowrap; }
+.menu-item .sub { font-size: 12px; line-height: 1.35; color: var(--text-2); overflow: hidden; text-overflow: ellipsis; }
+.menu-item .shortcut { flex: none; margin-left: 24px; letter-spacing: 0.04em; color: var(--text-2); }
 /* on the highlighted row everything turns white, as in a macOS menu: a dimmed white falls under 4.5:1 on the blue */
-.menu-item:focus .detail, .menu-item:focus .shortcut { color: inherit; }
-.menu-item .check { flex: none; }
+.menu-item:focus .sub, .menu-item:focus .shortcut { color: inherit; }
 .menu-keys {
-  display: grid; grid-template-columns: 1.3fr 1fr; gap: 6px 10px; margin: 0; padding: 6px 10px; list-style: none;
-  font-size: 12px; color: var(--text-2);
+  display: grid; grid-template-columns: 1fr 1fr; gap: 2px 12px; margin: 0; padding: 4px 10px 5px; list-style: none;
+  font-size: 12px; line-height: 1.45; color: var(--text-2);
 }
-.menu-keys li { display: flex; align-items: center; gap: 2px; }
-.menu-keys li span { margin-left: 5px; }
-.menu-keys kbd { min-width: 18px; height: 18px; padding: 0 5px; border-radius: 5px; font-size: 10.5px; }
+.menu-keys li { display: flex; }
+.menu-keys .keys { flex: none; width: 3.9em; letter-spacing: 0.04em; font-weight: 500; }
 .menu-note { margin: 0; padding: 2px 10px 6px; font-size: 12px; line-height: 1.4; color: var(--text-2); }
 
 .crosshair {
@@ -298,10 +287,9 @@ kbd, .key {
   position: absolute; left: 50%; bottom: 40px; translate: -50% 0;
   height: 34px; padding: 0 16px; border: 0; cursor: pointer;
   font: 500 13px/1 var(--font); color: var(--text);
-  transition: background-color 140ms ease-out, transform 120ms ease-out;
+  transition: --lg-press 120ms ease-out, transform 120ms ease-out;
   animation: rise 0.3s ease-out backwards;
 }
-.play-hint:hover { background: rgb(255 255 255 / 0.86); }
 .play-hint:active { transform: scale(0.97); }
 .prompt {
   position: absolute; left: 50%; bottom: 92px; translate: -50% 0;
@@ -342,11 +330,13 @@ kbd, .key {
 @keyframes toast-out { to { opacity: 0; transform: translateY(-6px); } }
 
 /* ---------- map ---------- */
+/* the menu's anchor and width, with a menu-bar panel's rounder corners; it grows from the button the same way */
 .map-panel {
-  position: absolute; right: 16px; top: 64px; width: 272px; padding: 12px 6px 10px; color: var(--text);
-  max-height: calc(100dvh - 80px); overflow: auto; overscroll-behavior: contain;
-  animation: rise 0.25s ease-out backwards;
+  position: absolute; top: 60px; right: 16px; width: 280px; overflow: hidden; color: var(--text); transform-origin: top right;
+  animation: panel-grow 300ms var(--ease-panel) backwards, fade 120ms ease-out backwards;
 }
+.map-panel[data-state='closed'] { animation: panel-shrink 140ms cubic-bezier(0.4, 0, 1, 1) forwards; pointer-events: none; }
+.map-scroll { max-height: calc(100dvh - 76px); overflow: auto; overscroll-behavior: contain; padding: 12px 6px 10px; }
 .map-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; padding: 0 2px 0 10px; }
 .map-head .close-btn { width: 26px; height: 26px; }
 .map-panel h2 { margin: 0; font: 600 15px/1.3 var(--font); letter-spacing: -0.01em; }
@@ -360,6 +350,9 @@ kbd, .key {
 .map-foot kbd { min-width: 18px; height: 18px; font-size: 10.5px; margin: 0 1px; }
 /* short windows: tighter rows, so the whole list and its footer fit without scrolling */
 @media (max-height: 600px) { .map-panel li { height: 24px; } }
+/* Narrow windows: the list would cover the eastern sites, and their labels on the map say the same, so the panel
+   keeps only its title, count and hint. */
+@media (max-width: 1099px) { .map-panel ul { display: none; } }
 /* Place labels over the map: small capsules of the same glass, lighter blur for many at once. */
 .map-label {
   --lg-blur: 14px; --lg-saturate: 160%;
@@ -533,21 +526,22 @@ kbd, .key {
 
 /* ---------- accessibility ---------- */
 @media (prefers-reduced-transparency: reduce) {
-  .lg, .lg-thick, .lg-clear, .lg-chrome { background: var(--solid); -webkit-backdrop-filter: none; backdrop-filter: none; }
+  .lg, .lg-thick { background-color: var(--solid); -webkit-backdrop-filter: none; backdrop-filter: none; }
   .lg-sheen::before, .lg-lens::after { display: none; }
   .modal-scrim::before, .onboarding::before { background: rgb(236 238 244 / 0.86); -webkit-backdrop-filter: none; backdrop-filter: none; }
   .leaderboard th { background: var(--solid-2); -webkit-backdrop-filter: none; backdrop-filter: none; }
 }
 @media (prefers-contrast: more) {
   :root { --text-2: rgb(0 0 0 / 0.74); --text-3: rgb(0 0 0 / 0.58); --separator: rgb(0 0 0 / 0.22); --fill: rgb(0 0 0 / 0.08); --fill-2: rgb(0 0 0 / 0.14); }
-  .lg, .lg-window { background: var(--solid); -webkit-backdrop-filter: none; backdrop-filter: none; box-shadow: 0 0 0 1px var(--text-2), var(--lg-shadow); }
+  .lg, .lg-window { background-color: var(--solid); -webkit-backdrop-filter: none; backdrop-filter: none; box-shadow: 0 0 0 1px var(--text-2), var(--lg-shadow); }
   .lg-sheen::before, .lg-lens::after { display: none; }
   .toast-text span { color: var(--text-2); }
   .cinematic-caption { text-shadow: 0 0 1px #fff, 0 0 3px #fff, 0 0 14px #fff; }
 }
 @media (forced-colors: active) {
   .lg { border: 1px solid CanvasText; }
-  .menu-item:focus { outline-color: Highlight; }
+  /* the highlighted row painted the way a native menu paints it, rather than an outline on every row */
+  .menu-item:focus { forced-color-adjust: none; background: Highlight; color: HighlightText; }
   .swatch, .coat-dot { forced-color-adjust: none; }
   .swatch.selected { outline: 2px solid Highlight; outline-offset: 2px; }
 }

@@ -2,9 +2,14 @@
  * Line glyphs in the style of the owner's site (lucide): a 24px grid, 1.75 strokes, round caps and joins. They take
  * the text colour, so they follow hover and highlight states for free.
  */
-type IconProps = { size?: number; className?: string }
+type IconProps = {
+  size?: number
+  className?: string
+  /** Heavier for the smallest marks, like a semibold symbol. */
+  strokeWidth?: number
+}
 
-function Glyph({ size = 18, className, children }: IconProps & { children: React.ReactNode }) {
+function Glyph({ size = 18, className, strokeWidth = 1.75, children }: IconProps & { children: React.ReactNode }) {
   return (
     <svg
       viewBox="0 0 24 24"
@@ -13,7 +18,7 @@ function Glyph({ size = 18, className, children }: IconProps & { children: React
       className={className}
       fill="none"
       stroke="currentColor"
-      strokeWidth="1.75"
+      strokeWidth={strokeWidth}
       strokeLinecap="round"
       strokeLinejoin="round"
       aria-hidden
@@ -24,9 +29,9 @@ function Glyph({ size = 18, className, children }: IconProps & { children: React
   )
 }
 
-export const MenuGlyph = (p: IconProps) => (
+export const ChevronGlyph = (p: IconProps) => (
   <Glyph {...p}>
-    <path d="M4 7h16M4 12h16M4 17h16" />
+    <path d="m6 9 6 6 6-6" />
   </Glyph>
 )
 
