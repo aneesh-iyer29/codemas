@@ -87,13 +87,31 @@ kbd, .key {
 .decode .cell.on { color: #fff; animation: lock 0.45s cubic-bezier(0.2, 0.8, 0.2, 1); }
 @keyframes lock { from { transform: translateY(-0.12em); color: var(--gold); filter: blur(3px); } }
 .loading-step { margin: 0; font: 700 17px var(--font-ui); color: rgb(255 248 240 / 0.92); text-shadow: 0 1px 8px rgb(90 30 40 / 0.4); letter-spacing: 0.01em; min-height: 1.5em; }
+/* the loader's foot: what Codemas is and the links, over a soft shade so the photo can't swallow them */
+.loading-about {
+  position: absolute; left: 0; right: 0; bottom: 0; display: grid; justify-items: center; gap: 6px;
+  padding: 48px 24px max(22px, env(safe-area-inset-bottom)); text-align: center;
+  background: linear-gradient(rgb(40 18 28 / 0), rgb(40 18 28 / 0.35) 30%, rgb(40 18 28 / 0.6));
+  color: rgb(255 248 240 / 0.96); font-size: 14px; line-height: 1.45; text-shadow: 0 1px 6px rgb(40 18 28 / 0.6);
+}
+.loading-about p { margin: 0; max-width: 62ch; text-wrap: pretty; }
+.loading-about a { color: inherit; text-decoration: underline; text-underline-offset: 3px; }
+/* the foot fades first, so its lines don't cross the landing card's while the loader fades out */
+.loading.leaving .loading-about { opacity: 0; transition: opacity 0.2s; }
 
 /* ---------- landing / onboarding ---------- */
 .landing, .onboarding, .desktop-only {
   position: fixed; inset: 0; z-index: 10; display: flex; align-items: flex-end; padding: 56px;
-  background: linear-gradient(90deg, rgb(12 17 42 / 0.9) 0%, rgb(12 17 42 / 0.66) 34%, rgb(12 17 42 / 0.12) 60%, transparent 72%);
+  /* the stops never move in closer than the card's width, so its text keeps its contrast in narrower windows */
+  background: linear-gradient(90deg, rgb(12 17 42 / 0.9) 0%, rgb(12 17 42 / 0.7) max(34%, 480px), rgb(12 17 42 / 0.12) max(60%, 820px), transparent max(72%, 960px));
 }
 .desktop-only { align-items: center; justify-content: center; background: radial-gradient(ellipse, #1b2a58, var(--night)); }
+/* on a short screen the card scrolls instead of losing its title or its links: the auto margins keep it where it
+   was whenever it fits, and start it at the top when it doesn't */
+.landing, .desktop-only { overflow-y: auto; }
+.landing .landing-card { margin-top: auto; }
+.desktop-only .landing-card { margin: auto; }
+@media (max-height: 660px) { .landing, .desktop-only { padding-block: 24px; } }
 .landing-card { max-width: 500px; display: grid; gap: 18px; justify-items: start; }
 .landing-card h1, .onboarding-card h1 {
   font-family: var(--font-display); font-weight: 800; font-size: clamp(64px, 8vw, 108px); line-height: 0.9;
@@ -105,6 +123,10 @@ kbd, .key {
 .landing-card p { margin: 0; color: #e3e8f5; font-size: 17px; line-height: 1.6; text-wrap: pretty; max-width: 44ch; text-shadow: 0 1px 12px rgb(8 12 30 / 0.5); }
 .landing-count { display: flex; align-items: baseline; gap: 12px; padding: 10px 14px; border-radius: 12px; background: var(--glass); border: 1px solid var(--line); }
 .landing-count .mono { font-size: 22px; color: var(--gold); }
+/* the notice and links at the foot of the landing and narrow-screen cards */
+.landing-card .landing-legal { font-size: 13.5px; line-height: 1.5; color: #cdd5e6; max-width: 46ch; }
+.landing-card .landing-legal a { color: var(--text); text-decoration: underline; text-underline-offset: 3px; }
+.landing-card .error { color: #ff9aa8; font-size: 13.5px; }
 .onboarding { align-items: center; justify-content: center; background: rgb(8 13 32 / 0.6); backdrop-filter: blur(6px); }
 .onboarding-card {
   width: min(880px, 100%); padding: 32px 36px; border-radius: 22px; background: var(--glass-strong);
