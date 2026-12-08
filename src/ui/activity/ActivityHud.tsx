@@ -58,6 +58,21 @@ export function ActivityHud() {
   // framework's sheet and input.confirmPressed on an activity's own; its buttons are for the mouse and touch
   const sheet = !!live && (cur!.paused || !!hud.paused) && !menuOpen && mode !== 'map' && !modal
 
+  // when the sheet goes ([Resume], Enter), focus comes back to the capsule the way entry puts it there: a clicked
+  // [Resume] leaves with the focus and drops it on BODY. Only from nowhere, and never out of a menu, window or the map
+  // (the sheet also goes when one of those opens over it).
+  const hadSheet = useRef(false)
+  useEffect(() => {
+    const had = hadSheet.current
+    hadSheet.current = sheet
+    if (!had || sheet || document.pointerLockElement) return
+    const g = useGame.getState()
+    if (useMenu.getState().open || g.modal || g.mode === 'map') return
+    const a = document.activeElement
+    if (a && a !== document.body && a.isConnected) return
+    capsule.current?.focus({ preventScroll: true })
+  }, [sheet])
+
   if (!live || !cur) return null
   const { def, mod, ctx } = live
   const touch = touchLayerOn()

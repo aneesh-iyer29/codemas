@@ -5,6 +5,7 @@ import { SOUND_ENABLED, startAudio } from '../lib/audio'
 import { formatCountdown, useClock } from '../lib/clock'
 import { currentDay, DAY_COUNT, nextRelease, REFERENCE_PDF } from '../lib/config'
 import { useGame } from '../lib/store'
+import { touchLayerOn } from '../activity/input'
 import { activeDef } from '../activity/store'
 import { CheckGlyph, ChevronGlyph, DocGlyph, HelpGlyph, MapGlyph, SignOutGlyph, SpeakerGlyph, TrophyGlyph } from './icons'
 import { usePresence } from './presence'
@@ -61,7 +62,18 @@ function lockPointer() {
   startAudio(useGame.getState().muted)
   // a focused HUD control would otherwise catch Space (jump) and Enter while playing
   ;(document.activeElement as HTMLElement | null)?.blur?.()
-  void canvas?.requestPointerLock()?.catch?.(() => {})
+  // phones and tablets play with a free pointer (iPhone Safari has no pointer lock at all)
+  if (touchLayerOn()) return
+  try {
+    void canvas?.requestPointerLock?.()?.catch?.(() => {})
+  } catch {
+    /* refused: play on with the pointer free */
+  }
+}
+
+/** Hands the mouse back to the page if it is captured (pages without pointer lock have nothing to free). */
+export function freePointer() {
+  if (document.pointerLockElement) document.exitPointerLock?.()
 }
 
 /** Whether the mouse was captured when the map last opened (a 'keep' activity gets it back when the map closes). */
@@ -207,7 +219,7 @@ export function Menu() {
           resumePointer()
         } else {
           noteMapOpen()
-          document.exitPointerLock()
+          freePointer()
           st().setMode('map')
         }
       },

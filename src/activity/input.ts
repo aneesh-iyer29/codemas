@@ -6,6 +6,7 @@
 import { keys, player } from '../lib/runtime'
 import { useGame } from '../lib/store'
 import { activeId } from './store'
+import { featureOn } from '../features/flags'
 import type { ActivityDef, ActivityInput } from './types'
 
 /** The shared input object: rebuilt each frame, never reallocated. */
@@ -55,7 +56,7 @@ let lastTouch = false
 let mouseHeld = false
 let mouseEdge = false
 /** Touch controls (TouchControls.tsx, F2) write these. */
-const touch = { stickX: 0, stickY: 0, run: false, jump: false, jumpEdge: false, action: false, actionEdge: false, secondary: false, secondaryEdge: false }
+const touch = { stickX: 0, stickY: 0, run: false, brake: false, jump: false, jumpEdge: false, action: false, actionEdge: false, secondary: false, secondaryEdge: false }
 const touchButtons: Record<string, boolean> = {}
 const touchButtonEdges = new Set<string>()
 
@@ -80,15 +81,23 @@ export function scriptInput(patch: Partial<ActivityInput> | null): void {
   if (patch.buttons) script.buttons = { ...patch.buttons }
 }
 
-/** Whether the touch layer is on: a coarse pointer, or `?touch=1|0` to force it. */
-let touchForced: boolean | null = null
-if (typeof location !== 'undefined') {
-  const t = new URLSearchParams(location.search).get('touch')
-  if (t === '1' || t === '0') touchForced = t === '1'
-}
+/**
+ * Whether the touch layer is on: the `touch` feature is switched on, and a coarse pointer (a phone or a tablet), or
+ * in dev builds `?touch=1|0` to force it. Production keeps `touch` out of VITE_FEATURES until a real phone is checked.
+ * Read once and fixed for the page's life, like the quality tier, so the `data-touch-layer` layout, the HUD, the
+ * canvas gestures and pointer lock always agree (a device that changes pointer mid-session keeps its first answer).
+ */
+let touchLayer: boolean | null = null
 export function touchLayerOn(): boolean {
-  if (touchForced !== null) return touchForced
-  return typeof matchMedia !== 'undefined' && matchMedia('(pointer: coarse)').matches
+  if (touchLayer === null) {
+    let forced: boolean | null = null
+    if (import.meta.env?.DEV && typeof location !== 'undefined') {
+      const t = new URLSearchParams(location.search).get('touch')
+      if (t === '1' || t === '0') forced = t === '1'
+    }
+    touchLayer = featureOn('touch') && (forced ?? (typeof matchMedia !== 'undefined' && matchMedia('(pointer: coarse)').matches))
+  }
+  return touchLayer
 }
 
 // ---- DOM feeds ----------------------------------------------------------------------------------------------
@@ -147,6 +156,11 @@ export function setTouchStick(x: number, y: number) {
 export function setTouchRun(on: boolean) {
   touch.run = on
 }
+/** The halves layout: both halves held. */
+export function setTouchBrake(on: boolean) {
+  touch.brake = on
+  if (on) lastTouch = true
+}
 export function setTouchJump(down: boolean) {
   if (down && !touch.jump) touch.jumpEdge = true
   touch.jump = down
@@ -174,9 +188,12 @@ export function pointerIsLocked(): boolean {
 }
 
 // ---- the walker ----------------------------------------------------------------------------------------------
-/** Jump for the walker: Space, the touch jump button or a scripted primary. Never the mouse. */
+/** This frame's jump press (touch button or Space), kept after buildInput clears the edges: a tap shorter than a frame still jumps. */
+let jumpTap = false
+
+/** Jump for the walker: Space, the touch jump button (held, or tapped since the last frame) or a scripted primary. Never the mouse. */
 export function walkJump(): boolean {
-  return keys.has('Space') || touch.jump || !!script?.primary
+  return keys.has('Space') || touch.jump || jumpTap || !!script?.primary
 }
 
 // ---- once per frame ------------------------------------------------------------------------------------------
@@ -234,7 +251,7 @@ export function buildInput(def: ActivityDef | null, dt: number, silent: boolean)
     out.secondary = has('KeyE') || touch.secondary || !!s?.secondary
     out.secondaryPressed = (out.secondary && !prev.secondary) || edges.has('KeyE') || touch.secondaryEdge || !!s?.secondaryPressed
     out.boost = has('ShiftLeft') || has('ShiftRight') || touch.run || !!s?.boost
-    out.brake = has('KeyS') || (!arrowsLook && has('ArrowDown')) || !!s?.brake
+    out.brake = has('KeyS') || (!arrowsLook && has('ArrowDown')) || touch.brake || !!s?.brake
     out.crouch = has('KeyC') || !!s?.crouch
     out.cyclePressed = edges.has('KeyV') || !!s?.cyclePressed
     out.confirmPressed = edges.has('Enter') || edges.has('NumpadEnter') || !!s?.confirmPressed
@@ -268,12 +285,22 @@ export function buildInput(def: ActivityDef | null, dt: number, silent: boolean)
     }
     if (!left) script = null
   }
+  jumpTap = touch.jumpEdge || edges.has('Space')
   edges.clear()
   touchButtonEdges.clear()
   touch.jumpEdge = touch.actionEdge = touch.secondaryEdge = false
   lockedDX = lockedDY = dragDX = dragDY = zoomAcc = 0
   pendingTap = null
   mouseEdge = false
+}
+
+/** Walker look from a touch drag on the canvas (the walk layout's right half), when no activity runs. */
+export function walkerDragLook(dx: number, dy: number) {
+  const g = useGame.getState()
+  if (g.mode !== 'play' || g.modal) return
+  player.yaw -= dx * LOOK_DRAG
+  player.pitch = Math.min(1.45, Math.max(-1.45, player.pitch - dy * LOOK_DRAG))
+  lastTouch = true
 }
 
 /** Walker look from a locked mouse, when no activity has the mouse (today's behaviour, applied at once). */

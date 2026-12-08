@@ -544,6 +544,47 @@ kbd, .key {
 .preview-name { text-align: center; font-weight: 600; color: var(--text); }
 .profile-side .btn.primary { height: 42px; font-size: 14px; }
 
+/* ---------- phones and tablets: the touch layer is on (App.tsx sets html[data-touch-layer]) ---------- */
+/* The prompt, the activity hint, the play hint and the cinematic caption sit above the controls, may wrap to two
+   lines, and keep 16 px from the sides. Centred between left and right rather than by left 50% and a translate, so
+   they can use the whole width before wrapping. */
+html[data-touch-layer] .prompt,
+html[data-touch-layer] .play-hint,
+html[data-touch-layer] .cinematic-caption {
+  left: calc(16px + env(safe-area-inset-left, 0px)); right: calc(16px + env(safe-area-inset-right, 0px));
+  bottom: calc(200px + env(safe-area-inset-bottom, 0px));
+  translate: none; margin-inline: auto; width: -webkit-fit-content; width: fit-content;
+  max-width: calc(100vw - 32px);
+  white-space: normal;
+}
+html[data-touch-layer] .prompt { height: auto; min-height: 44px; padding-block: 8px; line-height: 1.25; }
+html[data-touch-layer] .prompt > span:not(.act-ring),
+html[data-touch-layer] .cinematic-caption {
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; text-wrap: balance;
+}
+html[data-touch-layer] .cinematic-caption { width: max-content; text-align: center; }
+/* the menu button is a finger's size (44 px) */
+html[data-touch-layer] .menu-button { height: 44px; padding: 0 12px 0 14px; }
+html[data-touch-layer] .menu-panel, html[data-touch-layer] .map-panel { top: 68px; }
+html[data-touch-layer] .menu-scroll { max-height: calc(100dvh - 84px); }
+/* the prompt is a button here (tap to act), so the key it names means nothing; it stays out of the stick's half (a
+   touch there would press it instead of the stick), centred in the right half */
+html[data-touch-layer] .prompt.prompt-btn {
+  padding-inline: 18px;
+  left: calc(50% + 8px); max-width: calc(50vw - 24px - env(safe-area-inset-right, 0px));
+}
+html[data-touch-layer] .prompt.prompt-btn kbd { display: none; }
+/* A phone held upright: the two-column windows stack (How to play, the profile and onboarding form, whose preview and
+   button were pushed off the right edge), and the sign-in card gets the width its title needs. */
+@media (max-width: 640px) {
+  html[data-touch-layer] .board-grid { grid-template-columns: minmax(0, 1fr); gap: 24px; }
+  html[data-touch-layer] .profile-form { grid-template-columns: minmax(0, 1fr); gap: 22px; }
+  html[data-touch-layer] .avatar-preview { height: 220px; }
+  html[data-touch-layer] .landing { padding: 16px; justify-content: center; }
+  html[data-touch-layer] .landing-card { padding: 26px 22px 24px; }
+  html[data-touch-layer] .title-block h1 { font-size: 48px; }
+}
+
 /* ---------- accessibility ---------- */
 @media (prefers-reduced-transparency: reduce) {
   .lg, .lg-thick { background-color: var(--solid); -webkit-backdrop-filter: none; backdrop-filter: none; }

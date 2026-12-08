@@ -24,6 +24,14 @@
 }
 .act-capsule:focus { outline: none; }
 .act-shell[data-touch] .act-capsule { height: 48px; }
+/* on a phone the menu button beside it is narrow, so the capsule may run up to it: the title and the detail give way
+   (an ellipsis), chips keep their size (two at most) and the × always stays inside, clear of the menu button */
+.act-shell[data-touch] .act-capsule {
+  max-width: calc(100vw - 32px - 76px - env(safe-area-inset-left, 0px) - env(safe-area-inset-right, 0px));
+}
+.act-shell[data-touch] .act-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.act-shell[data-touch] .act-chip, .act-shell[data-touch] .act-close, .act-shell[data-touch] .act-glyph { flex-shrink: 0; }
+.act-shell[data-touch] .act-chip ~ .act-chip ~ .act-chip { display: none; }
 .act-glyph { display: inline-grid; place-items: center; margin-left: -3px; color: rgb(0 0 0 / 0.72); }
 .act-title { font-weight: 600; letter-spacing: -0.005em; }
 .act-detail { color: var(--text-2); overflow: hidden; text-overflow: ellipsis; min-width: 0; }
@@ -75,6 +83,12 @@
   position: absolute; z-index: 1; left: 50%; bottom: calc(144px + env(safe-area-inset-bottom, 0px)); translate: -50% 0;
   width: min(360px, calc(100vw - 32px));
 }
+/* on touch the hint sits higher (200 px, above the controls, up to two lines), so the card stands above it; on a phone
+   held sideways there's no room above it, so the card hangs under the capsule row instead */
+.act-shell[data-touch] .act-card-host { bottom: calc(276px + env(safe-area-inset-bottom, 0px)); }
+@media (max-height: 560px) {
+  .act-shell[data-touch] .act-card-host { top: calc(16px + 48px + 10px + env(safe-area-inset-top, 0px)); bottom: auto; }
+}
 .act-dock {
   position: absolute; z-index: 1; left: 50%; bottom: calc(16px + env(safe-area-inset-bottom, 0px)); translate: -50% 0;
   max-width: calc(100vw - 32px);
@@ -87,6 +101,9 @@
 /* ---------- the hint: the prompt slot ---------- */
 .act-hint { z-index: 1; }
 .act-hint.is-status { padding: 0 18px; }
+/* on touch the hint's key means nothing (the action button and the layout do the work) */
+.act-shell[data-touch] .act-hint kbd { display: none; }
+.act-shell[data-touch] .act-hint { padding-inline: 18px; }
 
 /* ---------- the paused sheet ---------- */
 /* the scrim only tints: clicks around the sheet still reach the menu button and the canvas */
@@ -120,8 +137,84 @@
   stroke-dashoffset: calc(100 - var(--ring, 0) * 100); transition: stroke-dashoffset 80ms linear;
 }
 
+/* ---------- the touch layer (TouchControls.tsx): phones and tablets only ----------
+   Under the veil (4), the HUD (5) and the activity shell (6), so every HUD control stays on top. Only the zones and
+   buttons take touches; the rest falls through to the canvas (the right half's drag look). */
+.tc-layer {
+  position: fixed; inset: 0; z-index: 3; pointer-events: none;
+  -webkit-user-select: none; user-select: none; -webkit-touch-callout: none;
+}
+.tc-zone, .tc-btn { pointer-events: auto; touch-action: none; -webkit-tap-highlight-color: transparent; }
+.tc-swallow { position: absolute; inset: 0; }
+/* the stick's zone: the left half under the capsule row, inside the safe areas */
+.tc-stick-zone {
+  position: absolute; left: env(safe-area-inset-left, 0px); bottom: env(safe-area-inset-bottom, 0px);
+  top: calc(80px + env(safe-area-inset-top, 0px)); width: calc(50% - env(safe-area-inset-left, 0px));
+}
+/* at rest it waits faintly in the corner; a touch anywhere in the zone brings it under the finger */
+.tc-stick {
+  position: absolute; left: 28px; bottom: 28px; width: 132px; height: 132px; border-radius: 50%; pointer-events: none;
+  background: rgb(255 255 255 / 0.2);
+  box-shadow: inset 0 0 0 1.5px rgb(255 255 255 / 0.6), 0 0 0 1px rgb(0 0 0 / 0.07), 0 6px 20px rgb(0 0 0 / 0.12);
+  opacity: 0.6; transition: opacity 160ms ease-out;
+}
+.tc-stick[data-held] { opacity: 1; transition: none; }
+.tc-knob {
+  position: absolute; left: 50%; top: 50%; width: 56px; height: 56px; margin: -28px 0 0 -28px; border-radius: 50%;
+  background: rgb(255 255 255 / 0.86); box-shadow: inset 0 1px 0 #fff, 0 4px 14px rgb(0 0 0 / 0.22);
+}
+.tc-btn {
+  position: absolute; display: grid; place-items: center; padding: 0; border: 0; border-radius: 50%;
+  font: 600 14px/1 var(--font); color: var(--text);
+  background-image: linear-gradient(var(--lg-press), var(--lg-press));
+  transition: --lg-press 120ms ease-out, scale 120ms ease-out;
+}
+.tc-btn[data-held] { --lg-press: var(--fill-2); scale: 0.95; transition: none; }
+.tc-jump { width: 64px; height: 64px; right: calc(24px + env(safe-area-inset-right, 0px)); bottom: calc(28px + env(safe-area-inset-bottom, 0px)); }
+/* above the jump button, centred on it; latched, it fills with the accent */
+.tc-run {
+  width: 56px; height: 56px; right: calc(28px + env(safe-area-inset-right, 0px)); bottom: calc(106px + env(safe-area-inset-bottom, 0px));
+  font-size: 13px;
+}
+.tc-run.is-on { background-color: var(--accent-strong); color: #fff; }
+.tc-action { width: 84px; height: 84px; right: calc(24px + env(safe-area-inset-right, 0px)); bottom: calc(28px + env(safe-area-inset-bottom, 0px)); }
+.tc-action-dot { width: 30px; height: 30px; border-radius: 50%; background: var(--fill-2); box-shadow: inset 0 0 0 1.5px var(--fill-2); }
+.tc-ring { position: absolute; inset: -7px; pointer-events: none; }
+.tc-ring svg { display: block; width: 100%; height: 100%; transform: rotate(-90deg); }
+.tc-ring circle { fill: none; stroke-width: 3.5; }
+.tc-ring .track { stroke: rgb(255 255 255 / 0.55); }
+.tc-ring .arc {
+  stroke: var(--accent-strong); stroke-linecap: round; stroke-dasharray: 100;
+  stroke-dashoffset: calc(100 - var(--ring, 0) * 100); transition: stroke-dashoffset 80ms linear;
+}
+/* the def's buttons: in the action button's corner, or in a row beside it (or beside the jump button) */
+.tc-buttons {
+  position: absolute; display: flex; flex-direction: row-reverse; align-items: center; gap: 10px; pointer-events: none;
+  right: calc(24px + env(safe-area-inset-right, 0px)); bottom: calc(28px + env(safe-area-inset-bottom, 0px));
+}
+.tc-buttons.beside-action { right: calc(120px + env(safe-area-inset-right, 0px)); bottom: calc(46px + env(safe-area-inset-bottom, 0px)); }
+.tc-buttons.beside-jump { right: calc(100px + env(safe-area-inset-right, 0px)); bottom: calc(36px + env(safe-area-inset-bottom, 0px)); }
+/* a row beside a button stays in the right half, clear of the stick: past that it wraps upward */
+.tc-buttons.beside-action, .tc-buttons.beside-jump { flex-wrap: wrap-reverse; justify-content: flex-start; }
+.tc-buttons.beside-action { max-width: calc(50vw - 120px - env(safe-area-inset-right, 0px)); }
+.tc-buttons.beside-jump { max-width: calc(50vw - 100px - env(safe-area-inset-right, 0px)); }
+.tc-feature { position: relative; min-width: 52px; height: 48px; padding: 0 16px; border-radius: var(--r-capsule); }
+/* the halves: each half under the capsule row; a held half glows faintly from its edge */
+.tc-half { position: absolute; top: calc(80px + env(safe-area-inset-top, 0px)); bottom: 0; width: 50%; }
+.tc-half.left { left: 0; }
+.tc-half.right { right: 0; }
+.tc-half::after {
+  content: ''; position: absolute; top: 50%; width: 14px; height: 14px; margin-top: -7px;
+  border: solid rgb(255 255 255 / 0.8); border-width: 0 0 3px 3px; filter: drop-shadow(0 1px 3px rgb(0 0 0 / 0.35));
+}
+.tc-half.left::after { left: calc(24px + env(safe-area-inset-left, 0px)); rotate: 45deg; }
+.tc-half.right::after { right: calc(24px + env(safe-area-inset-right, 0px)); rotate: -135deg; }
+.tc-half.left[data-held] { background: linear-gradient(to right, rgb(0 113 227 / 0.16), transparent 40%); }
+.tc-half.right[data-held] { background: linear-gradient(to left, rgb(0 113 227 / 0.16), transparent 40%); }
+
 @media (prefers-reduced-transparency: reduce), (prefers-contrast: more) {
   .act-paused-scrim { background: rgb(20 22 34 / 0.3); }
+  .tc-stick { background: rgb(255 255 255 / 0.55); }
 }
 @media (forced-colors: active) {
   .act-progress::before { background: Highlight; }

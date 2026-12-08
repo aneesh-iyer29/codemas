@@ -5,7 +5,7 @@
  */
 import * as THREE from 'three'
 import { activeId } from './store'
-import { addDragLook, addTap, addWheel, addZoom, noteTouch, setMouseButton, touchLayerOn } from './input'
+import { addDragLook, addTap, addWheel, addZoom, noteTouch, setMouseButton, touchLayerOn, walkerDragLook } from './input'
 import { requestLock, wantsLock } from './driver'
 import type { Gesture } from './types'
 
@@ -43,7 +43,8 @@ export const canvasGestures: {
 const TAP_PX = 6
 const LONG_MS = 400
 
-type Pt = { id: number; x0: number; y0: number; x: number; y: number; moved: boolean; long: boolean; lock: boolean; button: number; type: Gesture['pointerType']; timer: number }
+/** One pointer. `multi`: part of a two-finger gesture at some point, so its lift is never a tap or a long press. */
+type Pt = { id: number; x0: number; y0: number; x: number; y: number; moved: boolean; long: boolean; lock: boolean; multi: boolean; button: number; type: Gesture['pointerType']; timer: number }
 const pts = new Map<number, Pt>()
 let pinchD = 0
 let pinchCx = 0
@@ -77,9 +78,9 @@ function onDown(e: PointerEvent) {
   if (lock) requestLock()
   else if (type === 'mouse' && e.button === 0) setMouseButton(true)
   const [x, y] = local(e)
-  const p: Pt = { id: e.pointerId, x0: x, y0: y, x, y, moved: false, long: false, lock, button: e.button, type, timer: 0 }
+  const p: Pt = { id: e.pointerId, x0: x, y0: y, x, y, moved: false, long: false, lock, multi: false, button: e.button, type, timer: 0 }
   p.timer = window.setTimeout(() => {
-    if (!p.moved && !p.lock && pts.get(p.id) === p && !twoFinger) {
+    if (!p.moved && !p.lock && !p.multi && pts.get(p.id) === p && !twoFinger) {
       p.long = true
       emit('longpress', e, p.x, p.y, 0, 0, 1, p.type, p.button)
     }
@@ -91,13 +92,23 @@ function onDown(e: PointerEvent) {
     /* not capturable */
   }
   const touches = [...pts.values()].filter((q) => q.type === 'touch')
-  if (touches.length === 2) {
+  if (touches.length >= 2) {
+    if (!twoFinger) {
+      const [a, b] = touches
+      pinchD = Math.hypot(a.x - b.x, a.y - b.y) || 1
+      pinchCx = (a.x + b.x) / 2
+      pinchCy = (a.y + b.y) / 2
+    }
     twoFinger = true
-    const [a, b] = touches
-    pinchD = Math.hypot(a.x - b.x, a.y - b.y) || 1
-    pinchCx = (a.x + b.x) / 2
-    pinchCy = (a.y + b.y) / 2
-    for (const q of touches) clearTimeout(q.timer)
+    for (const q of touches) {
+      clearTimeout(q.timer)
+      q.multi = true
+      // a one-finger drag becomes the pinch: it ends here
+      if (q.moved) {
+        q.moved = false
+        emit('dragend', e, q.x, q.y, 0, 0, 1, q.type, q.button)
+      }
+    }
   }
 }
 
@@ -129,13 +140,20 @@ function onMove(e: PointerEvent) {
     p.moved = true
     clearTimeout(p.timer)
     emit('dragstart', e, p.x0, p.y0, x - p.x0, y - p.y0, 1, p.type, p.button)
-    if (activeId() && !document.pointerLockElement) addDragLook(x - p.x0, y - p.y0, p.type === 'touch')
+    look(p, x - p.x0, y - p.y0)
     return
   }
   if (p.moved) {
     emit('drag', e, x, y, dx, dy, 1, p.type, p.button)
-    if (activeId() && !document.pointerLockElement) addDragLook(dx, dy, p.type === 'touch')
+    look(p, dx, dy)
   }
+}
+
+/** A drag looks: the running activity's look, or with the touch layer on and no activity the walker's (walk layout). */
+function look(p: Pt, dx: number, dy: number) {
+  if (document.pointerLockElement) return
+  if (activeId()) addDragLook(dx, dy, p.type === 'touch')
+  else if (p.type === 'touch' && touchLayerOn()) walkerDragLook(dx, dy)
 }
 
 function onUp(e: PointerEvent) {
@@ -145,7 +163,16 @@ function onUp(e: PointerEvent) {
   pts.delete(e.pointerId)
   clearTimeout(p.timer)
   if (twoFinger) {
-    if ([...pts.values()].filter((q) => q.type === 'touch').length < 2) twoFinger = false
+    const left = [...pts.values()].filter((q) => q.type === 'touch')
+    if (left.length < 2) {
+      twoFinger = false
+      // the finger still down may drag on from where it is now, never from where it first landed
+      for (const q of left) {
+        q.x0 = q.x
+        q.y0 = q.y
+        q.moved = false
+      }
+    }
     return
   }
   if (e.type === 'pointercancel') {
@@ -153,7 +180,7 @@ function onUp(e: PointerEvent) {
     return
   }
   if (p.moved) emit('dragend', e, p.x, p.y, 0, 0, 1, p.type, p.button)
-  else if (!p.long && !p.lock) {
+  else if (!p.long && !p.lock && !p.multi) {
     emit('tap', e, p.x, p.y, 0, 0, 1, p.type, p.button)
     if (activeId() && !document.pointerLockElement && p.button === 0) addTap(p.x, p.y, p.type === 'touch')
   }

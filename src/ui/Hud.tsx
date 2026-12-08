@@ -7,6 +7,7 @@ import { activityDef } from '../activity/registry'
 import { useActivity } from '../activity/store'
 import { touchLayerOn } from '../activity/input'
 import { ActivityHud, Ring } from './activity/ActivityHud'
+import { TouchControls } from './activity/TouchControls'
 import { Veil } from './activity/Veil'
 import { CheckGlyph, CloseGlyph, PinGlyph } from './icons'
 import { closeMenu, Menu, requestPlay, resumePointer, useMenu } from './Menu'
@@ -183,6 +184,7 @@ export function Hud() {
         )}
         <Menu />
       </div>
+      {touch && <TouchControls />}
       <Veil />
       <ActivityHud />
       <Toasts />

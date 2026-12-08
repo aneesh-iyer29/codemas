@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { World } from './world/World'
 import { Hud } from './ui/Hud'
-import { closeMenu, noteMapOpen, openMenu, resumePointer, useMenu } from './ui/Menu'
+import { closeMenu, freePointer, noteMapOpen, openMenu, resumePointer, useMenu } from './ui/Menu'
 import { Modals } from './ui/Modals'
 import { DesktopOnly, Landing, Onboarding } from './ui/Screens'
 import { Loading } from './ui/Loading'
@@ -12,7 +12,7 @@ import { DEFAULT_AVATAR } from './lib/types'
 import { HUD, PLAY, SHOT } from './lib/devflags'
 import { activeDef, noteLock, setInterrupt } from './activity/store'
 import { escapeActivity } from './activity/driver'
-import { clearKeys, keyDown, keyUp } from './activity/input'
+import { clearKeys, keyDown, keyUp, touchLayerOn } from './activity/input'
 import './activity/dev'
 
 if (import.meta.env.DEV) { const w = window as unknown as { __codemas?: object }; w.__codemas = { ...w.__codemas, player, interactables, useGame } }
@@ -21,6 +21,9 @@ if (import.meta.env.DEV) { const w = window as unknown as { __codemas?: object }
 const finePointer = () => window.matchMedia('(hover: hover) and (pointer: fine)').matches
 /** Room for the windows and the leaderboard. Zooming in narrows the page too, so this is checked again on resize. */
 const wideEnough = () => window.innerWidth >= 900
+/** Who gets in: a mouse in a wide enough window, or, while the `touch` feature is on, a phone or tablet (the touch
+    layer, at any width). With `touch` off (production until a real phone is checked) only the first. */
+const canPlay = () => (finePointer() && wideEnough()) || touchLayerOn()
 
 /** When the mouse was last freed, so the Escape that freed it doesn't also open the menu (or end an activity). */
 let unlockedAt = 0
@@ -30,15 +33,23 @@ const ACTIVITY_KEYS = new Set(['Space', 'Enter', 'NumpadEnter', 'ShiftLeft', 'Sh
 
 export default function App() {
   const phase = useGame((s) => s.phase)
-  const [desktop, setDesktop] = useState(() => finePointer() && wideEnough())
+  const [desktop, setDesktop] = useState(canPlay)
   // widening the window or zooming out lets the player in without a reload (a narrower window later doesn't send
   // them back out: the world and the session stay as they are)
   useEffect(() => {
     if (desktop) return
-    const onResize = () => finePointer() && wideEnough() && setDesktop(true)
+    const onResize = () => canPlay() && setDesktop(true)
     window.addEventListener('resize', onResize)
     return () => window.removeEventListener('resize', onResize)
   }, [desktop])
+
+  // phones and tablets: index.css lays the HUD out around the touch controls and stacks the narrow windows
+  useEffect(() => {
+    if (!touchLayerOn()) return
+    const root = document.documentElement
+    root.setAttribute('data-touch-layer', '')
+    return () => root.removeAttribute('data-touch-layer')
+  }, [])
 
   useEffect(() => {
     if (SHOT) useGame.setState({ loaderGone: true }) // no loader in a shot
@@ -152,7 +163,7 @@ export default function App() {
           resumePointer()
         } else {
           noteMapOpen()
-          document.exitPointerLock()
+          freePointer()
           st.setMode('map')
         }
       }
