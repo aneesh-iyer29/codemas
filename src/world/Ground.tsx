@@ -10,6 +10,8 @@ import { SHOT } from '../lib/devflags'
 
 const SIZE = 2 * (PLAY_RADIUS + 320)
 const SEG = 440
+/** The ground is round: past this radius the frontier's far terrain (Details.tsx) takes over. */
+export const GROUND_EDGE = PLAY_RADIUS + 320
 
 const cA = new THREE.Color()
 const cB = new THREE.Color()
@@ -36,7 +38,12 @@ function buildGround() {
   for (let i = 0; i < pos.count; i++) {
     const x = pos.getX(i)
     const z = pos.getZ(i)
-    pos.setY(i, groundHeight(x, z))
+    const r = Math.hypot(x, z)
+    if (r > GROUND_EDGE) {
+      // tuck the square's corners away underneath the far terrain
+      const k = GROUND_EDGE / r
+      pos.setY(i, groundHeight(x * k, z * k) - (r - GROUND_EDGE) * 1.5)
+    } else pos.setY(i, groundHeight(x, z))
     biomeColor(x, z, c)
     c.lerp(trodden, pathMask(x, z) * 0.7)
     colors.set([c.r, c.g, c.b], i * 3)

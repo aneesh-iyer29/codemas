@@ -12,7 +12,7 @@
  * Other flags: --with 6,8 (also render these parts), --out <dir>, --size 1280x720, --hour <h> (for --cam on
  * center/frontier), --base http://localhost:5199, --timeout 180 (s), --keep (leave the browser running).
  *
- * Needs the dev server (`npm run dev -- --port 5199`) and Google Chrome. At most 3 browsers run at once
+ * Needs the dev server (`npm run dev -- --port 5199`) and Google Chrome. At most 4 browsers run at once
  * across every caller on this machine; others wait their turn.
  */
 import { spawn } from 'node:child_process'
@@ -46,7 +46,7 @@ const BASE = opt('base', 'http://localhost:5199')
 const TIMEOUT = Number(opt('timeout', '180')) * 1000
 const stamp = new Date().toISOString().replace(/[-:]/g, '').replace(/\..*/, '').replace('T', '-')
 const OUT = path.resolve(opt('out', path.join(os.tmpdir(), 'codemas-shots', `${part}-${stamp}`)))
-const SLOTS = Number(process.env.CODEMAS_SHOOT_SLOTS || 3)
+const SLOTS = Number(process.env.CODEMAS_SHOOT_SLOTS || 4)
 const LOCKDIR = path.join(os.tmpdir(), 'codemas-shoot')
 const CHROME = process.env.CHROME_PATH || '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'
 
