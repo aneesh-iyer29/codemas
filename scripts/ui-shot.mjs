@@ -7,11 +7,15 @@
  *   node scripts/ui-shot.mjs --states menu,map      only these
  *   node scripts/ui-shot.mjs --js "useGame.getState().openModal({ kind: 'board' })" --states none
  *                                                   your own state (an expression run in the page; `useGame`
- *                                                   is the store), saved as custom.png
+ *                                                   is the store), saved as custom.png; whatever it returns
+ *                                                   (if not null) is printed
  *
  * States: hud (idle, mouse free), playing (mouse captured), prompt, toast, menu (clicks [data-qa="menu"]),
  * map, leaderboard, board, profile, present, question, solved, cinematic, landing, onboarding, loading,
  * desktop-only.
+ * In --js scripts, __qaKey('Enter') / __qaKey('Tab', { shift: true }), __qaClick(x, y) and __qaMove(x, y) send real
+ * key presses, clicks and pointer moves through the browser (not synthetic events), so default actions like Tab and
+ * button activation happen, and hover styles paint.
  * Other flags: --base http://localhost:5200, --out <dir>, --size 1440x900, --asof 2026-12-16T18:00:00Z
  * (the pretend time: Day 3, an hour after release), --timeout 180 (s), --keep.
  *
@@ -136,9 +140,18 @@ for (const sig of ['SIGINT', 'SIGTERM']) process.on(sig, () => process.exit(130)
 const SETUP = {
   hud: ['', 400],
   playing: ['useGame.setState({ locked: true })', 400],
-  prompt: ["useGame.setState({ locked: true, prompt: { id: 'qa', label: 'Open the Day 3 present' } })", 500],
+  // the player loop clears the prompt every frame unless something is in reach, so hold it with a stand-in setPrompt
+  prompt: [
+    "(() => { window.__qaSetPrompt ??= useGame.getState().setPrompt; useGame.setState({ setPrompt: () => {}, locked: true, prompt: { id: 'qa', label: 'Open the Day 3 present' } }); return null })()",
+    500,
+  ],
   toast: ["useGame.getState().toast({ title: 'Found the Day 3 question', body: 'Solve it any time from its present, too.', tone: 'gold' })", 700],
-  menu: [`(() => { const b = document.querySelector('[data-qa="menu"]'); if (!b) return 'no [data-qa="menu"] element on the page'; b.click(); return null })()`, 700],
+  // opened as a mouse user would (a real click, then the pointer resting on a row), not with a synthetic click, which
+  // the menu takes for a keyboard press and so hands focus back to its button afterwards
+  menu: [
+    `(async () => { const b = document.querySelector('[data-qa="menu"]'); if (!b) return 'no [data-qa="menu"] element on the page'; const k = b.getBoundingClientRect(); __qaClick(k.left + k.width / 2, k.top + k.height / 2); await new Promise((r) => setTimeout(r, 450)); const row = document.querySelectorAll('.menu-item')[1]; if (row) { const r = row.getBoundingClientRect(); __qaMove(r.left + 48, r.top + r.height / 2) } return null })()`,
+    600,
+  ],
   map: ["useGame.getState().setMode('map')", 2200],
   leaderboard: ["useGame.getState().openModal({ kind: 'leaderboard' })", 900],
   board: ["useGame.getState().openModal({ kind: 'board' })", 600],
@@ -154,7 +167,7 @@ const SETUP = {
   onboarding: ["useGame.setState({ phase: 'onboarding' })", 900],
 }
 const RESET =
-  "(() => { window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', code: 'Escape', bubbles: true })); window.dispatchEvent(new KeyboardEvent('keyup', { key: 'Escape', code: 'Escape', bubbles: true })); document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', code: 'Escape', bubbles: true })); const s = useGame.getState(); useGame.setState({ modal: null, mode: 'play', prompt: null, toasts: [], locked: false, recovering: null, phase: 'ready', profile: s.profile }); return null })()"
+  "(() => { __qaMove(1, 1); if (window.__qaSetPrompt) { useGame.setState({ setPrompt: window.__qaSetPrompt }); window.__qaSetPrompt = undefined } window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', code: 'Escape', bubbles: true })); window.dispatchEvent(new KeyboardEvent('keyup', { key: 'Escape', code: 'Escape', bubbles: true })); document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', code: 'Escape', bubbles: true })); const s = useGame.getState(); useGame.setState({ modal: null, mode: 'play', prompt: null, toasts: [], locked: false, recovering: null, phase: 'ready', profile: s.profile }); return null })()"
 
 async function main() {
   const slot = await acquire()
@@ -195,15 +208,45 @@ async function main() {
   })
   await send('Runtime.enable')
   await send('Page.enable')
+  // a headless page never has window focus, so :focus and :focus-visible would never paint without this
+  await send('Emulation.setFocusEmulationEnabled', { enabled: true })
   const size = async (w, h) => send('Emulation.setDeviceMetricsOverride', { width: w, height: h, deviceScaleFactor: 1, mobile: false })
   await size(W, H)
+  // Real (trusted) input for --js scripts: __qaKey('Tab', { shift: true }), __qaClick(x, y) and __qaMove(x, y) send a
+  // key press, a click or a pointer move through the browser, default actions and all. They return at once; give the
+  // page a moment afterwards.
+  const KEYS = { Enter: [13, '\r'], Tab: [9], Escape: [27], ' ': [32, ' ', 'Space'], ArrowDown: [40], ArrowUp: [38], ArrowLeft: [37], ArrowRight: [39], Home: [36], End: [35] }
+  await send('Runtime.addBinding', { name: '__qaInput' })
+  cdp.on((msg) => {
+    if (msg.sessionId !== sessionId || msg.method !== 'Runtime.bindingCalled' || msg.params.name !== '__qaInput') return
+    const a = JSON.parse(msg.params.payload)
+    if (a.key) {
+      const single = a.key.length === 1 && a.key !== ' '
+      const [vk, text, code] = KEYS[a.key] ?? [a.key.toUpperCase().charCodeAt(0), a.key]
+      const base = { key: a.key, code: code ?? (single ? `Key${a.key.toUpperCase()}` : a.key), windowsVirtualKeyCode: vk, modifiers: a.shift ? 8 : 0 }
+      void send('Input.dispatchKeyEvent', { type: text ? 'keyDown' : 'rawKeyDown', ...base, ...(text ? { text } : {}) }).then(() => send('Input.dispatchKeyEvent', { type: 'keyUp', ...base }))
+    } else if (a.click) {
+      const [x, y] = a.click
+      void send('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y })
+        .then(() => send('Input.dispatchMouseEvent', { type: 'mousePressed', x, y, button: 'left', buttons: 1, clickCount: 1 }))
+        .then(() => send('Input.dispatchMouseEvent', { type: 'mouseReleased', x, y, button: 'left', buttons: 0, clickCount: 1 }))
+    } else if (a.move) {
+      const [x, y] = a.move
+      void send('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y })
+    }
+  })
+  const INPUT_HELPERS =
+    "window.__qaKey = (key, o = {}) => window.__qaInput(JSON.stringify({ key, shift: !!o.shift })); window.__qaClick = (x, y) => window.__qaInput(JSON.stringify({ click: [x, y] })); window.__qaMove = (x, y) => window.__qaInput(JSON.stringify({ move: [x, y] }));"
   const evaluate = async (expr) => {
     const r = await send('Runtime.evaluate', { expression: expr, awaitPromise: true, returnByValue: true })
     if (r.exceptionDetails) throw new Error(r.exceptionDetails.exception?.description ?? r.exceptionDetails.text)
     return r.result.value
   }
-  const inPage = (body) => `(async () => { const useGame = window.__codemas.useGame; return await (${body || 'null'}) })()`
+  const inPage = (body) => `(async () => { ${INPUT_HELPERS} const useGame = window.__codemas.useGame; return await (${body || 'null'}) })()`
   const shot = async (name) => {
+    // a face first used by this state (the landing's italic, say) is still downloading: wait for it, up to 5 s,
+    // so the picture shows the real font rather than the fallback it swaps out
+    await evaluate('Promise.race([document.fonts.ready, new Promise((r) => setTimeout(r, 5000))]).then(() => null)').catch(() => {})
     const { data } = await send('Page.captureScreenshot', { format: 'png' })
     const file = path.join(OUT, `${name}.png`)
     fs.writeFileSync(file, Buffer.from(data, 'base64'))
@@ -260,9 +303,10 @@ async function main() {
     try {
       await evaluate(inPage(RESET))
       await sleep(350)
-      await evaluate(inPage(customJs))
+      const value = await evaluate(inPage(customJs))
       await sleep(900)
       results.push(['custom', await shot('custom')])
+      if (value !== null && value !== undefined) console.log(`custom returned:\n${typeof value === 'string' ? value : JSON.stringify(value, null, 2)}`)
     } catch (e) {
       console.log(`  custom: failed: ${e.message.split('\n')[0]}`)
     }
