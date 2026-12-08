@@ -1,0 +1,292 @@
+#!/usr/bin/env node
+/**
+ * Headless screenshots of the game's UI (menus, panels, modals, prompts, the loader), for reviewing UI work
+ * without a browser window. Loads the full app as a local test player, then puts the UI into each state.
+ *
+ *   node scripts/ui-shot.mjs                        every state below, saved as PNGs
+ *   node scripts/ui-shot.mjs --states menu,map      only these
+ *   node scripts/ui-shot.mjs --js "useGame.getState().openModal({ kind: 'board' })" --states none
+ *                                                   your own state (an expression run in the page; `useGame`
+ *                                                   is the store), saved as custom.png
+ *
+ * States: hud (idle, mouse free), playing (mouse captured), prompt, toast, menu (clicks [data-qa="menu"]),
+ * map, leaderboard, board, profile, present, question, solved, cinematic, landing, onboarding, loading,
+ * desktop-only.
+ * Other flags: --base http://localhost:5200, --out <dir>, --size 1440x900, --asof 2026-12-16T18:00:00Z
+ * (the pretend time: Day 3, an hour after release), --timeout 180 (s), --keep.
+ *
+ * Needs a dev server and Google Chrome. At most 2 of these browsers run at once (CODEMAS_UI_SLOTS).
+ */
+import { spawn } from 'node:child_process'
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+
+const argv = process.argv.slice(2)
+const flag = (name) => argv.includes(`--${name}`)
+const opt = (name, dflt) => {
+  const i = argv.indexOf(`--${name}`)
+  return i >= 0 && i + 1 < argv.length ? argv[i + 1] : dflt
+}
+
+const ALL = ['hud', 'playing', 'prompt', 'toast', 'menu', 'map', 'leaderboard', 'board', 'profile', 'present', 'question', 'solved', 'cinematic', 'landing', 'onboarding', 'loading', 'desktop-only']
+const stateArg = opt('states', ALL.join(','))
+const states = stateArg === 'none' ? [] : stateArg.split(',').map((s) => s.trim()).filter(Boolean)
+const unknown = states.filter((s) => !ALL.includes(s))
+if (unknown.length) {
+  console.error(`unknown state(s): ${unknown.join(', ')}\nknown: ${ALL.join(', ')}`)
+  process.exit(2)
+}
+const customJs = opt('js', '')
+const [W, H] = opt('size', '1440x900').split('x').map(Number)
+const BASE = opt('base', 'http://localhost:5200')
+const ASOF = opt('asof', '2026-12-16T18:00:00Z')
+const TIMEOUT = Number(opt('timeout', '180')) * 1000
+const stamp = new Date().toISOString().replace(/[-:]/g, '').replace(/\..*/, '').replace('T', '-')
+const OUT = path.resolve(opt('out', path.join(os.tmpdir(), 'codemas-ui-shots', stamp)))
+const SLOTS = Number(process.env.CODEMAS_UI_SLOTS || 2)
+const LOCKDIR = process.env.CODEMAS_UI_LOCKDIR || path.join(os.tmpdir(), 'codemas-ui-shoot')
+const CHROME = process.env.CHROME_PATH || '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'
+const PLAYER = 'uiqa'
+
+fs.mkdirSync(LOCKDIR, { recursive: true })
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
+
+// ---- a machine-wide queue ----------------------------------------------------------------------------------
+let slotDir = null
+function alive(pid) {
+  try {
+    process.kill(pid, 0)
+    return true
+  } catch {
+    return false
+  }
+}
+async function acquire() {
+  for (let waited = 0; ; waited++) {
+    for (let i = 0; i < SLOTS; i++) {
+      const dir = path.join(LOCKDIR, `slot-${i}`)
+      try {
+        fs.mkdirSync(dir)
+        fs.writeFileSync(path.join(dir, 'pid'), String(process.pid))
+        return { dir, i }
+      } catch {
+        try {
+          const pid = Number(fs.readFileSync(path.join(dir, 'pid'), 'utf8'))
+          const age = Date.now() - fs.statSync(dir).mtimeMs
+          if (!alive(pid) || age > 12 * 60_000) fs.rmSync(dir, { recursive: true, force: true })
+        } catch {
+          /* raced with its owner; try again */
+        }
+      }
+    }
+    if (waited % 20 === 0) console.log(`waiting for a free browser slot (${SLOTS} in use)…`)
+    await sleep(1500)
+  }
+}
+function release() {
+  if (slotDir) fs.rmSync(slotDir, { recursive: true, force: true })
+  slotDir = null
+}
+
+// ---- a tiny Chrome DevTools Protocol client ------------------------------------------------------------------
+async function connect(url) {
+  const ws = new WebSocket(url)
+  await new Promise((res, rej) => {
+    ws.onopen = res
+    ws.onerror = () => rej(new Error(`could not connect to ${url}`))
+  })
+  let id = 0
+  const pending = new Map()
+  const listeners = []
+  ws.onmessage = (ev) => {
+    const msg = JSON.parse(typeof ev.data === 'string' ? ev.data : ev.data.toString())
+    if (msg.id && pending.has(msg.id)) {
+      const p = pending.get(msg.id)
+      pending.delete(msg.id)
+      if (msg.error) p.reject(new Error(msg.error.message))
+      else p.resolve(msg.result)
+    } else if (msg.method) for (const l of listeners) l(msg)
+  }
+  return {
+    send: (method, params = {}, sessionId) =>
+      new Promise((resolve, reject) => {
+        const i = ++id
+        pending.set(i, { resolve, reject })
+        ws.send(JSON.stringify({ id: i, method, params, ...(sessionId ? { sessionId } : {}) }))
+      }),
+    on: (f) => listeners.push(f),
+  }
+}
+
+let chrome = null
+process.on('exit', () => {
+  if (chrome && !flag('keep')) {
+    try {
+      chrome.kill('SIGKILL')
+    } catch {
+      /* already gone */
+    }
+  }
+  release()
+})
+for (const sig of ['SIGINT', 'SIGTERM']) process.on(sig, () => process.exit(130))
+
+// Each state: a page expression (run with `useGame` in scope) that puts the UI into it, and how long to let it settle.
+const SETUP = {
+  hud: ['', 400],
+  playing: ['useGame.setState({ locked: true })', 400],
+  prompt: ["useGame.setState({ locked: true, prompt: { id: 'qa', label: 'Open the Day 3 present' } })", 500],
+  toast: ["useGame.getState().toast({ title: 'Found the Day 3 question', body: 'Solve it any time from its present, too.', tone: 'gold' })", 700],
+  menu: [`(() => { const b = document.querySelector('[data-qa="menu"]'); if (!b) return 'no [data-qa="menu"] element on the page'; b.click(); return null })()`, 700],
+  map: ["useGame.getState().setMode('map')", 2200],
+  leaderboard: ["useGame.getState().openModal({ kind: 'leaderboard' })", 900],
+  board: ["useGame.getState().openModal({ kind: 'board' })", 600],
+  profile: ["useGame.getState().openModal({ kind: 'profile' })", 900],
+  present: ["useGame.getState().openModal({ kind: 'present', day: 3 })", 600],
+  question: ['(async () => { await useGame.getState().find(3); return null })()', 1100],
+  solved: [
+    "(() => { const s = useGame.getState(); useGame.setState({ solves: { ...s.solves, 2: { day: 2, score: 912, solved_at: new Date().toISOString() } } }); s.openModal({ kind: 'present', day: 2 }); return null })()",
+    600,
+  ],
+  cinematic: ["useGame.setState({ mode: 'cinematic', recovering: { day: 2 } })", 900],
+  landing: ["useGame.setState({ phase: 'signed-out' })", 700],
+  onboarding: ["useGame.setState({ phase: 'onboarding' })", 900],
+}
+const RESET =
+  "(() => { window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', code: 'Escape', bubbles: true })); window.dispatchEvent(new KeyboardEvent('keyup', { key: 'Escape', code: 'Escape', bubbles: true })); document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', code: 'Escape', bubbles: true })); const s = useGame.getState(); useGame.setState({ modal: null, mode: 'play', prompt: null, toasts: [], locked: false, recovering: null, phase: 'ready', profile: s.profile }); return null })()"
+
+async function main() {
+  const slot = await acquire()
+  slotDir = slot.dir
+  const profileDir = path.join(LOCKDIR, `profile-${slot.i}`)
+  fs.rmSync(profileDir, { recursive: true, force: true }) // a fresh browser: no saved player
+  fs.mkdirSync(profileDir, { recursive: true })
+  chrome = spawn(
+    CHROME,
+    [
+      '--headless=new', `--user-data-dir=${profileDir}`, '--remote-debugging-port=0', `--window-size=${W},${H}`, '--no-first-run',
+      '--no-default-browser-check', '--disable-extensions', '--mute-audio', '--hide-scrollbars', '--ignore-gpu-blocklist', '--enable-gpu',
+      '--disable-background-timer-throttling', '--disable-renderer-backgrounding', '--disable-backgrounding-occluded-windows', 'about:blank',
+    ],
+    { stdio: 'ignore' },
+  )
+  let port = null
+  for (let i = 0; i < 100 && !port; i++) {
+    await sleep(150)
+    try {
+      const [p, wsPath] = fs.readFileSync(path.join(profileDir, 'DevToolsActivePort'), 'utf8').split('\n')
+      if (p && wsPath) port = { p, wsPath }
+    } catch {
+      /* not yet */
+    }
+  }
+  if (!port) throw new Error('Chrome did not start (no DevToolsActivePort)')
+  const cdp = await connect(`ws://127.0.0.1:${port.p}${port.wsPath}`)
+  const { targetInfos } = await cdp.send('Target.getTargets')
+  const page = targetInfos.find((t) => t.type === 'page')
+  const { sessionId } = await cdp.send('Target.attachToTarget', { targetId: page.targetId, flatten: true })
+  const send = (m, p) => cdp.send(m, p, sessionId)
+  const errors = []
+  cdp.on((msg) => {
+    if (msg.sessionId !== sessionId) return
+    if (msg.method === 'Runtime.consoleAPICalled' && msg.params.type === 'error') errors.push(msg.params.args.map((a) => a.value ?? a.description ?? '').join(' ').slice(0, 600))
+    if (msg.method === 'Runtime.exceptionThrown') errors.push(`exception: ${(msg.params.exceptionDetails.exception?.description ?? msg.params.exceptionDetails.text ?? '').slice(0, 600)}`)
+  })
+  await send('Runtime.enable')
+  await send('Page.enable')
+  const size = async (w, h) => send('Emulation.setDeviceMetricsOverride', { width: w, height: h, deviceScaleFactor: 1, mobile: false })
+  await size(W, H)
+  const evaluate = async (expr) => {
+    const r = await send('Runtime.evaluate', { expression: expr, awaitPromise: true, returnByValue: true })
+    if (r.exceptionDetails) throw new Error(r.exceptionDetails.exception?.description ?? r.exceptionDetails.text)
+    return r.result.value
+  }
+  const inPage = (body) => `(async () => { const useGame = window.__codemas.useGame; return await (${body || 'null'}) })()`
+  const shot = async (name) => {
+    const { data } = await send('Page.captureScreenshot', { format: 'png' })
+    const file = path.join(OUT, `${name}.png`)
+    fs.writeFileSync(file, Buffer.from(data, 'base64'))
+    return file
+  }
+  const load = async (query) => {
+    await send('Page.navigate', { url: `${BASE}/?${query}` })
+    const t0 = Date.now()
+    while (Date.now() - t0 < TIMEOUT) {
+      await sleep(600)
+      try {
+        const overlay = await evaluate(`(() => { const o = document.querySelector('vite-error-overlay'); return o ? (o.shadowRoot?.querySelector('.message')?.textContent ?? 'vite error overlay') : null })()`)
+        if (overlay) throw new Error(`COMPILE ERROR: ${overlay.slice(0, 1200)}`)
+        const st = await evaluate(`(() => { const g = window.__codemas?.useGame?.getState(); return g ? g.phase + '|' + g.worldReady : null })()`)
+        if (st && !st.startsWith('loading') && st.endsWith('true')) return st.split('|')[0]
+      } catch (e) {
+        if (String(e.message).startsWith('COMPILE ERROR')) throw e
+      }
+    }
+    throw new Error(`TIMEOUT: the app did not finish loading within ${TIMEOUT / 1000}s`)
+  }
+
+  fs.mkdirSync(OUT, { recursive: true })
+  const t0 = Date.now()
+  const query = `as=${PLAYER}&asof=${encodeURIComponent(ASOF)}`
+  let phase = await load(query)
+  console.log(`loaded in ${((Date.now() - t0) / 1000).toFixed(1)}s (phase ${phase})`)
+  // the loader fades out after the world is ready
+  await sleep(2200)
+  const results = []
+  // a fresh browser has no profile yet, so the app opens on the make-your-codebuster form: photograph it as is
+  if (phase === 'onboarding') {
+    if (states.includes('onboarding')) results.push(['onboarding', await shot('onboarding')])
+    await evaluate(
+      inPage(`(async () => { const { DEFAULT_AVATAR } = await import('/src/lib/types.ts'); useGame.getState().setProfile({ id: 'local-${PLAYER}', full_name: 'UI Check', username: '${PLAYER}', avatar: { ...DEFAULT_AVATAR, coat: '#c8324a' } }); return null })()`),
+    )
+    await sleep(1200)
+    phase = 'ready'
+  }
+  const inWorld = states.filter((s) => SETUP[s] && !(s === 'onboarding' && results.some((r) => r[0] === 'onboarding')))
+  for (const s of inWorld) {
+    try {
+      await evaluate(inPage(RESET))
+      await sleep(350)
+      const problem = await evaluate(inPage(SETUP[s][0]))
+      await sleep(SETUP[s][1])
+      if (typeof problem === 'string' && problem) console.log(`  ${s}: ${problem}`)
+      results.push([s, await shot(s)])
+    } catch (e) {
+      console.log(`  ${s}: failed: ${e.message.split('\n')[0]}`)
+    }
+  }
+  if (customJs) {
+    try {
+      await evaluate(inPage(RESET))
+      await sleep(350)
+      await evaluate(inPage(customJs))
+      await sleep(900)
+      results.push(['custom', await shot('custom')])
+    } catch (e) {
+      console.log(`  custom: failed: ${e.message.split('\n')[0]}`)
+    }
+  }
+  if (states.includes('loading')) {
+    await send('Page.navigate', { url: `${BASE}/?${query}&holdload` })
+    await sleep(3500)
+    results.push(['loading', await shot('loading')])
+  }
+  if (states.includes('desktop-only')) {
+    await size(820, 1000)
+    await send('Page.navigate', { url: `${BASE}/?${query}` })
+    await sleep(3000)
+    results.push(['desktop-only', await shot('desktop-only')])
+  }
+  console.log('\nSHOTS')
+  for (const [s, f] of results) console.log(`${s.padEnd(13)} ${f}`)
+  const errs = [...new Set(errors)].filter((e) => !/PerformanceMonitor|DevTools|THREE\.WebGLRenderer: .*extension|GPU stall/.test(e))
+  if (errs.length) console.log(`\nCONSOLE ERRORS (${errs.length})\n  ${errs.slice(0, 15).join('\n  ')}`)
+}
+
+main()
+  .then(() => process.exit(process.exitCode ?? 0))
+  .catch((e) => {
+    console.log(e.message)
+    process.exit(e.message.startsWith('COMPILE') ? 3 : e.message.startsWith('TIMEOUT') ? 4 : 1)
+  })
