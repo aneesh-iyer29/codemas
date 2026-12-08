@@ -37,8 +37,11 @@ void main() {
   gl_FragColor = vec4(vec3(1.0), a);
 }`
 
-/** Falling snow around the camera. `intensity` 0..1 picks how many flakes are drawn (heavier each day). */
-export function Snow({ intensity }: { intensity: number }) {
+/**
+ * Falling snow around the camera. `intensity` 0..1 picks how many flakes are drawn (heavier each day); `scale`
+ * thins that count (the low quality tier draws 0.35 of it).
+ */
+export function Snow({ intensity, scale = 1 }: { intensity: number; scale?: number }) {
   const { geometry, material } = useMemo(() => {
     const g = new THREE.BufferGeometry()
     const seeds = new Float32Array(MAX * 4)
@@ -59,7 +62,7 @@ export function Snow({ intensity }: { intensity: number }) {
     material.uniforms.uTime.value += dt
     material.uniforms.uCenter.value.copy(camera.position)
     material.uniforms.uPixel.value = size.height * gl.getPixelRatio() * 1.1
-    geometry.setDrawRange(0, Math.floor(MAX * (0.25 + 0.75 * intensity)))
+    geometry.setDrawRange(0, Math.floor(MAX * (0.25 + 0.75 * intensity) * scale))
   })
 
   return <points geometry={geometry} material={material} frustumCulled={false} />

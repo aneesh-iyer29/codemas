@@ -35,13 +35,14 @@ import { ActivityBoundary } from '../activity/hooks'
 import { bindCanvas } from '../activity/gestures'
 import { bindMouseLook } from '../activity/input'
 import { bindRenderer } from '../activity/transitions'
+import { declineQuality, loadQuality, onQuality, quality, type Quality } from '../lib/quality'
 import './dev'
 
 /**
  * Low evening sun whose shadow box follows the player, so shadows stay crisp wherever you walk.
  * It sits a bit higher than the glow in the sky, so shadows are long but not endless.
  */
-function Sunlight() {
+function Sunlight({ mapSize }: { mapSize: number }) {
   const light = useRef<THREE.DirectionalLight>(null)
   const dir = useMemo(() => new THREE.Vector3(SUN_DIR.x, 0.42, SUN_DIR.z).normalize(), [])
   const pinned = useMemo(() => new THREE.Vector3(), [])
@@ -71,7 +72,7 @@ function Sunlight() {
       color="#ffbf8c"
       intensity={2.7}
       castShadow
-      shadow-mapSize={[4096, 4096]}
+      shadow-mapSize={[mapSize, mapSize]}
       shadow-camera-left={-SHADOW_HALF}
       shadow-camera-right={SHADOW_HALF}
       shadow-camera-top={SHADOW_HALF}
@@ -145,7 +146,11 @@ function ReadySignal() {
   return null
 }
 
-function Scene({ highQuality }: { highQuality: boolean }) {
+/**
+ * `tier` is the quality now (a decline mid-session drops N8AO and snow); `lowAtLoad` is the tier the page loaded
+ * with, which the shadow map and multisampling keep until a reload (FEATURES.md §2.10).
+ */
+function Scene({ tier, lowAtLoad }: { tier: Quality; lowAtLoad: boolean }) {
   const date = useClock(30)
   const progress = useGame((s) => s.progress)
   const solves = useGame((s) => s.solves)
@@ -169,7 +174,7 @@ function Scene({ highQuality }: { highQuality: boolean }) {
       <fogExp2 attach="fog" args={[HAZE, FOG_DENSITY]} />
       {/* shadows take the cool sky colour; snow bounces light back up */}
       <hemisphereLight args={['#7f8fe0', '#e4dcef', 0.85]} />
-      <Sunlight />
+      <Sunlight mapSize={lowAtLoad ? 1024 : 4096} />
       <Environment resolution={256} frames={1}>
         <Lightformer form="rect" intensity={2.4} color="#ffc69a" position={[-8, 3, -10]} scale={[16, 5, 1]} />
         <Lightformer form="rect" intensity={1.2} color="#8fa2ff" position={[0, 14, 0]} rotation-x={Math.PI / 2} scale={[30, 30, 1]} />
@@ -179,7 +184,7 @@ function Scene({ highQuality }: { highQuality: boolean }) {
 
       <Sky />
       <Mountains />
-      <Snow intensity={Math.min(1, 0.15 + day / 12)} />
+      <Snow intensity={Math.min(1, 0.15 + day / 12)} scale={tier === 'low' ? 0.35 : 1} />
 
       {/* one variable step per frame, right after Player (−3) moves the body and before CameraDirector (−1) */}
       <Physics gravity={[0, -26, 0]} timeStep="vary" updatePriority={-2}>
@@ -222,8 +227,8 @@ function Scene({ highQuality }: { highQuality: boolean }) {
       <ReadySignal />
       <MapView />
 
-      <EffectComposer multisampling={highQuality ? 4 : 0} enableNormalPass={false}>
-        {highQuality ? <N8AO aoRadius={2} intensity={1.1} distanceFalloff={0.8} halfRes quality="performance" color="#3b3f7a" /> : <></>}
+      <EffectComposer multisampling={lowAtLoad ? 0 : 4} enableNormalPass={false}>
+        {tier === 'high' ? <N8AO aoRadius={2} intensity={1.1} distanceFalloff={0.8} halfRes quality="performance" color="#3b3f7a" /> : <></>}
         <Bloom mipmapBlur intensity={0.9} luminanceThreshold={0.9} luminanceSmoothing={0.25} radius={0.8} />
         <HueSaturation saturation={0.14} />
         <Vignette offset={0.3} darkness={0.42} />
@@ -233,9 +238,26 @@ function Scene({ highQuality }: { highQuality: boolean }) {
   )
 }
 
+/**
+ * Declines count only once the world has been ready a few seconds (shader compiles and decoding while it loads aren't
+ * the device being slow), and are remembered for the next load only once it has run a while.
+ */
+const SETTLE_MS = 5000
+const REMEMBER_AFTER_MS = 20_000
+
 export function World() {
-  const [highQuality, setHighQuality] = useState(true)
-  const [dpr, setDpr] = useState(1.5)
+  const lowAtLoad = loadQuality() === 'low'
+  const [tier, setTier] = useState<Quality>(quality)
+  const [dpr, setDpr] = useState(lowAtLoad ? 1 : 1.5)
+  const readyAt = useRef(0)
+  useEffect(() => onQuality(setTier), [])
+  useEffect(
+    () =>
+      useGame.subscribe((st) => {
+        if (st.worldReady && !readyAt.current) readyAt.current = performance.now()
+      }),
+    [],
+  )
   return (
     <Canvas
       id="world"
@@ -252,13 +274,17 @@ export function World() {
       {FPS > 0 && <FixedRate fps={FPS} />}
       <PerformanceMonitor
         onDecline={() => {
-          setDpr(1)
-          setHighQuality(false)
+          // ?fps=N steps frames from a timer, so its frame rate says nothing about the device
+          const since = readyAt.current > 0 ? performance.now() - readyAt.current : 0
+          if (FPS > 0 || since < SETTLE_MS) return
+          if (declineQuality(since > REMEMBER_AFTER_MS && !SHOT)) setDpr(1)
         }}
-        onIncline={() => setDpr(Math.min(2, window.devicePixelRatio))}
+        onIncline={() => {
+          if (quality() === 'high') setDpr(Math.min(2, window.devicePixelRatio))
+        }}
       />
       <Suspense fallback={null}>
-        <Scene highQuality={highQuality} />
+        <Scene tier={tier} lowAtLoad={lowAtLoad} />
       </Suspense>
     </Canvas>
   )

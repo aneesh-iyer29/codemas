@@ -11,6 +11,7 @@ import { RING_PATH, groundHeight, pathMask, rng } from './shape'
 import { makeSnowyMaterial, roughen } from './materials'
 import { PINE_UV, pineAtlas } from './textures'
 import { SHADOW_FOCUS, SHADOW_REACH } from './sunFocus'
+import { loadQuality } from '../lib/quality'
 
 const tmpN = new THREE.Vector3()
 const tmpA = new THREE.Vector3()
@@ -356,8 +357,8 @@ function CulledInstances({ name, matrices, spheres, colors, material, levels }: 
   )
 }
 
-/** Full pines (with shadows) this close to the camera, ... */
-const PINE_NEAR = 140
+/** Full pines (with shadows) this close to the camera (60 on the low quality tier), ... */
+const PINE_NEAR = loadQuality() === 'low' ? 60 : 140
 /** ... the lighter pine out to here (still casting shadows, which reach a long way in the low sun), the far one beyond. */
 const PINE_MID = 340
 /** Full boulders this close, a coarser one beyond. */

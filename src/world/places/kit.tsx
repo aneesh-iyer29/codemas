@@ -14,6 +14,7 @@ import { makeSnowyMaterial } from '../materials'
 import { barkTexture, pineAtlas, woodTexture } from '../textures'
 import { makePineGeometry } from '../Forest'
 import { FONT_BODY, FONT_DISPLAY, FONT_MONO, FONT_STRONG } from '../fonts'
+import { lodScale } from '../../lib/quality'
 
 /** A place a day's locked gift can be hidden. Coordinates are POI-local; y is where the gift's base sits. */
 export type HidingSpot = { id: string; label: string; x: number; y: number; z: number }
@@ -175,7 +176,9 @@ export function Detail({ range = 110, children }: { range?: number; children: Re
     const g = ref.current
     if (!g) return
     g.getWorldPosition(tmp)
-    g.visible = tmp.distanceToSquared(camera.position) < range * range
+    // the low quality tier draws them out to 0.7 of the range
+    const r = range * lodScale()
+    g.visible = tmp.distanceToSquared(camera.position) < r * r
   })
   return <group ref={ref}>{children}</group>
 }
