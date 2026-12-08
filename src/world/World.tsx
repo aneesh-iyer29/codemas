@@ -1,3 +1,5 @@
+import { Details } from './Details'
+import { Sectors } from './sectors'
 import { Suspense, useMemo, useRef, useState } from 'react'
 import { Canvas, useFrame, useThree } from '@react-three/fiber'
 import { Environment, Lightformer, PerformanceMonitor } from '@react-three/drei'
@@ -125,6 +127,8 @@ function Scene({ highQuality }: { highQuality: boolean }) {
         <Presents topReady={grown.size >= 11 && !growing} />
         <Spawn />
         <HiddenGifts />
+        <Details />
+        <Sectors />
         <Pois />
         {phase === 'ready' && <Player />}
         <DevPhysicsHandle />

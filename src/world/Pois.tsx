@@ -66,7 +66,7 @@ function Marker({ discovered }: { discovered: boolean }) {
   const ref = useRef<THREE.Group>(null)
   const glow = useGlowTexture()
   useFrame(({ clock }) => {
-    ref.current!.position.y = 11 + Math.sin(clock.elapsedTime * 1.4) * 0.4
+    ref.current!.position.y = 18 + Math.sin(clock.elapsedTime * 1.4) * 0.4
     ref.current!.rotation.y = clock.elapsedTime * 0.8
   })
   const color = discovered ? '#9fd8ff' : '#f3ead6'

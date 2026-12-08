@@ -20,6 +20,8 @@ export function rng(seed: number) {
 
 // --- Terrain -----------------------------------------------------------------------------------------------
 export const BASIN_DEPTH = 1.1
+/** POIs sit on a flat pad this wide (radius, m); the terrain eases back to normal over the next 12 m. */
+export const POI_FLAT = 36
 const POI_XZ = POIS.map((p) => clockPos(p.hour))
 
 /** Ground height: soft snow drifts on the play area, flattened at plazas, rising into hills at the edge. */
@@ -27,7 +29,7 @@ export function groundHeight(x: number, z: number): number {
   const r = Math.hypot(x, z)
   let h = 0.38 * Math.sin(x * 0.075 + 1.3) * Math.cos(z * 0.068) + 0.22 * Math.sin(x * 0.19 + z * 0.16) + 0.1 * Math.sin(z * 0.43 - x * 0.31)
   let flat = smoothstep(CLEARING_RADIUS - 10, CLEARING_RADIUS + 4, r) // tree clearing
-  for (const [px, pz] of POI_XZ) flat *= smoothstep(22, 32, Math.hypot(x - px, z - pz))
+  for (const [px, pz] of POI_XZ) flat *= smoothstep(POI_FLAT, POI_FLAT + 12, Math.hypot(x - px, z - pz))
   flat *= smoothstep(30, 44, Math.hypot(x - SPAWN.x, z - (SPAWN.z - 10)))
   h *= flat
   h -= BASIN_DEPTH * (1 - smoothstep(5, 21, r)) // a soft hollow under the tree where the presents sit
