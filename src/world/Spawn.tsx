@@ -29,6 +29,14 @@ const HALL_POS = rel(-21, -31)
 const HALL_YAW = facing(HALL_POS, 0, -5)
 export const BOARD_POS = HALL_POS
 
+/**
+ * The reading circle east of the path to the gate (its centre relative to spawn, like the rest of the layout): the four
+ * signboards stand side by side round its far side, each facing the centre, and its open side faces spawn, so from
+ * there all four show at once, in reading order from left to right. `arc` is the distance round the circle between
+ * neighbouring boards' centres, which leaves 2.2 m between their frames.
+ */
+const CIRCLE = { x: 13, z: -7, r: 11, arc: 9.1 }
+
 const fmtLaunch = (d: Date) =>
   d.toLocaleString('en-US', { weekday: 'long', month: 'long', day: 'numeric', hour: 'numeric', minute: '2-digit', timeZone: 'America/New_York' }) + ' ET'
 
@@ -530,11 +538,13 @@ export function Spawn() {
   const openBoard = useMemo(() => () => openModal({ kind: 'board' }), [openModal])
   const openScores = useMemo(() => () => openModal({ kind: 'leaderboard' }), [openModal])
   const boards = useMemo(() => {
-    const at = (x: number, z: number) => {
-      const p = rel(x, z)
-      return { pos: p, yaw: facing(p, 0, -3) }
+    const mid = Math.atan2(CIRCLE.x, -CIRCLE.z) // the bearing from spawn through the circle's centre
+    const at = (k: number) => {
+      const a = mid + ((k - 1.5) * CIRCLE.arc) / CIRCLE.r
+      const p = rel(CIRCLE.x + Math.sin(a) * CIRCLE.r, CIRCLE.z - Math.cos(a) * CIRCLE.r)
+      return { pos: p, yaw: facing(p, CIRCLE.x, CIRCLE.z) }
     }
-    return { how: at(13, -19), score: at(19, -28), keys: at(21, -38), leaders: at(-19, -12) }
+    return { how: at(0), score: at(1), keys: at(2), leaders: at(3) }
   }, [])
   const W = 6.4
   const H = 4
