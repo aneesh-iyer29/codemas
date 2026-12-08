@@ -1,7 +1,8 @@
-import { useMemo, useRef } from 'react'
+import { useEffect, useMemo, useRef } from 'react'
 import { useFrame } from '@react-three/fiber'
 import { Stars } from '@react-three/drei'
 import * as THREE from 'three'
+import { bindEnvTarget } from './EnvDriver'
 
 /** Where the sun has just set: low over the north-west hills, behind the tree as seen from spawn. */
 export const SUN_DIR = new THREE.Vector3(-0.62, 0.16, -0.77).normalize()
@@ -67,17 +68,23 @@ export function Sky() {
     [],
   )
   const mat = useRef<THREE.ShaderMaterial>(null)
+  const stars = useRef<THREE.Points>(null)
+  // the env's `stars` switch (activity/env.ts) shows and hides them
+  useEffect(() => {
+    bindEnvTarget('stars', stars.current)
+    return () => bindEnvTarget('stars', null)
+  }, [])
   useFrame((_, dt) => {
     if (mat.current) mat.current.uniforms.uTime.value += dt
   })
   return (
-    <group>
+    <group name="sky">
       <mesh scale={900} renderOrder={-10} frustumCulled={false}>
         <sphereGeometry args={[1, 48, 24]} />
         <shaderMaterial ref={mat} vertexShader={vert} fragmentShader={frag} uniforms={uniforms} side={THREE.BackSide} depthWrite={false} fog={false} />
       </mesh>
       {/* the first stars of the evening, high up on the dark side */}
-      <Stars radius={2600} depth={80} count={1800} factor={7} saturation={0} fade speed={0.3} />
+      <Stars ref={stars} radius={2600} depth={80} count={1800} factor={7} saturation={0} fade speed={0.3} />
     </group>
   )
 }

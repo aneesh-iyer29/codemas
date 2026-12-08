@@ -12,6 +12,8 @@ import { makeSnowyMaterial, roughen } from './materials'
 import { PINE_UV, pineAtlas } from './textures'
 import { SHADOW_FOCUS, SHADOW_REACH } from './sunFocus'
 import { loadQuality } from '../lib/quality'
+import { railBlocked } from './rail/route'
+import { envNow } from '../activity/env'
 
 const tmpN = new THREE.Vector3()
 const tmpA = new THREE.Vector3()
@@ -132,7 +134,8 @@ export function makeFarPineGeometry(seed = 7) {
   return mergeGeometries(parts)!
 }
 
-type Placed = { x: number; z: number; s: number; rot: number }
+/** `i` is the order it was drawn in: its size variation, turn and model variant follow it, so dropping others moves nothing. */
+type Placed = { x: number; z: number; s: number; rot: number; i: number }
 
 
 /** How much of the shared pine forest / boulders the biome under (x, z) wants there (0..1). */
@@ -148,7 +151,8 @@ function placeTrees(): Placed[] {
   const CELL = 9
   const grid = new Map<number, Placed[]>()
   const cellOf = (cx: number, cz: number) => (cx + 1000) * 4096 + cz + 1000
-  const place = (t: Placed) => {
+  const place = (p: Omit<Placed, 'i'>) => {
+    const t = { ...p, i: out.length }
     out.push(t)
     const k = cellOf(Math.floor(t.x / CELL), Math.floor(t.z / CELL))
     const list = grid.get(k)
@@ -207,10 +211,21 @@ function placeTrees(): Placed[] {
       if (!blocked(x, z, 4.5 * s)) place({ x, z, s, rot: rand() * Math.PI * 2 })
     }
   }
-  return out
+  return out.filter(keepPine)
 }
 
-type Level = {
+/**
+ * The rail corridor and a biome's pineVeto rule pines out after every draw is made, so the stream, the spacing and every
+ * other pine's place, size, turn and model stay exactly as they were (addendum 3). The pad is FEATURES' 1.5 + (s − 1),
+ * widened for big pines so the lowest whorl (3.85·s from the trunk) stays 0.3 m clear of a 2.7 m coach.
+ */
+function keepPine(t: Placed) {
+  if (railBlocked(t.x, t.z, Math.max(1.5 + Math.max(0, t.s - 1), 3.85 * t.s - 2.85))) return false
+  const veto = BIOMES[sectorOf(t.x, t.z)].pineVeto
+  return !veto?.(t.x, t.z, Math.hypot(t.x, t.z))
+}
+
+export type Level = {
   /** Model variants, alternated by instance index. */
   geometries: THREE.BufferGeometry[]
   /** Used up to this distance from the camera (m); the last level takes everything beyond. */
@@ -230,8 +245,10 @@ const _frustum = new THREE.Frustum()
  * against the view (with a margin for the frame of lag), given a level of detail by its distance, and packed into
  * one InstancedMesh per level and variant. Instances within SHADOW_REACH of the sun's shadow focus are kept at the
  * first level even out of view, so the shadows they throw into the view stay put.
+ * With `envLod`, the env's forestLod (activity/env.ts) overrides the first level's distance (`near`), the second's
+ * (`mid`, when there are three or more) and the shadow-focus radius (`shadowReach`).
  */
-function CulledInstances({ name, matrices, spheres, colors, material, levels }: {
+export function CulledInstances({ name, matrices, spheres, colors, index, material, levels, envLod = false }: {
   name: string
   /** 16 floats per instance */
   matrices: Float32Array
@@ -239,8 +256,11 @@ function CulledInstances({ name, matrices, spheres, colors, material, levels }: 
   spheres: Float32Array
   /** linear r, g, b per instance */
   colors?: Float32Array
+  /** per instance, the number its model variant follows (default: its own index) */
+  index?: Uint32Array
   material: THREE.Material
   levels: Level[]
+  envLod?: boolean
 }) {
   const n = spheres.length / 4
   const { meshes, base } = useMemo(() => {
@@ -264,7 +284,18 @@ function CulledInstances({ name, matrices, spheres, colors, material, levels }: 
     return { meshes, base }
   }, [levels, material, n, name, colors])
   useEffect(() => () => meshes.forEach((m) => m.dispose()), [meshes])
-  const state = useMemo(() => ({ lod: new Uint8Array(n).fill(255), counts: new Int32Array(meshes.length), key: new Float64Array(34), dirty: true }), [n, meshes])
+  // dev surveys (rail/conflicts.ts) read every instance, not just the ones packed for the current camera: the first
+  // mesh carries the full list and the near models, the others are marked to skip
+  useEffect(() => {
+    meshes.forEach((m, i) => {
+      m.userData.survey = i === 0 ? { matrices, count: n, index, geometries: levels[0].geometries } : null
+      m.userData.surveySkip = i > 0
+    })
+  }, [meshes, matrices, n, index, levels])
+  const state = useMemo(
+    () => ({ lod: new Uint8Array(n).fill(255), counts: new Int32Array(meshes.length), key: new Float64Array(34), dirty: true, env: null as typeof envNow.forestLod, until: new Float64Array(levels.length), reach: SHADOW_REACH }),
+    [n, meshes, levels],
+  )
   useEffect(() => {
     state.dirty = true
   }, [matrices, state])
@@ -283,6 +314,15 @@ function CulledInstances({ name, matrices, spheres, colors, material, levels }: 
     if (key[32] !== SHADOW_FOCUS.x || key[33] !== SHADOW_FOCUS.z) same = false
     key[32] = SHADOW_FOCUS.x
     key[33] = SHADOW_FOCUS.z
+    const env = envLod ? envNow.forestLod : null
+    if (state.env !== env || state.dirty) {
+      state.env = env
+      same = false
+      for (let k = 0; k < levels.length; k++) state.until[k] = levels[k].until
+      if (env?.near !== undefined) state.until[0] = env.near
+      if (env?.mid !== undefined && levels.length > 2) state.until[1] = env.mid
+      state.reach = env?.shadowReach ?? SHADOW_REACH
+    }
     if (same) return
     state.dirty = false
 
@@ -290,8 +330,8 @@ function CulledInstances({ name, matrices, spheres, colors, material, levels }: 
     const P = _frustum.setFromProjectionMatrix(_pv).planes
     const cx = we[12], cy = we[13], cz = we[14]
     const fx = SHADOW_FOCUS.x, fz = SHADOW_FOCUS.z
-    const reach2 = SHADOW_REACH * SHADOW_REACH
-    const { lod, counts } = state
+    const reach2 = state.reach * state.reach
+    const { lod, counts, until } = state
     counts.fill(0)
     const last = levels.length - 1
     for (let i = 0; i < n; i++) {
@@ -316,11 +356,11 @@ function CulledInstances({ name, matrices, spheres, colors, material, levels }: 
           continue
         }
         const prev = lod[i]
-        while (li < last && d > levels[li].until + (prev <= li ? HYSTERESIS : -HYSTERESIS)) li++
+        while (li < last && d > until[li] + (prev <= li ? HYSTERESIS : -HYSTERESIS)) li++
       }
       if (FORCE_LOD >= 0) li = Math.min(FORCE_LOD, last)
       lod[i] = li
-      const mi = base[li] + (i % levels[li].geometries.length)
+      const mi = base[li] + ((index ? index[i] : i) % levels[li].geometries.length)
       const mesh = meshes[mi]
       const c = counts[mi]++
       const dst = mesh.instanceMatrix.array as Float32Array
@@ -378,15 +418,17 @@ function pineInstances(trees: Placed[], bound: THREE.Sphere) {
   const matrices = new Float32Array(n * 16)
   const spheres = new Float32Array(n * 4)
   const colors = new Float32Array(n * 3)
+  const index = new Uint32Array(n)
   trees.forEach((t, i) => {
-    const sy = t.s * (0.9 + (i % 5) * 0.06)
+    index[i] = t.i
+    const sy = t.s * (0.9 + (t.i % 5) * 0.06)
     const y = groundHeight(t.x, t.z) - 0.2
     _m.compose(_p.set(t.x, y, t.z), _q.setFromAxisAngle(UP, t.rot), _s.set(t.s, sy, t.s)).toArray(matrices, i * 16)
     spheres.set([t.x, y + bound.center.y * sy, t.z, bound.radius * Math.max(t.s, sy)], i * 4)
     _col.set(BIOMES[sectorOf(t.x, t.z)].pineTint ?? '#ffffff')
     colors.set([_col.r, _col.g, _col.b], i * 3)
   })
-  return { matrices, spheres, colors }
+  return { matrices, spheres, colors, index }
 }
 
 /** Snow-capped boulders scattered over the open ground, a few big ones and many small. */
@@ -404,9 +446,10 @@ function placeRocks(): Placed[] {
     if (Math.hypot(x - SPAWN.x, z - (SPAWN.z - 12)) < 64) continue
     if (z > 0 && z < SPAWN.z && Math.abs(x) < 12 + z * 0.12) continue
     const big = rand() < 0.12
-    out.push({ x, z, s: big ? 1.8 + rand() * 1.6 : 0.35 + rand() * 0.8, rot: rand() * Math.PI * 2 })
+    out.push({ x, z, s: big ? 1.8 + rand() * 1.6 : 0.35 + rand() * 0.8, rot: rand() * Math.PI * 2, i: out.length })
   }
-  return out
+  // the rail corridor, after every draw (as for the pines)
+  return out.filter((r) => !railBlocked(r.x, r.z, 1.5 + Math.max(0, r.s - 1)))
 }
 
 function rockGeometry(detail: number) {
@@ -422,8 +465,8 @@ function rockInstances(rocks: Placed[], bound: THREE.Sphere) {
   const spheres = new Float32Array(rocks.length * 4)
   rocks.forEach((r, i) => {
     const y = groundHeight(r.x, r.z) - r.s * 0.18
-    const sx = r.s * (1 + (i % 3) * 0.15)
-    _q.setFromEuler(_e.set(0.15 * Math.sin(i), r.rot, 0.12 * Math.cos(i * 3)))
+    const sx = r.s * (1 + (r.i % 3) * 0.15)
+    _q.setFromEuler(_e.set(0.15 * Math.sin(r.i), r.rot, 0.12 * Math.cos(r.i * 3)))
     _m.compose(_p.set(r.x, y, r.z), _q, _s.set(sx, r.s, r.s)).toArray(matrices, i * 16)
     spheres.set([r.x, y, r.z, bound.radius * sx], i * 4)
   })
@@ -475,8 +518,8 @@ export function Forest() {
 
   return (
     <group name="forest" userData={userData}>
-      <CulledInstances name="pines" material={pineMaterial} levels={pines.levels} matrices={pines.matrices} spheres={pines.spheres} colors={pines.colors} />
-      <CulledInstances name="rocks" material={rockMaterial} levels={boulders.levels} matrices={boulders.matrices} spheres={boulders.spheres} />
+      <CulledInstances name="pines" material={pineMaterial} levels={pines.levels} matrices={pines.matrices} spheres={pines.spheres} colors={pines.colors} index={pines.index} envLod />
+      <CulledInstances name="rocks" material={rockMaterial} levels={boulders.levels} matrices={boulders.matrices} spheres={boulders.spheres} envLod />
       <RigidBody type="fixed" colliders={false}>
         {colliders.map((t, i) => (
           <CylinderCollider key={i} args={[3, 0.6 * t.s]} position={[t.x, groundHeight(t.x, t.z) + 3, t.z]} />

@@ -6,7 +6,8 @@ import { useGame } from '../lib/store'
 import { RAMP, rampPoint } from './shape'
 import { GROW_SECONDS } from './BranchPath'
 import { RECOVER_SECONDS } from './HiddenGifts'
-import { FOG_DENSITY } from './Sky'
+import { envBase, envNow } from '../activity/env'
+import { envStep } from './EnvDriver'
 import { activityCamera, activityLate } from '../activity/driver'
 import { cameraOut, rigState, RETURN_BLEND, takeCameraSnap } from '../activity/camera'
 
@@ -22,8 +23,12 @@ const look = new THREE.Vector3()
 
 /**
  * Owns the camera: first person, an activity's rig, the top-down map, the branch-growing cinematic, and the landing
- * orbit. Its frame runs after the physics step (priority −1) and before everything else: the rig, the fog, the
- * camera's matrices, then the activity's late(camera), so every later frame reads the final camera.
+ * orbit. Its frame runs after the physics step (priority −1) and before everything else: the env stack (envStep), the
+ * rig, the fog, the camera's matrices, then the activity's late(camera), so every later frame reads the final camera.
+ * It is the one writer of `scene.fog` and `scene.background`: density = the env's base × the mode's factor (map 0,
+ * landing orbit 0.55, a rig's fogScale, the dev pin's multiplier). Only the mode's factor eases (mode changes); the
+ * env's own density, colour and background follow the env's blend exactly. The map shows the plain overworld: the
+ * world's own colours, and the overworld even under hideWorld (envStep).
  */
 export function CameraDirector() {
   const { camera, scene } = useThree()
@@ -32,9 +37,14 @@ export function CameraDirector() {
   const blend = useRef(1)
   const blendSeconds = useRef(1.1)
   const proj = useRef({ fov: -1, near: -1 })
+  const envSeen = useRef(-1)
+  const mapSeen = useRef(false)
+  const fogK = useRef(1) // the mode's fog factor, eased toward each mode's own
 
   useFrame((_, dt) => {
     const st = useGame.getState()
+    const mapOpen = st.phase === 'ready' && st.mode === 'map' // the 'map' key below
+    envStep(dt, mapOpen)
     // an activity's rig, while playing (the map and the cinematics keep their own views)
     const rig = st.phase === 'ready' && st.mode === 'play' && activityCamera(cameraOut, dt, cam)
     rigState.on = rig
@@ -52,16 +62,23 @@ export function CameraDirector() {
     const ease = 1 - Math.pow(1 - blend.current, 3)
     const fog = scene.fog as THREE.FogExp2 | null
     const t = performance.now() / 1000
+    if (envSeen.current !== envNow.version || mapSeen.current !== mapOpen) {
+      envSeen.current = envNow.version
+      mapSeen.current = mapOpen
+      if (fog) fog.color.copy(mapOpen ? envBase.fogColor : envNow.fogColor)
+      const bg = scene.background as THREE.Color | null
+      if (bg?.isColor) bg.copy(mapOpen ? envBase.background : envNow.background)
+    }
 
     let fov = 72
     let near = 0.1
-    let fogDensity = FOG_DENSITY
+    let fogMode = 1 // this mode's factor on the env's density
     if (key === 'activity') {
       tmpObj.position.copy(cameraOut.pos)
       tmpObj.quaternion.copy(cameraOut.quat)
       fov = cameraOut.fov
       near = cameraOut.near
-      fogDensity = FOG_DENSITY * cameraOut.fogScale
+      fogMode = cameraOut.fogScale
     } else if (key === 'attract') {
       // a slow, high orbit over the whole valley: the tree in the middle and every place around it
       const a = t * 0.03 + 2.4
@@ -71,14 +88,14 @@ export function CameraDirector() {
       // aim a little left of the tree so the valley sits to the right of the landing card
       tmpObj.lookAt(-Math.cos(a) * 130, 0, Math.sin(a) * 130)
       fov = 60
-      fogDensity = FOG_DENSITY * 0.55
+      fogMode = 0.55
     } else if (key === 'map') {
       tmpP.set(0, MAP_HEIGHT, 0.01)
       tmpObj.position.copy(tmpP)
       tmpObj.up.set(0, 0, -1) // 12 o'clock at the top of the screen
       tmpObj.lookAt(0, 0, 0)
       fov = 50
-      fogDensity = 0
+      fogMode = 0
     } else if (key === 'recover' && st.recovering) {
       // follow the gift home: close on the lock bursting, then chase it over the world, then watch it land
       const e = (performance.now() - st.recovering.start) / 1000
@@ -134,7 +151,8 @@ export function CameraDirector() {
       cam.quaternion.copy(tmpObj.quaternion)
       cam.fov = devCam.fov ?? 60
       cam.near = 0.1
-      if (fog) fog.density = FOG_DENSITY * (devCam.fog ?? 1)
+      fogK.current = devCam.fog ?? 1
+      if (fog) fog.density = envNow.fogDensity * fogK.current
     } else {
       if (ease >= 1) {
         cam.position.copy(tmpObj.position)
@@ -153,7 +171,9 @@ export function CameraDirector() {
         if (Math.abs(fov - cam.fov) < 1e-3) cam.fov = fov
         cam.near = near
       }
-      if (fog) fog.density += (fogDensity - fog.density) * Math.min(1, dt * 3)
+      // only the mode's factor eases (into the map, the landing orbit, a rig); the env's density lands as the env blends it
+      fogK.current += (fogMode - fogK.current) * Math.min(1, dt * 3)
+      if (fog) fog.density = envNow.fogDensity * fogK.current
     }
     if (cam.fov !== proj.current.fov || cam.near !== proj.current.near) {
       cam.updateProjectionMatrix()

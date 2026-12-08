@@ -2,7 +2,7 @@ import { Suspense, useEffect, useMemo, useRef, useState } from 'react'
 import { Canvas, useFrame, useThree } from '@react-three/fiber'
 import { Environment, Lightformer, PerformanceMonitor } from '@react-three/drei'
 import { Physics, useRapier } from '@react-three/rapier'
-import { Bloom, EffectComposer, HueSaturation, N8AO, ToneMapping, Vignette } from '@react-three/postprocessing'
+import { Bloom, EffectComposer, N8AO, ToneMapping, Vignette } from '@react-three/postprocessing'
 import { ToneMappingMode } from 'postprocessing'
 import * as THREE from 'three'
 import { useClock } from '../lib/clock'
@@ -29,8 +29,14 @@ import { Details } from './Details'
 import { Sectors } from './sectors'
 import { Center } from './Center'
 import { Safe } from './Safe'
+import { GradeEffect } from './GradeEffect'
+import { bindEnvTarget, EnvDriver } from './EnvDriver'
+import { buildRailMask } from './rail/conflicts'
 import { SHADOW_FOCUS, SHADOW_HALF } from './sunFocus'
-import { FPS, PLAY, SHOT, shows } from '../lib/devflags'
+import { FPS, PLAY, RAILMASK, SHOT, shows } from '../lib/devflags'
+import { backend } from '../lib/backend'
+import { startWorldClock } from '../lib/worldTime'
+import { tickRail } from './rail/timetable'
 import { endActivity, lifecycle, useActivity } from '../activity/store'
 import { ActivityBoundary } from '../activity/hooks'
 import { bindCanvas } from '../activity/gestures'
@@ -38,6 +44,28 @@ import { bindMouseLook } from '../activity/input'
 import { bindRenderer } from '../activity/transitions'
 import { declineQuality, loadQuality, onQuality, quality, type Quality } from '../lib/quality'
 import './dev'
+import { groundHeight, smoothstep } from './shape'
+
+/**
+ * The sun's shadow box (±SHADOW_HALF, following the player) fades out over its outer 15% instead of stopping at a
+ * hard edge, which showed as a dark rectangle from high views (addendum 5). Inside that band nothing changes: the
+ * branch is skipped and the shadow is today's. Patched into three's PCF lookup once, before anything compiles.
+ */
+const EDGE_GLSL = `
+				vec2 cmEdge = min( shadowCoord.xy, 1.0 - shadowCoord.xy );
+				float cmEdgeD = min( cmEdge.x, cmEdge.y );
+				if ( cmEdgeD < 0.15 ) shadow = mix( 1.0, shadow, smoothstep( 0.0, 0.15, cmEdgeD ) );`
+if (!THREE.ShaderChunk.shadowmap_pars_fragment.includes('cmEdge')) {
+  const chunk = THREE.ShaderChunk.shadowmap_pars_fragment
+  const at = ') * 0.2;'
+  if (chunk.split(at).length === 2) THREE.ShaderChunk.shadowmap_pars_fragment = chunk.replace(at, at + EDGE_GLSL)
+  else if (import.meta.env.DEV) console.warn('[world] shadow edge fade: three\'s PCF chunk changed; the box edge stays hard')
+}
+/**
+ * Shadow strength by camera height above the ground: today's up to 150 m (walking, gliding, the lighthouse gallery,
+ * drone views), easing to 0.6 by 700 m (the landing orbit and the far views), where the box reads as a patch.
+ */
+const shadowByHeight = (h: number) => 1 - 0.4 * smoothstep(150, 700, h)
 
 /**
  * Low evening sun whose shadow box follows the player, so shadows stay crisp wherever you walk.
@@ -48,9 +76,15 @@ function Sunlight({ mapSize }: { mapSize: number }) {
   const dir = useMemo(() => new THREE.Vector3(SUN_DIR.x, 0.42, SUN_DIR.z).normalize(), [])
   const pinned = useMemo(() => new THREE.Vector3(), [])
   const idle = useMemo(() => new THREE.Vector3(0, 10, 0), [])
-  useFrame(() => {
+  useEffect(() => {
+    bindEnvTarget('sun', light.current)
+    return () => bindEnvTarget('sun', null)
+  }, [])
+  useFrame(({ camera }) => {
     const l = light.current!
     const st = useGame.getState()
+    const k = shadowByHeight(camera.position.y - groundHeight(camera.position.x, camera.position.z))
+    if (l.shadow.intensity !== k) l.shadow.intensity = k
     // dev: a pinned review camera (__codemas.cam) gets shadows around whatever it looks at
     const devCam = import.meta.env.DEV ? (window as unknown as { __codemas?: { cam?: { look: number[] } | null } }).__codemas?.cam : null
     const focus = devCam
@@ -137,6 +171,17 @@ function FixedRate({ fps }: { fps: number }) {
   return null
 }
 
+/**
+ * Samples the rail clock once at the very start of each frame (before Player's −3), so the driver, the camera rig, the
+ * seat and the coaches all read the same `railNow()` (train.md §9.1).
+ */
+function FrameClock() {
+  useFrame(() => {
+    tickRail()
+  }, -10)
+  return null
+}
+
 /** Flips worldReady after the first frames render, so the loading screen can fade. */
 function ReadySignal() {
   const frames = useRef(0)
@@ -153,6 +198,31 @@ function ReadySignal() {
  */
 function Scene({ tier, lowAtLoad }: { tier: Quality; lowAtLoad: boolean }) {
   const date = useClock(30)
+  const hemi = useRef<THREE.HemisphereLight>(null)
+  const overworld = useRef<THREE.Group>(null)
+  useEffect(() => {
+    bindEnvTarget('hemi', hemi.current)
+    bindEnvTarget('overworld', overworld.current)
+    return () => {
+      bindEnvTarget('hemi', null)
+      bindEnvTarget('overworld', null)
+    }
+  }, [])
+  const railMask = useMemo(() => (RAILMASK ? buildRailMask() : null), [])
+  // one element for the page: drei's EnvironmentPortal re-runs its scene effect whenever its children change identity
+  // (inline Lightformers do on every render), and that effect's cleanup and re-run put environmentIntensity back to 1,
+  // undoing the env's night ×0.3 (EnvDriver also re-asserts it each frame); it no longer re-renders the cube either
+  const environment = useMemo(
+    () => (
+      <Environment resolution={256} frames={1}>
+        <Lightformer form="rect" intensity={2.4} color="#ffc69a" position={[-8, 3, -10]} scale={[16, 5, 1]} />
+        <Lightformer form="rect" intensity={1.2} color="#8fa2ff" position={[0, 14, 0]} rotation-x={Math.PI / 2} scale={[30, 30, 1]} />
+        <Lightformer form="ring" intensity={3} color="#fff1d6" position={[8, 10, 6]} scale={4} />
+        <Lightformer form="rect" intensity={0.8} color="#ece8f6" position={[0, -6, 0]} rotation-x={-Math.PI / 2} scale={[30, 30, 1]} />
+      </Environment>
+    ),
+    [],
+  )
   const progress = useGame((s) => s.progress)
   const solves = useGame((s) => s.solves)
   const profile = useGame((s) => s.profile)
@@ -174,50 +244,51 @@ function Scene({ tier, lowAtLoad }: { tier: Quality; lowAtLoad: boolean }) {
       <color attach="background" args={[HAZE]} />
       <fogExp2 attach="fog" args={[HAZE, FOG_DENSITY]} />
       {/* shadows take the cool sky colour; snow bounces light back up */}
-      <hemisphereLight args={['#7f8fe0', '#e4dcef', 0.85]} />
+      <hemisphereLight ref={hemi} args={['#7f8fe0', '#e4dcef', 0.85]} />
       <Sunlight mapSize={lowAtLoad ? 1024 : 4096} />
-      <Environment resolution={256} frames={1}>
-        <Lightformer form="rect" intensity={2.4} color="#ffc69a" position={[-8, 3, -10]} scale={[16, 5, 1]} />
-        <Lightformer form="rect" intensity={1.2} color="#8fa2ff" position={[0, 14, 0]} rotation-x={Math.PI / 2} scale={[30, 30, 1]} />
-        <Lightformer form="ring" intensity={3} color="#fff1d6" position={[8, 10, 6]} scale={4} />
-        <Lightformer form="rect" intensity={0.8} color="#ece8f6" position={[0, -6, 0]} rotation-x={-Math.PI / 2} scale={[30, 30, 1]} />
-      </Environment>
+      {environment}
 
-      <Sky />
-      <Mountains />
-      <Snow intensity={Math.min(1, 0.15 + day / 12)} scale={tier === 'low' ? 0.35 : 1} />
+      <EnvDriver fogColor={HAZE} fogDensity={FOG_DENSITY} background={HAZE} />
+      <FrameClock />
 
       {/* one variable step per frame, right after Player (−3) moves the body and before CameraDirector (−1) */}
       <Physics gravity={[0, -26, 0]} timeStep="vary" updatePriority={-2}>
-        <Ground />
-        <Forest />
-        <ChristmasTree litFraction={litFraction} starLit={starLit} />
-        <BranchPath grown={grown} growing={growing} />
-        <Presents topReady={grown.size >= 11 && !growing} />
-        {shows(6) && (
-          <group name="spawn">
-            <Safe name="Spawn">
-              <Spawn />
-            </Safe>
-          </group>
-        )}
+        {/* the world an activity can hide (env hideWorld): its colliders stay */}
+        <group name="overworld" ref={overworld}>
+          <Sky />
+          <Mountains />
+          <Snow intensity={Math.min(1, 0.15 + day / 12)} scale={tier === 'low' ? 0.35 : 1} />
+          <Ground />
+          <Forest />
+          <ChristmasTree litFraction={litFraction} starLit={starLit} />
+          <BranchPath grown={grown} growing={growing} />
+          <Presents topReady={grown.size >= 11 && !growing} />
+          {shows(6) && (
+            <group name="spawn">
+              <Safe name="Spawn">
+                <Spawn />
+              </Safe>
+            </group>
+          )}
+          {shows('center') && (
+            <group name="center">
+              <Safe name="Center">
+                <Center />
+              </Safe>
+            </group>
+          )}
+          {shows('frontier') && (
+            <group name="frontier">
+              <Safe name="Details">
+                <Details />
+              </Safe>
+            </group>
+          )}
+          <Sectors />
+          <Pois />
+          {railMask && <primitive object={railMask} />}
+        </group>
         <HiddenGifts />
-        {shows('center') && (
-          <group name="center">
-            <Safe name="Center">
-              <Center />
-            </Safe>
-          </group>
-        )}
-        {shows('frontier') && (
-          <group name="frontier">
-            <Safe name="Details">
-              <Details />
-            </Safe>
-          </group>
-        )}
-        <Sectors />
-        <Pois />
         {phase === 'ready' && (!SHOT || PLAY) && <Player />}
         <ActivityLayer />
         <DevPhysicsHandle />
@@ -232,7 +303,7 @@ function Scene({ tier, lowAtLoad }: { tier: Quality; lowAtLoad: boolean }) {
       <EffectComposer multisampling={lowAtLoad ? 0 : 4} enableNormalPass={false}>
         {tier === 'high' ? <N8AO aoRadius={2} intensity={1.1} distanceFalloff={0.8} halfRes quality="performance" color="#3b3f7a" /> : <></>}
         <Bloom mipmapBlur intensity={0.9} luminanceThreshold={0.9} luminanceSmoothing={0.25} radius={0.8} />
-        <HueSaturation saturation={0.14} />
+        <GradeEffect />
         <Vignette offset={0.3} darkness={0.42} />
         <ToneMapping mode={ToneMappingMode.ACES_FILMIC} />
       </EffectComposer>
@@ -255,6 +326,7 @@ const REMEMBER_AFTER_MS = 20_000
 const monitorBounds = (refreshRate: number): [number, number] => (refreshRate > 100 ? [55, Infinity] : [45, Infinity])
 
 export function World() {
+  useEffect(() => startWorldClock(backend.mode === 'supabase' ? () => backend.serverTime() : undefined), [])
   const lowAtLoad = loadQuality() === 'low'
   const [tier, setTier] = useState<Quality>(quality)
   const [dpr, setDpr] = useState(lowAtLoad ? 1 : 1.5)
