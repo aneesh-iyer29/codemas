@@ -69,6 +69,46 @@ export { findStandSpot, registerSoftBlocker } from './standSpot'
 /** Whether the player asked for reduced motion: every fade, shake and idle animation checks it. */
 export { prefersReducedMotion } from './hooks'
 
+/**
+ * Presence (§2.9): how other players see you, and how you see them.
+ * - `registerPresenceView(k, view)` poses remotes running activity `k` from their packet's `act` (the train from
+ *   `worldSec()`, a seat from `act.s`…): `view.pose(r, out, dt)` gets `out` filled by the default walk view and changes
+ *   what it needs, allocation-free; `view.badge(r)` overrides the def's badge on the name tag. Returns the unregister.
+ * - `remoteAnchor(id)` is a group that follows a remote's avatar root (position and yaw), with children `hand-l`,
+ *   `hand-r`, `feet` and `seat` that follow the posed avatar: hang props on it (sled, skis, rod). Null for no remote.
+ * - `forEachRemote(cb)` walks every remote with this frame's pose (`r.bot` marks demo players).
+ * - `injectRemote(state)` adds or updates a demo player (`bot:` or `ghost:` ids; only in dev builds or with `?demo=1`,
+ *   never with `?bots=0`); `removeRemote(id)` takes one away. Bots never count toward `remoteCount`.
+ * Positions follow the `player.pos` convention (avatar root + 1.6 m); each pose's contact points are in Avatar.tsx.
+ */
+export { registerPresenceView, remoteAnchor, forEachRemote, injectRemote, removeRemote, type RemotePose, type PresenceView } from './presence'
+/** A remote as features see it: the latest validated packet and its smoothed position, yaw and velocity. */
+export type { Remote } from '../lib/runtime'
+/** A player's presence packet as decoded (`p` is the eye point, avatar root + 1.6 m). */
+export type { PlayerState } from '../lib/types'
+
+/**
+ * Activity events between players, on the presence channel. `sendActivityEvent(name, payload)`: names up to 32
+ * characters, JSON of 1 KB or less, at most once per second per name (`setEventRate(name, perSecond)` up to 4); a send
+ * inside that window waits and the latest payload wins. `onActivityEvent(name, cb)` hears other players' events
+ * (`from` is their id); payloads arrive size-checked, so validate the rest. Returns the unsubscribe.
+ */
+export { sendActivityEvent, onActivityEvent, setEventRate } from './presence'
+
+/**
+ * One-shot effects others see on you: `setPresenceFx(k)` sends `fx {k, t0}` at once and repeats it for 2 s (the castle
+ * peak). `setPresenceWarm(seconds)` sends springs' "toasty" countdown (whole seconds, 0–255; 0 clears it).
+ */
+export { setPresenceFx, setPresenceWarm } from './presence'
+
+/**
+ * The quality tier (§2.10): `quality()` is 'low' on coarse pointers, with `?quality=low`, or after a frame-rate
+ * decline (remembered on this device for the next load), else 'high'. `onQuality(cb)` hears a change mid-session.
+ * `loadQuality()` is the tier the page loaded with: what costly setup that can't change mid-session follows (the
+ * shadow map, multisampling, how much a feature builds up front). Features honour them for their own extras.
+ */
+export { quality, loadQuality, onQuality, type Quality } from '../lib/quality'
+
 /** Renders into one of the activity HUD's hosts (a portal). */
 export { HudSlot } from '../ui/activity/HudSlot'
 

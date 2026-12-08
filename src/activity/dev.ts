@@ -18,7 +18,14 @@ import { activityDefs, registerActivity } from './registry'
 import { findStandSpot } from './standSpot'
 import { endActivity, startActivity, useActivity } from './store'
 import { fadeTeleport, warmPrograms } from './transitions'
-import type { ActivityDef, ActivityId, ActivityInput, ActivityModule, ExitReason } from './types'
+import { forEachRemote, injectRemote, presenceStats, registerPresenceView, remoteList, removeRemote, ACT_FADE } from './presence'
+import { encodeState } from '../lib/backend'
+import { makePartMatrices, makeRig, partAnchors, solveAvatar } from '../world/Avatar'
+import { DEFAULT_AVATAR, type Avatar, type PlayerState } from '../lib/types'
+import type { ActivityDef, ActivityId, ActivityInput, ActivityModule, AvatarPose, ExitReason, TouchLayout } from './types'
+
+/** The test's remote view: `act.ph` picks a pose by index, `act.n` = [lean, crouch, headYaw], `act.s` 1 hides the hat. */
+const TEST_POSES: AvatarPose[] = ['stand', 'walk', 'sit', 'ski', 'sled', 'float', 'soak', 'feet', 'ride', 'glide', 'fold', 'lean', 'recline']
 
 /** The test's own Hud: one card through HudSlot, so the slot hosts and the module Hud path get exercised. */
 const TestHud = () =>
@@ -57,7 +64,7 @@ function testModule(): ActivityModule<Record<string, string>> {
         gestures++
         ctxRef?.setHud({ chips: chips() })
       })
-      ctx.setHud({ detail: 'Framework check', chips: chips(), hint: { text: 'Drag or use the arrows to orbit · Space pauses', key: 'Tab', ring: true } })
+      ctx.setHud({ detail: 'Framework check', chips: chips(), hint: { text: 'Drag or use the arrows to orbit · Space pauses', key: 'Tab', ring: true }, ring: true })
       // a 1 s fade on enter: out 300, hold 200, in 500
       return ctx.transition({ out: 300, hold: 200, in: 500, color: '#0b0d14' })
     },
@@ -118,8 +125,8 @@ function testModule(): ActivityModule<Record<string, string>> {
   }
 }
 
-/** The test def: pointer 'free' (the input-surface checks), or 'lock' to check the lock paths. */
-function testDef(pointer: 'free' | 'lock'): ActivityDef<Record<string, string>> {
+/** The test def: pointer 'free' (the input-surface checks), or 'lock' to check the lock paths; touch 'look' by default. */
+function testDef(pointer: 'free' | 'lock', touch: TouchLayout): ActivityDef<Record<string, string>> {
   return {
     id: 'test',
     feature: 'framework',
@@ -130,7 +137,7 @@ function testDef(pointer: 'free' | 'lock'): ActivityDef<Record<string, string>> 
     pointer,
     presence: 'event',
     policy: { menu: 'pause', map: 'pause', modal: 'pause', hidden: 'pause', unlock: 'pause' },
-    touch: 'look',
+    touch,
     touchButtons: [{ id: 'act', label: 'Act' }],
     keys: ['Tab'],
     load: async () => ({ default: testModule() }),
@@ -138,7 +145,39 @@ function testDef(pointer: 'free' | 'lock'): ActivityDef<Record<string, string>> 
 }
 
 if (import.meta.env.DEV && typeof window !== 'undefined') {
-  let offTest = registerActivity(testDef('free'))
+  let testPointerMode: 'free' | 'lock' = 'free'
+  let testTouchMode: TouchLayout = 'look'
+  let offTest = registerActivity(testDef(testPointerMode, testTouchMode))
+  const offView = registerPresenceView('test', {
+    pose(r, out) {
+      const a = r.state.act
+      if (!a) return
+      if (a.ph !== undefined) out.pose = TEST_POSES[Math.round(a.ph)] ?? 'stand'
+      if (a.n) {
+        out.lean = a.n[0] ?? 0
+        out.crouch = a.n[1] ?? 0
+        out.headYaw = a.n[2] ?? 0
+      }
+      out.hide = a.s === 1
+    },
+  })
+  const COATS = ['#c8324a', '#2f6b4f', '#3a5fb8', '#e0a030', '#7a3fa0', '#2a8f9a', '#d9643a', '#556070']
+  const HATS: Avatar['hatStyle'][] = ['beanie', 'santa', 'earmuffs']
+  /** A demo bot's state: `p` is the eye point (feet + 1.6). */
+  const bot = (id: string, x: number, y: number, z: number, yaw = 0, extra: Partial<PlayerState> = {}): PlayerState => {
+    const n = Number(id.replace(/\D/g, '')) || 0
+    return {
+      id: id.startsWith('bot:') || id.startsWith('ghost:') ? id : `bot:${id}`,
+      username: extra.username ?? `Bot ${n || id}`,
+      avatar: { ...DEFAULT_AVATAR, coat: COATS[n % COATS.length], hatStyle: HATS[n % HATS.length] },
+      p: [x, y, z],
+      yaw,
+      moving: false,
+      t: Date.now(),
+      act: null,
+      ...extra,
+    }
+  }
 
   const w = window as unknown as { __codemas?: Record<string, unknown> }
   let simT = 0
@@ -165,8 +204,16 @@ if (import.meta.env.DEV && typeof window !== 'undefined') {
       /** Re-registers the test activity with this pointer mode (takes effect on its next start). */
       testPointer: (pointer: 'free' | 'lock') => {
         offTest()
-        offTest = registerActivity(testDef(pointer))
+        testPointerMode = pointer
+        offTest = registerActivity(testDef(testPointerMode, testTouchMode))
         return pointer
+      },
+      /** Re-registers the test activity with this touch layout (takes effect on its next start). */
+      testTouch: (layout: TouchLayout) => {
+        offTest()
+        testTouchMode = layout
+        offTest = registerActivity(testDef(testPointerMode, testTouchMode))
+        return layout
       },
       // framework checks: a stand spot near a point (feet, or null), a validated fade-teleport, the program warm-up
       standSpot: (x: number, y: number, z: number, radius?: number) => findStandSpot(new THREE.Vector3(x, y, z), { radius })?.toArray() ?? null,
@@ -179,6 +226,79 @@ if (import.meta.env.DEV && typeof window !== 'undefined') {
         return { before, after: gl?.info.programs?.length ?? null, ms: Math.round(performance.now() - t) }
       },
     },
+    /** Presence checks: demo bots, the remotes' resolved poses, and what this tab sends. */
+    presence: {
+      bot,
+      inject: (s: PlayerState) => injectRemote(s),
+      remove: (id: string) => removeRemote(id),
+      /** Removes every bot and ghost. */
+      clear: () => {
+        const ids: string[] = []
+        forEachRemote((id, _p, r) => r.bot && ids.push(id))
+        ids.forEach(removeRemote)
+        return ids.length
+      },
+      list: () =>
+        remoteList().map((rt) => ({
+          id: rt.id,
+          pose: rt.pose.pose,
+          pos: rt.pose.pos.toArray().map((v) => +v.toFixed(2)),
+          yaw: +rt.pose.yaw.toFixed(3),
+          fade: +rt.fade.toFixed(3),
+          dist: +Math.sqrt(rt.d2).toFixed(1),
+          bot: rt.r.bot,
+          act: rt.r.state.act?.k ?? null,
+          name: rt.r.state.username,
+        })),
+      /**
+       * This tab's presence traffic (default: the last 5 s) and the send planner's view: packets sent and received a
+       * second, the current intervals, who's moving, the project estimate against PRESENCE_BUDGET, and the last
+       * packet's wire JSON and size.
+       */
+      stats: (windowMs?: number) => {
+        const { last, ...s } = presenceStats(windowMs)
+        const wire = last ? JSON.stringify(encodeState(last)) : null
+        return { ...s, bytes: wire?.length ?? null, wire }
+      },
+      /** A packet's JSON and size for a state (default: a walker here with velocity and an activity). */
+      encode: (s?: PlayerState) => {
+        const st =
+          s ??
+          bot('bot:00000000-0000-4000-8000-000000000000', player.pos.x, player.pos.y, player.pos.z, player.yaw, {
+            id: '8d5a1f3e-1c2b-4f6a-9e7d-2a1b3c4d5e6f',
+            pitch: player.pitch,
+            vel: [8.73, -0.4, -3.21],
+            act: { k: 'train', ph: 2, s: 3, t0: Date.now() },
+            tp: 3,
+          })
+        const wire = JSON.stringify(encodeState(st))
+        return { bytes: wire.length, wire }
+      },
+      fade: ACT_FADE,
+    },
+    /**
+     * The avatar's contact points as the rig solves them (Avatar.tsx's header): per pose (default: all), relative to
+     * the root and facing −Z, in metres: the seat, the feet (between the sole middles), the hands and the head's centre.
+     */
+    avatar: {
+      anchors: (pose?: AvatarPose, crouch = 0, lean = 0) => {
+        const rig = makeRig()
+        const m = makePartMatrices()
+        const a = { handL: new THREE.Vector3(), handR: new THREE.Vector3(), feet: new THREE.Vector3(), seat: new THREE.Vector3() }
+        const head = new THREE.Vector3()
+        const cm = (v: THREE.Vector3) => v.toArray().map((n) => Math.round(n * 100) / 100 || 0)
+        const out: Record<string, Record<string, number[]>> = {}
+        for (const p of pose ? [pose] : TEST_POSES) {
+          rig.pose = p
+          rig.crouch = crouch
+          rig.lean = lean
+          partAnchors(solveAvatar(rig, m), a)
+          head.set(0, 0.18, 0).applyMatrix4(m.head)
+          out[p] = { seat: cm(a.seat), feet: cm(a.feet), handL: cm(a.handL), handR: cm(a.handR), head: cm(head) }
+        }
+        return out
+      },
+    },
     build: () => ({ ...BUILD }),
     /** Seconds of simulated frame time the player's tick has run (exact steps under ?fps=N). */
     simTime: () => simT,
@@ -189,6 +309,7 @@ if (import.meta.env.DEV && typeof window !== 'undefined') {
   let offAuto: (() => void) | null = null
   import.meta.hot?.dispose(() => {
     offTest()
+    offView()
     offSim()
     offAuto?.()
   })

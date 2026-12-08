@@ -15,10 +15,12 @@
  * desktop-only.
  * In --js scripts, __qaKey('Enter') / __qaKey('Tab', { shift: true }), __qaClick(x, y) and __qaMove(x, y) send real
  * key presses, clicks and pointer moves through the browser (not synthetic events), so default actions like Tab and
- * button activation happen, and hover styles paint.
+ * button activation happen, and hover styles paint. With --touch, __qaTouch('start' | 'move' | 'end' | 'cancel',
+ * [[x, y, id], …]) sends real touches (the points still down; 'end' and 'cancel' take none and lift them all).
+ * `await __qaShot('name')` saves a picture mid-script as name.png (letters, digits, - and _).
  * Other flags: --base http://localhost:5199, --out <dir>, --size 1440x900, --asof 2026-12-16T18:00:00Z
  * (the pretend time: Day 3, an hour after release), --query "touch=1&k=v" (extra URL parameters), --timeout 180 (s),
- * --keep.
+ * --touch (a phone: touch events, and pointer: coarse / hover: none for media queries), --keep.
  *
  * It first prints the dev server's root folder and git HEAD (`__codemas.build()`). If the page reloads while it
  * captures (another builder saved a file and Vite reloaded), it says `reloaded mid-capture` and starts over once; a
@@ -47,6 +49,7 @@ if (unknown.length) {
   process.exit(2)
 }
 const customJs = opt('js', '')
+const TOUCH = flag('touch')
 const [W, H] = opt('size', '1440x900').split('x').map(Number)
 const BASE = opt('base', 'http://localhost:5199')
 const EXTRA = opt('query', '').replace(/^[?&]+/, '')
@@ -220,6 +223,18 @@ async function main() {
   await send('Emulation.setFocusEmulationEnabled', { enabled: true })
   const size = async (w, h) => send('Emulation.setDeviceMetricsOverride', { width: w, height: h, deviceScaleFactor: 1, mobile: false })
   await size(W, H)
+  if (TOUCH) {
+    // a phone: touch events and touch points, and the media queries a phone answers (pointer: coarse, hover: none)
+    await send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 5 })
+    await send('Emulation.setEmulatedMedia', {
+      features: [
+        { name: 'pointer', value: 'coarse' },
+        { name: 'any-pointer', value: 'coarse' },
+        { name: 'hover', value: 'none' },
+        { name: 'any-hover', value: 'none' },
+      ],
+    }).catch((e) => console.log(`touch: media emulation refused (${e.message})`))
+  }
   // Real (trusted) input for --js scripts: __qaKey('Tab', { shift: true }), __qaClick(x, y) and __qaMove(x, y) send a
   // key press, a click or a pointer move through the browser, default actions and all. They return at once; give the
   // page a moment afterwards.
@@ -241,10 +256,24 @@ async function main() {
     } else if (a.move) {
       const [x, y] = a.move
       void send('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y })
+    } else if (a.shot) {
+      const name = String(a.shot).replace(/[^A-Za-z0-9_-]/g, '_').slice(0, 40)
+      void send('Page.captureScreenshot', { format: 'png' })
+        .then(({ data }) => {
+          fs.mkdirSync(OUT, { recursive: true })
+          fs.writeFileSync(path.join(OUT, `${name}.png`), Buffer.from(data, 'base64'))
+          console.log(`shot ${name.padEnd(14)} ${path.join(OUT, `${name}.png`)}`)
+        })
+        .catch((e) => console.log(`__qaShot ${name}: ${e.message}`))
+        .then(() => send('Runtime.evaluate', { expression: `window.__qaShotWait?.[${JSON.stringify(String(a.token))}]?.()` }))
+    } else if (a.touch) {
+      const type = `touch${a.touch[0].toUpperCase()}${a.touch.slice(1)}`
+      const touchPoints = type === 'touchEnd' || type === 'touchCancel' ? [] : a.points.map(([x, y, id = 0]) => ({ x, y, id, radiusX: 4, radiusY: 4, force: 1 }))
+      void send('Input.dispatchTouchEvent', { type, touchPoints }).catch((e) => console.log(`__qaTouch ${a.touch}: ${e.message}`))
     }
   })
   const INPUT_HELPERS =
-    "window.__qaKey = (key, o = {}) => window.__qaInput(JSON.stringify({ key, shift: !!o.shift })); window.__qaClick = (x, y) => window.__qaInput(JSON.stringify({ click: [x, y] })); window.__qaMove = (x, y) => window.__qaInput(JSON.stringify({ move: [x, y] }));"
+    "window.__qaKey = (key, o = {}) => window.__qaInput(JSON.stringify({ key, shift: !!o.shift })); window.__qaClick = (x, y) => window.__qaInput(JSON.stringify({ click: [x, y] })); window.__qaMove = (x, y) => window.__qaInput(JSON.stringify({ move: [x, y] })); window.__qaTouch = (touch, points = []) => window.__qaInput(JSON.stringify({ touch, points })); window.__qaShot = (shot) => new Promise((r) => { const token = String(Math.random()); (window.__qaShotWait ??= {})[token] = () => { delete window.__qaShotWait[token]; r(null) }; window.__qaInput(JSON.stringify({ shot, token })) });"
   // A reload nobody asked for (Vite reloading the page after another builder saved a file) spoils the capture: notice
   // it (a main-frame navigation we did not start, or the page's context vanishing under an evaluate) and start over once.
   let navExpected = true
