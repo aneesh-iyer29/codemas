@@ -11,7 +11,8 @@
  *
  * --spots puts a magenta gift-sized marker on each of the POI's hiding spots and photographs it from 6 m.
  * Other flags: --with 6,8 (also render these parts), --out <dir>, --size 1280x720, --hour <h> (for --cam on
- * center/frontier), --base http://localhost:5199, --timeout 180 (s), --keep (leave the browser running).
+ * center/frontier), --base http://localhost:5199, --timeout 180 (s), --keep (leave the browser running),
+ * --query "k=v&k2=v2" (extra URL parameters, e.g. lod=2 to draw every tree at one level of detail).
  *
  * Needs the dev server (`npm run dev -- --port 5199`) and Google Chrome. At most 4 browsers run at once
  * across every caller on this machine; others wait their turn.
@@ -48,7 +49,7 @@ const TIMEOUT = Number(opt('timeout', '180')) * 1000
 const stamp = new Date().toISOString().replace(/[-:]/g, '').replace(/\..*/, '').replace('T', '-')
 const OUT = path.resolve(opt('out', path.join(os.tmpdir(), 'codemas-shots', `${part}-${stamp}`)))
 const SLOTS = Number(process.env.CODEMAS_SHOOT_SLOTS || 4)
-const LOCKDIR = path.join(os.tmpdir(), 'codemas-shoot')
+const LOCKDIR = process.env.CODEMAS_SHOOT_LOCKDIR || path.join(os.tmpdir(), 'codemas-shoot')
 const CHROME = process.env.CHROME_PATH || '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'
 
 fs.mkdirSync(LOCKDIR, { recursive: true })
@@ -211,7 +212,8 @@ async function main() {
     return r.result.value
   }
 
-  const url = `${BASE}/?shot=1&focus=${encodeURIComponent(parts.join(','))}`
+  const extra = opt('query', '')
+  const url = `${BASE}/?shot=1&focus=${encodeURIComponent(parts.join(','))}${extra ? `&${extra}` : ''}`
   const t0 = Date.now()
   await send('Page.navigate', { url })
   const overlayJs = `(() => { const o = document.querySelector('vite-error-overlay'); if (!o) return null; const r = o.shadowRoot; if (!r) return 'vite error overlay'; return [r.querySelector('.message')?.textContent, r.querySelector('.file')?.textContent].filter(Boolean).join('\\n  at ') })()`
