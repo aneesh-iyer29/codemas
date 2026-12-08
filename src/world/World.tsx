@@ -246,6 +246,13 @@ function Scene({ tier, lowAtLoad }: { tier: Quality; lowAtLoad: boolean }) {
  */
 const SETTLE_MS = 5000
 const REMEMBER_AFTER_MS = 20_000
+/**
+ * PerformanceMonitor's [decline below, incline at or above] for its measured frame rate. drei counts N frames over
+ * N − 1 intervals, so it reads about 10% high at 40 fps: 45 declines below a true ~41 fps on a 60 Hz display, 55 below
+ * a true ~50 on 120 Hz. It never inclines: drei reads a steady 60 as 64, so an incline fired every 2.5 s on any
+ * machine that kept up, and raising dpr past what the page loaded with could push a capable machine into a decline.
+ */
+const monitorBounds = (refreshRate: number): [number, number] => (refreshRate > 100 ? [55, Infinity] : [45, Infinity])
 
 export function World() {
   const lowAtLoad = loadQuality() === 'low'
@@ -275,14 +282,12 @@ export function World() {
     >
       {FPS > 0 && <FixedRate fps={FPS} />}
       <PerformanceMonitor
+        bounds={monitorBounds}
         onDecline={() => {
           // ?fps=N steps frames from a timer, so its frame rate says nothing about the device
           const since = readyAt.current > 0 ? performance.now() - readyAt.current : 0
           if (FPS > 0 || since < SETTLE_MS) return
           if (declineQuality(since > REMEMBER_AFTER_MS && !SHOT)) setDpr(1)
-        }}
-        onIncline={() => {
-          if (quality() === 'high') setDpr(Math.min(2, window.devicePixelRatio))
         }}
       />
       <Suspense fallback={null}>
