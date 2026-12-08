@@ -1,31 +1,43 @@
 import { useMemo } from 'react'
 import * as THREE from 'three'
 import { CuboidCollider, RigidBody, TrimeshCollider } from '@react-three/rapier'
-import { groundHeight, pathMask, smoothstep } from './shape'
-import { PLAY_RADIUS } from '../lib/config'
+import { biomeAt, groundHeight, pathMask, smoothstep } from './shape'
+import { CLEARING_RADIUS, PLAY_RADIUS } from '../lib/config'
+import { BIOMES } from './sectors/biomes'
+import { snow } from './sectors/biomes/util'
 import { snowNormal } from './textures'
 
-const SIZE = 860
-const SEG = 300
+const SIZE = 2 * (PLAY_RADIUS + 320)
+const SEG = 440
+
+const cA = new THREE.Color()
+const cB = new THREE.Color()
+/** Ground colour at (x, z): the sector's biome colour, blended across borders, plain snow in the clearing. */
+export function biomeColor(x: number, z: number, out: THREE.Color) {
+  const r = Math.hypot(x, z)
+  const s = biomeAt(x, z)
+  BIOMES[s.a].color(x, z, r, s.off, cA)
+  if (s.w > 0) {
+    BIOMES[s.b].color(x, z, r, s.offB, cB)
+    cA.lerp(cB, s.w)
+  }
+  snow(x, z, out)
+  return out.lerp(cA, smoothstep(CLEARING_RADIUS - 6, CLEARING_RADIUS + 24, r))
+}
 
 function buildGround() {
   const g = new THREE.PlaneGeometry(SIZE, SIZE, SEG, SEG)
   g.rotateX(-Math.PI / 2)
   const pos = g.attributes.position as THREE.BufferAttribute
   const colors = new Float32Array(pos.count * 3)
-  const fresh = new THREE.Color('#f6f6fc')
   const trodden = new THREE.Color('#c9c6dc')
-  const shade = new THREE.Color('#e4e6f4')
   const c = new THREE.Color()
   for (let i = 0; i < pos.count; i++) {
     const x = pos.getX(i)
     const z = pos.getZ(i)
-    const y = groundHeight(x, z)
-    pos.setY(i, y)
-    const r = Math.hypot(x, z)
-    c.copy(fresh).lerp(shade, 0.35 + 0.35 * Math.sin(x * 0.05) * Math.cos(z * 0.045))
-    c.lerp(trodden, pathMask(x, z) * 0.85)
-    c.lerp(new THREE.Color('#eceaf6'), smoothstep(PLAY_RADIUS, PLAY_RADIUS + 80, r) * 0.6)
+    pos.setY(i, groundHeight(x, z))
+    biomeColor(x, z, c)
+    c.lerp(trodden, pathMask(x, z) * 0.7)
     colors.set([c.r, c.g, c.b], i * 3)
   }
   g.setAttribute('color', new THREE.BufferAttribute(colors, 3))
@@ -69,7 +81,7 @@ export function Ground() {
 
   // Invisible wall a little past where the hills start, so nobody wanders off the map.
   const walls = useMemo(() => {
-    const n = 48
+    const n = 120
     const r = PLAY_RADIUS + 34
     return Array.from({ length: n }, (_, i) => {
       const a = (i / n) * Math.PI * 2
@@ -83,7 +95,7 @@ export function Ground() {
       <RigidBody type="fixed" colliders={false}>
         <TrimeshCollider args={[vertices, indices]} />
         {walls.map((w, i) => (
-          <CuboidCollider key={i} args={[1, 40, 2 * Math.PI * (PLAY_RADIUS + 34) / 48 / 2 + 0.5]} position={w.pos} rotation={w.rot} />
+          <CuboidCollider key={i} args={[1, 40, (2 * Math.PI * (PLAY_RADIUS + 34)) / 120 / 2 + 0.5]} position={w.pos} rotation={w.rot} />
         ))}
       </RigidBody>
     </>

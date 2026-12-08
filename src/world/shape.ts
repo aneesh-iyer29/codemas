@@ -1,3 +1,4 @@
+import { BIOMES } from './sectors/biomes'
 import * as THREE from 'three'
 import { CLEARING_RADIUS, clockPos, PLAY_RADIUS, POIS, POI_RING, SPAWN, TREE } from '../lib/config'
 
@@ -20,23 +21,51 @@ export function rng(seed: number) {
 
 // --- Terrain -----------------------------------------------------------------------------------------------
 export const BASIN_DEPTH = 1.1
-/** POIs sit on a flat pad this wide (radius, m); the terrain eases back to normal over the next 12 m. */
-export const POI_FLAT = 36
+/** POIs sit on a flat pad this wide (radius, m); the terrain eases back to normal over the next POI_BLEND m. */
+export const POI_FLAT = 44
+export const POI_BLEND = 22
 const POI_XZ = POIS.map((p) => clockPos(p.hour))
+const SECTOR = Math.PI / 6
 
-/** Ground height: soft snow drifts on the play area, flattened at plazas, rising into hills at the edge. */
+/**
+ * The two biomes that touch a point and how much of the second one to blend in (0 inside a sector,
+ * rising to 0.5 right on a border). `off` is the offset from the first sector's centre line (radians).
+ */
+export function biomeAt(x: number, z: number) {
+  let a = Math.atan2(x, -z) / SECTOR
+  if (a < 0) a += 12
+  const lo = Math.floor(a + 0.5)
+  const f = a - lo
+  const side = f > 0 ? 1 : -1
+  const wrap = (k: number) => (((k % 12) + 12) % 12) || 12
+  return { a: wrap(lo), b: wrap(lo + side), w: smoothstep(0.36, 0.5, Math.abs(f)) * 0.5, off: f * SECTOR, offB: (f - side) * SECTOR }
+}
+
+/** 0 where the land is held flat (tree clearing, POI pads, the spawn town), 1 where biomes shape it freely. */
+export function freeMask(x: number, z: number, r = Math.hypot(x, z)) {
+  let flat = smoothstep(CLEARING_RADIUS - 12, CLEARING_RADIUS + 18, r)
+  for (const [px, pz] of POI_XZ) flat *= smoothstep(POI_FLAT, POI_FLAT + POI_BLEND, Math.hypot(x - px, z - pz))
+  flat *= smoothstep(48, 72, Math.hypot(x - SPAWN.x, z - (SPAWN.z - 10)))
+  return flat
+}
+
+/** Ground height: soft snow drifts, each sector's biome terrain, flat plazas, hills at the edge. */
 export function groundHeight(x: number, z: number): number {
   const r = Math.hypot(x, z)
   let h = 0.38 * Math.sin(x * 0.075 + 1.3) * Math.cos(z * 0.068) + 0.22 * Math.sin(x * 0.19 + z * 0.16) + 0.1 * Math.sin(z * 0.43 - x * 0.31)
-  let flat = smoothstep(CLEARING_RADIUS - 10, CLEARING_RADIUS + 4, r) // tree clearing
-  for (const [px, pz] of POI_XZ) flat *= smoothstep(POI_FLAT, POI_FLAT + 12, Math.hypot(x - px, z - pz))
-  flat *= smoothstep(30, 44, Math.hypot(x - SPAWN.x, z - (SPAWN.z - 10)))
-  h *= flat
+  const free = freeMask(x, z, r)
+  if (free > 0) {
+    const s = biomeAt(x, z)
+    let bh = BIOMES[s.a].height(x, z, r, s.off)
+    if (s.w > 0) bh += (BIOMES[s.b].height(x, z, r, s.offB) - bh) * s.w
+    h += bh
+  }
+  h *= free
   h -= BASIN_DEPTH * (1 - smoothstep(5, 21, r)) // a soft hollow under the tree where the presents sit
   const a = Math.atan2(z, x)
-  const hill = smoothstep(PLAY_RADIUS - 6, PLAY_RADIUS + 90, r)
+  const hill = smoothstep(PLAY_RADIUS - 10, PLAY_RADIUS + 170, r)
   const ridge = 0.72 + 0.18 * Math.sin(a * 5 + 0.7) + 0.1 * Math.sin(a * 13 + 2.1)
-  h += hill * hill * 60 * ridge
+  h += hill * hill * 95 * ridge
   return h
 }
 

@@ -1,3 +1,5 @@
+import { sectorOf } from './sectors/frame'
+import { BIOMES } from './sectors/biomes'
 import { useLayoutEffect, useMemo, useRef } from 'react'
 import * as THREE from 'three'
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js'
@@ -91,15 +93,16 @@ export function makePineGeometry(seed = 3, far = false) {
 
 type Placed = { x: number; z: number; s: number; rot: number }
 
+
 function placeTrees(): Placed[] {
   const rand = rng(1225)
   const out: Placed[] = []
-  const pois = POIS.map((p) => ({ xz: clockPos(p.hour, p.id === 'rushmore' ? POI_RING + 18 : POI_RING), clear: p.id === 'rushmore' ? 48 : 34 }))
+  const pois = POIS.map((p) => ({ xz: clockPos(p.hour, p.id === 'rushmore' ? POI_RING + 18 : POI_RING), clear: p.id === 'rushmore' ? 70 : 64 }))
   const blocked = (x: number, z: number, r: number) => {
     const d = Math.hypot(x, z)
     if (d < CLEARING_RADIUS) return true
     for (const { xz, clear } of pois) if (Math.hypot(x - xz[0], z - xz[1]) < clear) return true
-    if (Math.hypot(x - SPAWN.x, z - (SPAWN.z - 10)) < 46) return true
+    if (Math.hypot(x - SPAWN.x, z - (SPAWN.z - 10)) < 70) return true
     // keep the spokes and the ring path clear
     const a = Math.atan2(x, -z)
     const step = Math.PI / 6
@@ -111,18 +114,19 @@ function placeTrees(): Placed[] {
     return false
   }
   // dense forest ring around the play area, thinning into the hills
-  for (let i = 0; i < 12000 && out.length < 1900; i++) {
+  for (let i = 0; i < 40000 && out.length < 2800; i++) {
     const a = rand() * Math.PI * 2
-    const d = POI_RING + 30 + Math.pow(rand(), 0.8) * 200
+    const d = CLEARING_RADIUS + 20 + Math.pow(rand(), 0.7) * (PLAY_RADIUS + 260 - CLEARING_RADIUS)
     const x = Math.cos(a) * d
     const z = Math.sin(a) * d
     const s = 0.9 + rand() * 1.1 + (d > PLAY_RADIUS ? 0.5 : 0)
+    if (rand() > BIOMES[sectorOf(x, z)].pines) continue
     if (!blocked(x, z, 3.2 * s)) out.push({ x, z, s, rot: rand() * Math.PI * 2 })
   }
   // scattered groves inside the ring
   // small groves of 3-8 trees between the spokes, leaving open snowfields
   const outer = out.length
-  for (let g = 0; g < 400 && out.length < outer + 260; g++) {
+  for (let g = 0; g < 1200 && out.length < outer + 380; g++) {
     const a = rand() * Math.PI * 2
     const d = CLEARING_RADIUS + 14 + rand() * (POI_RING - CLEARING_RADIUS - 10)
     const cx = Math.cos(a) * d
@@ -132,12 +136,14 @@ function placeTrees(): Placed[] {
       const x = cx + (rand() - 0.5) * 18
       const z = cz + (rand() - 0.5) * 18
       const s = 0.7 + rand() * 0.8
+      if (rand() > BIOMES[sectorOf(x, z)].pines) continue
       if (!blocked(x, z, 4.5 * s)) out.push({ x, z, s, rot: rand() * Math.PI * 2 })
     }
   }
   return out
 }
 
+const col = new THREE.Color()
 function PineGroup({ trees, seed, far = false }: { trees: Placed[]; seed: number; far?: boolean }) {
   const ref = useRef<THREE.InstancedMesh>(null)
   const geometry = useMemo(() => makePineGeometry(seed, far), [seed, far])
@@ -148,8 +154,11 @@ function PineGroup({ trees, seed, far = false }: { trees: Placed[]; seed: number
       q.setFromAxisAngle(new THREE.Vector3(0, 1, 0), t.rot)
       m.compose(new THREE.Vector3(t.x, groundHeight(t.x, t.z) - 0.2, t.z), q, new THREE.Vector3(t.s, t.s * (0.9 + (i % 5) * 0.06), t.s))
       ref.current!.setMatrixAt(i, m)
+      const tint = BIOMES[sectorOf(t.x, t.z)].pineTint
+      ref.current!.setColorAt(i, col.set(tint ?? '#ffffff'))
     })
     ref.current!.instanceMatrix.needsUpdate = true
+    if (ref.current!.instanceColor) ref.current!.instanceColor.needsUpdate = true
     ref.current!.computeBoundingSphere()
   }, [trees])
   return (
@@ -172,14 +181,15 @@ function Rocks() {
   const rocks = useMemo(() => {
     const rand = rng(808)
     const out: { x: number; z: number; s: number; rot: number }[] = []
-    for (let i = 0; i < 3000 && out.length < 220; i++) {
+    for (let i = 0; i < 9000 && out.length < 700; i++) {
       const a = rand() * Math.PI * 2
       const d = CLEARING_RADIUS + 6 + rand() * (PLAY_RADIUS - CLEARING_RADIUS)
       const x = Math.cos(a) * d
       const z = Math.sin(a) * d
       if (pathMask(x, z) > 0.05) continue
-      if (POIS.some((p) => { const [px, pz] = clockPos(p.hour); return Math.hypot(x - px, z - pz) < 30 })) continue
-      if (Math.hypot(x - SPAWN.x, z - (SPAWN.z - 12)) < 40) continue
+      if (rand() > BIOMES[sectorOf(x, z)].rocks) continue
+      if (POIS.some((p) => { const [px, pz] = clockPos(p.hour); return Math.hypot(x - px, z - pz) < 64 })) continue
+      if (Math.hypot(x - SPAWN.x, z - (SPAWN.z - 12)) < 64) continue
       if (z > 0 && z < SPAWN.z && Math.abs(x) < 12 + z * 0.12) continue
       const big = rand() < 0.12
       out.push({ x, z, s: big ? 1.8 + rand() * 1.6 : 0.35 + rand() * 0.8, rot: rand() * Math.PI * 2 })
