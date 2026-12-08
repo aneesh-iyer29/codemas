@@ -109,12 +109,17 @@ export function Onboarding() {
   )
 }
 
-export function DesktopOnly() {
+/** For phones and tablets, and for a computer whose window is too narrow (zoomed in, say): each told what to do. */
+export function DesktopOnly({ tooNarrow }: { tooNarrow: boolean }) {
   return (
     <div className="desktop-only">
       <main className="desktop-card lg lg-thick lg-sheen lg-lens">
         <TitleBlock />
-        <p className="body">Codemas is a 3D world built for a keyboard and mouse. Open this page on a laptop or desktop to play.</p>
+        <p className="body">
+          {tooNarrow
+            ? 'This window is too narrow for Codemas. Make it wider or zoom out (⌘− or Ctrl−) to play.'
+            : 'Codemas is a 3D world built for a keyboard and mouse. Open this page on a laptop or desktop to play.'}
+        </p>
       </main>
     </div>
   )

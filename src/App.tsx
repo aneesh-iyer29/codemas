@@ -12,14 +12,25 @@ import { SHOT } from './lib/devflags'
 
 if (import.meta.env.DEV) { const w = window as unknown as { __codemas?: object }; w.__codemas = { ...w.__codemas, player, interactables, useGame } }
 
-const isDesktop = () => window.matchMedia('(pointer: fine)').matches && window.innerWidth >= 900
+/** A mouse or trackpad, which the game needs; checked apart from the width, so the narrow page can say which is missing. */
+const finePointer = () => window.matchMedia('(hover: hover) and (pointer: fine)').matches
+/** Room for the windows and the leaderboard. Zooming in narrows the page too, so this is checked again on resize. */
+const wideEnough = () => window.innerWidth >= 900
 
 /** When the mouse was last freed, so the Escape that freed it doesn't also open the menu. */
 let unlockedAt = 0
 
 export default function App() {
   const phase = useGame((s) => s.phase)
-  const [desktop] = useState(isDesktop)
+  const [desktop, setDesktop] = useState(() => finePointer() && wideEnough())
+  // widening the window or zooming out lets the player in without a reload (a narrower window later doesn't send
+  // them back out: the world and the session stay as they are)
+  useEffect(() => {
+    if (desktop) return
+    const onResize = () => finePointer() && wideEnough() && setDesktop(true)
+    window.addEventListener('resize', onResize)
+    return () => window.removeEventListener('resize', onResize)
+  }, [desktop])
 
   useEffect(() => {
     void useGame.getState().boot()
@@ -113,7 +124,7 @@ export default function App() {
   }, [])
 
   if (SHOT) return <World />
-  if (!desktop) return <DesktopOnly />
+  if (!desktop) return <DesktopOnly tooNarrow={finePointer()} />
 
   return (
     <>
