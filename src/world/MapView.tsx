@@ -95,7 +95,7 @@ export function MapView() {
             const hasQ = questions.some((q) => q.hide.poi === p.id && finds.includes(q.day))
             return (
               <Html key={p.id} position={[centers[i].x, 72, centers[i].z]} center zIndexRange={[20, 10]}>
-                <div className={`map-label ${known ? 'known' : 'unknown'} ${hasQ && known ? 'has-q' : ''}`}>
+                <div className={`map-label lg lg-thick lg-capsule ${known ? 'known' : 'unknown'} ${hasQ && known ? 'has-q' : ''}`}>
                   <span className="map-hour">{p.hour}</span>
                   {known ? p.name : '???'}
                 </div>
@@ -103,10 +103,10 @@ export function MapView() {
             )
           })}
           <Html position={[0, 72, 0]} center zIndexRange={[20, 10]}>
-            <div className="map-label tree">The Tree</div>
+            <div className="map-label lg lg-thick lg-capsule tree">The Tree</div>
           </Html>
           <Html position={[SPAWN.x, 72, SPAWN.z + 6]} center zIndexRange={[20, 10]}>
-            <div className="map-label known">
+            <div className="map-label lg lg-thick lg-capsule known">
               <span className="map-hour">6</span>Spawn
             </div>
           </Html>
@@ -119,7 +119,7 @@ export function MapView() {
             <Html center zIndexRange={[30, 20]}>
               <div className="map-me" ref={meRef}>
                 <svg viewBox="0 0 24 24" width="26" height="26">
-                  <path d="M12 2 L20 21 L12 16 L4 21 Z" fill="#ffd36b" stroke="#1a2440" strokeWidth="1.6" strokeLinejoin="round" />
+                  <path d="M12 2 L20 21 L12 16 L4 21 Z" fill="#f4c56a" stroke="rgb(0 0 0 / 0.72)" strokeWidth="1.6" strokeLinejoin="round" />
                 </svg>
               </div>
             </Html>

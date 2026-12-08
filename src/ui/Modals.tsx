@@ -5,9 +5,10 @@ import { formatCountdown, useClock } from '../lib/clock'
 import { DAYS, dayDateLabel, POIS, REFERENCE_PDF, releaseAt } from '../lib/config'
 import { useGame } from '../lib/store'
 import type { LeaderRow, Question } from '../lib/types'
+import { CheckGlyph, CloseGlyph, DocGlyph, PrintGlyph, TrophyGlyph } from './icons'
 import { ProfileForm } from './ProfileForm'
 
-function Modal({ title, eyebrow, onClose, children, wide }: { title: string; eyebrow?: string; onClose: () => void; children: React.ReactNode; wide?: boolean }) {
+function Modal({ title, onClose, children, wide }: { title: string; onClose: () => void; children: React.ReactNode; wide?: boolean }) {
   const ref = useRef<HTMLDivElement>(null)
   useEffect(() => {
     const prev = document.activeElement as HTMLElement | null
@@ -15,17 +16,12 @@ function Modal({ title, eyebrow, onClose, children, wide }: { title: string; eye
     return () => prev?.focus?.()
   }, [])
   return (
-    <div className="modal-backdrop" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
-      <div className={`modal ${wide ? 'wide' : ''}`} role="dialog" aria-modal="true" aria-labelledby="modal-title" ref={ref}>
+    <div className="modal-scrim" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
+      <div className={`modal lg lg-thick lg-sheen lg-lens lg-window ${wide ? 'wide' : ''}`} role="dialog" aria-modal="true" aria-labelledby="modal-title" ref={ref}>
         <header className="modal-head">
-          <div>
-            {eyebrow && <div className="eyebrow">{eyebrow}</div>}
-            <h2 id="modal-title">{title}</h2>
-          </div>
-          <button className="icon-btn" onClick={onClose} aria-label="Close">
-            <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden>
-              <path d="M6 6l12 12M18 6L6 18" stroke="currentColor" strokeWidth="2" strokeLinecap="round" />
-            </svg>
+          <h2 id="modal-title">{title}</h2>
+          <button className="close-btn" onClick={onClose} aria-label="Close">
+            <CloseGlyph size={18} />
           </button>
         </header>
         <div className="modal-body">{children}</div>
@@ -73,24 +69,20 @@ function PresentModal({ day }: { day: number }) {
   const solve = useGame((s) => s.solves[day])
 
   return (
-    <Modal title={meta?.title ?? `Day ${day}`} eyebrow={`Day ${day} · ${dayDateLabel(day)}`} onClose={close}>
+    <Modal title={meta?.title ?? `Day ${day}`} onClose={close}>
       <div className="clue-card">
-        <div className="hint-label">Inside the present, a note</div>
+        <div className="clue-label">Inside the present, a note</div>
         <p className="clue-text">{meta?.clue ?? 'This present is still being wrapped.'}</p>
       </div>
       {solve ? (
-        <div className="solved-banner">
-          <strong>Solved</strong>
-          <span>{solve.score.toLocaleString()} points</span>
-        </div>
+        <Solved score={solve.score} />
       ) : found ? (
-        <p className="muted">You’ve found this one. The clock is running.</p>
+        <p className="status-line">You’ve found this one. The clock is running.</p>
       ) : (
-        <p className="muted">The question is hidden somewhere out in the world. Follow the note to find it.</p>
+        <p className="status-line">The question is hidden somewhere out in the world. Follow the note to find it.</p>
       )}
       {(found || solve) && (
         <footer className="modal-foot">
-          <span />
           <button className="btn primary" onClick={() => open({ kind: 'question', day })} data-autofocus>
             Open the question
           </button>
@@ -148,21 +140,21 @@ function QuestionModal({ day }: { day: number }) {
   }
 
   return (
-    <Modal title={question?.title ?? `Day ${day}`} eyebrow={`Day ${day} question`} onClose={close} wide>
+    <Modal title={question?.title ?? `Day ${day}`} onClose={close} wide>
       {question ? (
         <>
           <div className="question-tools">
             {question.pdf ? (
               <a className="btn" href={question.pdf} target="_blank" rel="noreferrer">
-                <PrintIcon /> Download the PDF
+                <PrintGlyph /> Download the PDF
               </a>
             ) : (
               <button className="btn" onClick={() => printQuestion(question)}>
-                <PrintIcon /> Print or save as PDF
+                <PrintGlyph /> Print or save as PDF
               </button>
             )}
-            <a href={REFERENCE_PDF} target="_blank" rel="noreferrer" className="btn ghost">
-              Reference sheet
+            <a href={REFERENCE_PDF} target="_blank" rel="noreferrer" className="btn">
+              <DocGlyph /> Reference sheet
             </a>
           </div>
           <pre className="cipher">{question.prompt}</pre>
@@ -172,10 +164,7 @@ function QuestionModal({ day }: { day: number }) {
       )}
 
       {solve ? (
-        <div className="solved-banner">
-          <strong>Solved</strong>
-          <span>{solve.score.toLocaleString()} points</span>
-        </div>
+        <Solved score={solve.score} />
       ) : (
         question && (
           <form className="answer-row" onSubmit={submit}>
@@ -200,7 +189,9 @@ function QuestionModal({ day }: { day: number }) {
         )
       )}
       {(status === 'wrong' || status === 'error' || (message && !question)) && (
-        <p className={status === 'wrong' ? 'muted' : 'error'} role="status">{message}</p>
+        <p className={status === 'wrong' ? 'status-line retry' : 'error'} role="status">
+          {message}
+        </p>
       )}
       {!solve && elapsed > 0 && question && (
         <footer className="modal-foot">
@@ -214,11 +205,15 @@ function QuestionModal({ day }: { day: number }) {
   )
 }
 
-function PrintIcon() {
+function Solved({ score }: { score: number }) {
   return (
-    <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinejoin="round">
-      <path d="M7 9V3h10v6M7 17H4v-7h16v7h-3M7 14h10v7H7z" />
-    </svg>
+    <div className="solved-banner">
+      <span className="solved-mark">
+        <CheckGlyph size={17} />
+      </span>
+      <strong>Solved</strong>
+      <span className="pts">{score.toLocaleString()} points</span>
+    </div>
   )
 }
 
@@ -266,7 +261,7 @@ export function LeaderboardTable({ compact }: { compact?: boolean }) {
               <td className="num rank">{i + 1}</td>
               <td>
                 <span className="who">
-                  <span className="dot" style={{ background: r.avatar.coat }} />
+                  <span className="coat-dot" style={{ background: r.avatar.coat }} />
                   {r.username}
                   <Badges r={r} />
                 </span>
@@ -274,7 +269,7 @@ export function LeaderboardTable({ compact }: { compact?: boolean }) {
               {!compact &&
                 DAYS.map((d) => (
                   <td key={d} className={`num day-col ${r.scores[d] !== undefined ? '' : 'empty'}`}>
-                    {r.scores[d] !== undefined ? r.scores[d].toLocaleString() : '·'}
+                    {r.scores[d] !== undefined ? r.scores[d].toLocaleString() : '–'}
                   </td>
                 ))}
               <td className="num total">{r.total.toLocaleString()}</td>
@@ -289,12 +284,17 @@ export function LeaderboardTable({ compact }: { compact?: boolean }) {
 function LeaderboardModal() {
   const close = useGame((s) => s.closeModal)
   return (
-    <Modal title="Leaderboard" eyebrow="Codemas 2026" onClose={close} wide>
+    <Modal title="Leaderboard" onClose={close} wide>
       <LeaderboardTable />
       <p className="fine">
         Each day’s cipher is worth 1,000 points at the noon release and loses 1 point every 3 minutes until you solve it, down to 0 after 50 hours.
-        ⚡ first solver · 🌅 solved within an hour · 🧭 found every site · 🎄 all 12 days
       </p>
+      <ul className="legend" aria-label="Badges">
+        <li>⚡ First to solve a day</li>
+        <li>🌅 Solved within an hour</li>
+        <li>🧭 Found every site</li>
+        <li>🎄 Solved all 12 days</li>
+      </ul>
     </Modal>
   )
 }
@@ -303,7 +303,7 @@ function BoardModal() {
   const close = useGame((s) => s.closeModal)
   const open = useGame((s) => s.openModal)
   return (
-    <Modal title="Welcome to Codemas" eyebrow="The board" onClose={close} wide>
+    <Modal title="Welcome to Codemas" onClose={close} wide>
       <div className="board-grid">
         <section>
           <h3>How it works</h3>
@@ -327,10 +327,10 @@ function BoardModal() {
             <dt><kbd>Esc</kbd></dt><dd>Free the mouse</dd>
           </dl>
           <a className="btn" href={REFERENCE_PDF} target="_blank" rel="noreferrer">
-            Open the reference sheet
+            <DocGlyph /> Open the reference sheet
           </a>
-          <button className="btn ghost" onClick={() => open({ kind: 'leaderboard' })}>
-            See the full leaderboard
+          <button className="btn" onClick={() => open({ kind: 'leaderboard' })}>
+            <TrophyGlyph /> See the full leaderboard
           </button>
         </section>
       </div>
@@ -341,13 +341,8 @@ function BoardModal() {
 function ProfileModal() {
   const close = useGame((s) => s.closeModal)
   return (
-    <Modal title="Your codebuster" eyebrow="Profile" onClose={close} wide>
+    <Modal title="Your codebuster" onClose={close} wide>
       <ProfileForm submitLabel="Save" onDone={close} />
-      <div className="modal-foot">
-        <button className="link danger" onClick={() => void backend.signOut()}>
-          Sign out
-        </button>
-      </div>
     </Modal>
   )
 }

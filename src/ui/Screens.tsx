@@ -18,16 +18,12 @@ export function Landing() {
   })
   return (
     <div className="landing">
-      <div className="landing-card">
-        <h1>
-          Codemas
-          <em>Twelve Days of Codebusters</em>
-        </h1>
+      <main className="landing-card lg lg-thick lg-sheen lg-lens">
+        <TitleBlock />
         {next && (
-          <div className="landing-count">
-            <span className="muted">Day {next.day} unwraps in</span>
-            <span className="mono">{formatCountdown(next.at.getTime() - date.getTime())}</span>
-          </div>
+          <p className="landing-count">
+            Day {next.day} unwraps in <span className="mono">{formatCountdown(next.at.getTime() - date.getTime())}</span>
+          </p>
         )}
         {backend.mode === 'local' ? (
           <form
@@ -78,7 +74,16 @@ export function Landing() {
           </button>
         )}
         {err && <p className="error">{err}</p>}
-      </div>
+      </main>
+    </div>
+  )
+}
+
+function TitleBlock() {
+  return (
+    <div className="title-block">
+      <h1>Codemas</h1>
+      <p>Twelve Days of Codebusters</p>
     </div>
   )
 }
@@ -86,11 +91,12 @@ export function Landing() {
 export function Onboarding() {
   return (
     <div className="onboarding">
-      <div className="onboarding-card">
-        <div className="eyebrow">Before you head in</div>
-        <h1>Make your codebuster</h1>
-        <ProfileForm submitLabel="Enter the world" />
-      </div>
+      <main className="onboarding-card lg lg-thick lg-sheen lg-lens lg-window" aria-labelledby="onboarding-title">
+        <h1 id="onboarding-title">Make your codebuster</h1>
+        <div className="onboarding-body">
+          <ProfileForm submitLabel="Enter the world" />
+        </div>
+      </main>
     </div>
   )
 }
@@ -98,13 +104,10 @@ export function Onboarding() {
 export function DesktopOnly() {
   return (
     <div className="desktop-only">
-      <div className="landing-card">
-        <h1>
-          Codemas
-          <em>Twelve Days of Codebusters</em>
-        </h1>
-        <p>Codemas is a 3D world built for a keyboard and mouse. Open this page on a laptop or desktop to play.</p>
-      </div>
+      <main className="desktop-card lg lg-thick lg-sheen lg-lens">
+        <TitleBlock />
+        <p className="body">Codemas is a 3D world built for a keyboard and mouse. Open this page on a laptop or desktop to play.</p>
+      </main>
     </div>
   )
 }
