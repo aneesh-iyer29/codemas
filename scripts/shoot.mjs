@@ -14,8 +14,9 @@
  * center/frontier), --base http://localhost:5199, --timeout 180 (s), --keep (leave the browser running),
  * --query "k=v&k2=v2" (extra URL parameters, e.g. lod=2 to draw every tree at one level of detail).
  *
- * Needs the dev server (`npm run dev -- --port 5199`) and Google Chrome. At most 4 browsers run at once
- * across every caller on this machine; others wait their turn.
+ * Needs the dev server (`npm run dev -- --port 5199`) and Google Chrome. At most 2 browsers run at once
+ * across every caller on this machine (CODEMAS_SHOOT_SLOTS); others wait their turn. Each one renders the whole
+ * world, so more than that runs a 16 GB machine into swap.
  */
 import { spawn } from 'node:child_process'
 import fs from 'node:fs'
@@ -48,7 +49,7 @@ const BASE = opt('base', 'http://localhost:5199')
 const TIMEOUT = Number(opt('timeout', '180')) * 1000
 const stamp = new Date().toISOString().replace(/[-:]/g, '').replace(/\..*/, '').replace('T', '-')
 const OUT = path.resolve(opt('out', path.join(os.tmpdir(), 'codemas-shots', `${part}-${stamp}`)))
-const SLOTS = Number(process.env.CODEMAS_SHOOT_SLOTS || 4)
+const SLOTS = Number(process.env.CODEMAS_SHOOT_SLOTS || 2)
 const LOCKDIR = process.env.CODEMAS_SHOOT_LOCKDIR || path.join(os.tmpdir(), 'codemas-shoot')
 const CHROME = process.env.CHROME_PATH || '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'
 
