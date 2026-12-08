@@ -124,3 +124,14 @@ export const LAUNCH = releaseAt(1)
 export const LOCK_SPAWN =
   import.meta.env?.VITE_LOCK_SPAWN === '1' || (typeof location !== 'undefined' && new URLSearchParams(location.search).has('lock'))
 export const spawnLocked = (at: Date) => LOCK_SPAWN && at.getTime() < LAUNCH.getTime()
+
+/** The privacy policy and terms: absolute URLs, the same wherever they're linked. */
+export const PRIVACY_URL = 'https://codemas.aneeshiyer.com/privacy'
+export const TERMS_URL = 'https://codemas.aneeshiyer.com/terms'
+/** What Codemas is, in one line (keep in step with the static intro in index.html). */
+export const ABOUT_LINE = 'A new Codebusters cipher every day at noon ET, Dec 14 to 25, 2026, in a snowy 3D world you explore with other players.'
+/** Why Codemas uses Google sign-in, wherever someone can sign in or read about it. */
+export const SIGNIN_LINE = 'For players 13 and older. Sign in to save your progress: Google shares your name, email address, profile picture and Google account ID with Codemas. Other players never see them.'
+export const SCHOOL_TIP = 'School account blocked? Try a personal Google account.'
+/** The demo build only, while there's no Google sign-in. Delete at go-live. */
+export const PREVIEW_LINE = 'Until sign-in opens, this demo keeps everything in your browser. Once it opens, you’ll sign in with Google to save your progress, and Google will share your name, email address, profile picture and Google account ID with Codemas.'

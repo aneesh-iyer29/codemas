@@ -1,5 +1,8 @@
 import { useEffect, useState } from 'react'
+import { backend } from '../lib/backend'
+import { ABOUT_LINE, PREVIEW_LINE, SIGNIN_LINE } from '../lib/config'
 import { useGame } from '../lib/store'
+import { Legal } from './Legal'
 
 const WORD = 'CODEMAS'
 const ALPHA = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ'
@@ -13,6 +16,7 @@ export function Loading() {
   // ?holdload in dev keeps this screen up for design review
   const hold = import.meta.env.DEV && location.search.includes('holdload')
   const ready = useGame((s) => s.worldReady) && !hold
+  const phase = useGame((s) => s.phase)
   const [locked, setLocked] = useState(reduced ? WORD.length : 0)
   const [noise, setNoise] = useState(() => WORD.split(''))
   const [leaving, setLeaving] = useState(false)
@@ -48,9 +52,9 @@ export function Loading() {
 
   if (gone) return null
   return (
-    <div className={`loading ${leaving ? 'leaving' : ''}`} onTransitionEnd={(e) => leaving && e.target === e.currentTarget && setGone(true)} role="status" aria-live="polite">
+    <div className={`loading ${leaving ? 'leaving' : ''}`} onTransitionEnd={(e) => leaving && e.target === e.currentTarget && setGone(true)}>
       <div className="loading-photo" />
-      <div className="loading-center">
+      <div className="loading-center" role="status" aria-live="polite">
         <h1 className="decode" aria-label="Codemas">
           {WORD.split('').map((ch, i) => (
             <span key={i} className={`cell ${i < locked ? 'on' : ''}`} aria-hidden>
@@ -60,6 +64,11 @@ export function Loading() {
         </h1>
         <p className="loading-step">{done ? 'Ready' : 'Loading…'}</p>
       </div>
+      <footer className="loading-about">
+        <p>{ABOUT_LINE}</p>
+        {phase === 'signed-out' && <p>{backend.mode === 'local' ? PREVIEW_LINE : SIGNIN_LINE}</p>}
+        <Legal />
+      </footer>
     </div>
   )
 }

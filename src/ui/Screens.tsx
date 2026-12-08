@@ -1,12 +1,25 @@
 import { useState } from 'react'
-import { backend } from '../lib/backend'
+import { IS_LOCALHOST, backend } from '../lib/backend'
 import { formatCountdown, useClock } from '../lib/clock'
-import { nextRelease } from '../lib/config'
+import { ABOUT_LINE, PREVIEW_LINE, SCHOOL_TIP, SIGNIN_LINE, nextRelease } from '../lib/config'
 import { useGame } from '../lib/store'
+import { Legal } from './Legal'
 import { ProfileForm } from './ProfileForm'
 
 /** The loader still covers the screen: what's under it can't be tabbed to, typed into or read out yet. */
 const useCovered = () => !useGame((s) => s.worldReady)
+
+/** Google's standard G, unchanged (Sign in with Google branding guidelines). */
+function GoogleG() {
+  return (
+    <svg viewBox="0 0 48 48" width="20" height="20" aria-hidden>
+      <path fill="#EA4335" d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z" />
+      <path fill="#4285F4" d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65z" />
+      <path fill="#FBBC05" d="M10.53 28.59c-.48-1.45-.76-2.99-.76-4.59s.27-3.14.76-4.59l-7.98-6.19C.92 16.46 0 20.12 0 24c0 3.88.92 7.54 2.56 10.78l7.97-6.19z" />
+      <path fill="#34A853" d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z" />
+    </svg>
+  )
+}
 
 export function Landing() {
   const covered = useCovered()
@@ -14,6 +27,8 @@ export function Landing() {
   const next = nextRelease(date)
   const [busy, setBusy] = useState(false)
   const [err, setErr] = useState<string | null>(null)
+  /** Localhost gets named test players; the deployed demo gets one button. */
+  const localLogin = backend.mode === 'local' && IS_LOCALHOST
   const [name, setName] = useState(() => {
     try {
       return JSON.parse(localStorage.getItem('codemas:lastName') ?? '"tester"') as string
@@ -25,12 +40,13 @@ export function Landing() {
     <div className="landing" inert={covered}>
       <main className="landing-card lg lg-thick lg-sheen lg-lens">
         <TitleBlock />
+        <p className="landing-about">{ABOUT_LINE}</p>
         {next && (
           <p className="landing-count">
             Day {next.day} unwraps in <span className="tnum">{formatCountdown(next.at.getTime() - date.getTime())}</span>
           </p>
         )}
-        {backend.mode === 'local' ? (
+        {localLogin ? (
           <form
             className="local-login"
             onSubmit={async (e) => {
@@ -64,21 +80,20 @@ export function Landing() {
               try {
                 await backend.signIn()
               } catch {
-                setErr('Sign-in didn’t work. Try again.')
+                setErr(backend.mode === 'local' ? 'Couldn’t open the demo. Try again.' : 'Sign-in didn’t work. Try again.')
                 setBusy(false)
               }
             }}
           >
-            <svg viewBox="0 0 48 48" width="20" height="20" aria-hidden>
-              <path fill="#FFC107" d="M43.6 20.5H42V20H24v8h11.3C33.7 32.7 29.2 36 24 36c-6.6 0-12-5.4-12-12s5.4-12 12-12c3.1 0 5.8 1.2 7.9 3.1l5.7-5.7C34 6.1 29.3 4 24 4 12.9 4 4 12.9 4 24s8.9 20 20 20 20-8.9 20-20c0-1.3-.1-2.4-.4-3.5z" />
-              <path fill="#FF3D00" d="M6.3 14.7l6.6 4.8C14.7 15.1 19 12 24 12c3.1 0 5.8 1.2 7.9 3.1l5.7-5.7C34 6.1 29.3 4 24 4 16.3 4 9.7 8.3 6.3 14.7z" />
-              <path fill="#4CAF50" d="M24 44c5.2 0 9.9-2 13.4-5.2l-6.2-5.2C29.2 35.1 26.7 36 24 36c-5.2 0-9.6-3.3-11.3-8l-6.5 5C9.5 39.6 16.2 44 24 44z" />
-              <path fill="#1976D2" d="M43.6 20.5H42V20H24v8h11.3c-.8 2.2-2.2 4.2-4.1 5.6l6.2 5.2C37 39.2 44 34 44 24c0-1.3-.1-2.4-.4-3.5z" />
-            </svg>
-            {busy ? 'Opening Google…' : 'Sign in with Google'}
+            {backend.mode !== 'local' && <GoogleG />}
+            {backend.mode === 'local' ? (busy ? 'Opening…' : 'Enter the demo') : busy ? 'Opening Google…' : 'Sign in with Google'}
           </button>
         )}
-        {err && <p className="error">{err}</p>}
+        {err && <p className="error" role="alert">{err}</p>}
+        {!localLogin && (
+          <p className="landing-legal">{backend.mode === 'local' ? PREVIEW_LINE : `${SIGNIN_LINE} ${SCHOOL_TIP}`}</p>
+        )}
+        <Legal className="landing-legal" />
       </main>
     </div>
   )
@@ -109,17 +124,23 @@ export function Onboarding() {
   )
 }
 
-/** For phones and tablets, and for a computer whose window is too narrow (zoomed in, say): each told what to do. */
-export function DesktopOnly({ tooNarrow }: { tooNarrow: boolean }) {
+/** For phones and tablets, for a computer whose window is too narrow (zoomed in, say), and for a browser that can't
+ * show the 3D world: each told what to do. */
+export function DesktopOnly({ tooNarrow = false, noWebGL = false }: { tooNarrow?: boolean; noWebGL?: boolean }) {
   return (
     <div className="desktop-only">
       <main className="desktop-card lg lg-thick lg-sheen lg-lens">
         <TitleBlock />
+        <p className="body">{ABOUT_LINE}</p>
         <p className="body">
-          {tooNarrow
-            ? 'This window is too narrow for Codemas. Make it wider or zoom out (⌘− or Ctrl−) to play.'
-            : 'Codemas is a 3D world built for a keyboard and mouse. Open this page on a laptop or desktop to play.'}
+          {noWebGL
+            ? 'This browser can’t show Codemas’s 3D world. Turn on hardware acceleration in its settings, or try another browser.'
+            : tooNarrow
+              ? 'This window is too narrow for Codemas. Make it wider or zoom out (⌘− or Ctrl−) to play.'
+              : 'Codemas is a 3D world built for a keyboard and mouse. Open this page on a laptop or desktop to play.'}
         </p>
+        <p className="landing-legal">{backend.mode === 'local' ? PREVIEW_LINE : SIGNIN_LINE}</p>
+        <Legal className="landing-legal" />
       </main>
     </div>
   )

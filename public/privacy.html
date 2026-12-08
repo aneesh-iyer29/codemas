@@ -1,0 +1,406 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Privacy policy · Codemas</title>
+<meta name="description" content="How Codemas collects, uses, stores and shares your information, including what Google shares when you sign in.">
+<meta name="color-scheme" content="light">
+<meta name="theme-color" content="#6f5a65">
+<meta property="og:site_name" content="Codemas">
+<meta property="og:title" content="Privacy policy · Codemas">
+<link rel="canonical" href="https://codemas.aneeshiyer.com/privacy">
+<link rel="icon" type="image/svg+xml" href="/favicon.svg">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Newsreader:ital,opsz,wght@0,6..72,400;0,6..72,500;0,6..72,600;1,6..72,400&display=swap" rel="stylesheet">
+<style>
+  /* The game's own look: system type (SF Pro, or Inter where SF isn't installed), Newsreader for titles, and a sheet of
+     the game's light Liquid Glass over its loading photo. One calm column of about 65 characters. */
+  :root {
+    --font: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Inter', system-ui, sans-serif;
+    --font-serif: 'Newsreader', Georgia, 'Times New Roman', serif;
+    --text: rgb(0 0 0 / 0.88);
+    --text-2: rgb(0 0 0 / 0.64);
+    --separator: rgb(0 0 0 / 0.09);
+    --fill: rgb(0 0 0 / 0.045);
+    --link: #005bb5;
+    --link-hover: #00468c;
+    --focus: #0071e3;
+    --glass: rgb(255 255 255 / 0.88);
+    --glass-capsule: rgb(255 255 255 / 0.8);
+    --rim: rgb(255 255 255 / 0.85);
+    --rim-soft: rgb(255 255 255 / 0.45);
+    --edge: rgb(0 0 0 / 0.08);
+    --shadow: 0 18px 50px rgb(0 0 0 / 0.2), 0 2px 8px rgb(0 0 0 / 0.08);
+    --shadow-sm: 0 8px 24px rgb(0 0 0 / 0.16), 0 1px 3px rgb(0 0 0 / 0.08);
+    /* 31.5em of text: about 66 characters a line in SF Pro and 64 in Inter */
+    --measure: 31.5em;
+    --pad: clamp(18px, 6vw, 60px);
+    color-scheme: light;
+  }
+  *, *::before, *::after { box-sizing: border-box; }
+  html {
+    background: #e7a07e;
+    -webkit-text-size-adjust: 100%;
+    text-size-adjust: 100%;
+    font-synthesis: none;
+  }
+  @media (prefers-reduced-motion: no-preference) {
+    html { scroll-behavior: smooth; }
+  }
+  body {
+    margin: 0;
+    min-height: 100vh;
+    font-family: var(--font);
+    font-size: clamp(1rem, 0.95rem + 0.25vw, 1.0625rem);
+    line-height: 1.6;
+    color: var(--text);
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    text-rendering: optimizeLegibility;
+    overflow-wrap: break-word;
+  }
+  /* The loading photo, pinned behind the page on a fixed layer (so phones don't stretch it down the whole page). */
+  body::before {
+    content: '';
+    position: fixed;
+    inset: 0;
+    z-index: -1;
+    background: #e7a07e url(/loading.jpg) center / cover no-repeat;
+  }
+  ::selection { background: rgb(10 132 255 / 0.2); }
+
+  .top, .sheet, .foot { width: min(100% - 24px, var(--measure) + 2 * var(--pad)); margin-inline: auto; }
+  .top { padding-block: 16px 12px; }
+  .foot { display: flex; flex-wrap: wrap; justify-content: center; gap: 10px; padding-block: 18px 40px; }
+
+  /* Glass capsules, like the game's menu button. */
+  .brand, .back {
+    display: inline-flex;
+    align-items: center;
+    min-height: 44px;
+    border-radius: 999px;
+    background: var(--glass-capsule);
+    -webkit-backdrop-filter: blur(28px) saturate(180%);
+    backdrop-filter: blur(28px) saturate(180%);
+    box-shadow: inset 0 1px 0 var(--rim), inset 0 0 0 0.5px var(--rim-soft), inset 0 -1px 0 var(--edge), var(--shadow-sm);
+    color: var(--text);
+    text-decoration: none;
+  }
+  .brand { gap: 9px; padding: 6px 18px 6px 8px; font: 500 1.25rem/1 var(--font-serif); letter-spacing: -0.01em; }
+  .brand img { display: block; width: 28px; height: 28px; border-radius: 7px; }
+  .back { padding: 0 20px; font: 500 0.9375rem/1 var(--font); }
+  /* Hover darkens a little, as the game's buttons do, and never makes an opaque capsule see-through. */
+  .brand:hover, .back:hover { background-image: linear-gradient(rgb(0 0 0 / 0.05), rgb(0 0 0 / 0.05)); color: var(--text); }
+
+  /* The sheet: the game's thick glass, opaque enough to read on. */
+  .sheet {
+    padding: clamp(28px, 6vw, 56px) var(--pad) clamp(32px, 6vw, 60px);
+    border-radius: 22px;
+    background: var(--glass);
+    -webkit-backdrop-filter: blur(28px) saturate(180%);
+    backdrop-filter: blur(28px) saturate(180%);
+    box-shadow: inset 0 1px 0 var(--rim), inset 0 0 0 0.5px var(--rim-soft), 0 0 0 0.5px var(--edge), var(--shadow);
+  }
+
+  h1, h2, h3 { text-wrap: balance; }
+  p, li { text-wrap: pretty; }
+  h1 {
+    margin: 0;
+    font-family: var(--font-serif);
+    font-weight: 500;
+    font-size: clamp(2.4rem, 1.8rem + 2.6vw, 3.4rem);
+    line-height: 1.04;
+    letter-spacing: -0.02em;
+    font-variation-settings: 'opsz' 72;
+  }
+  .effective { margin: 0.6rem 0 0; color: var(--text-2); font-size: 0.9375em; }
+  h2 {
+    margin: 0 0 0.6em;
+    font-family: var(--font-serif);
+    font-weight: 500;
+    font-size: clamp(1.5rem, 1.3rem + 0.8vw, 1.8rem);
+    line-height: 1.15;
+    letter-spacing: -0.015em;
+  }
+  h3 { margin: 1.6em 0 0.35em; font-size: 1em; font-weight: 600; line-height: 1.35; letter-spacing: -0.01em; }
+  p, ul, ol { margin: 0 0 0.9em; }
+  ul, ol { padding-left: 1.3em; }
+  li { margin: 0 0 0.4em; }
+  li::marker { color: var(--text-2); }
+  strong { font-weight: 600; }
+
+  section { margin-top: 2.4rem; padding-top: 2.2rem; border-top: 1px solid var(--separator); scroll-margin-top: 1rem; }
+  section > :last-child, .summary > :last-child, .note > :last-child, li > :last-child { margin-bottom: 0; }
+  .summary { margin-top: 1.8rem; padding: 1.3rem 1.5rem 1.4rem; border-top: 0; border-radius: 16px; background: var(--fill); }
+  .summary h2 { font-size: 1.4rem; }
+  /* A temporary note while the live site is the demo (see the comment in the markup). */
+  .note { margin-top: 1.4rem; padding: 0.95rem 1.25rem 1rem; border-radius: 14px; background: rgb(0 91 181 / 0.07); border: 1px solid rgb(0 91 181 / 0.2); }
+
+  .toc { margin-top: 2rem; }
+  .toc h2 { margin: 0 0 0.5rem; font: 600 0.9375rem/1.3 var(--font); letter-spacing: 0; color: var(--text-2); }
+  /* 3rem between the columns, so the second column's numbers don't run into the first column's lines */
+  .toc ol { margin: 0; columns: 2 15rem; column-gap: 3rem; font-size: 0.9375em; }
+  .toc li { margin: 0 0 0.3em; break-inside: avoid; }
+  .toc a { text-decoration: none; }
+  .toc a:hover { text-decoration: underline; }
+
+  a { color: var(--link); text-decoration-line: underline; text-decoration-thickness: 1px; text-underline-offset: 0.2em; }
+  a:hover { color: var(--link-hover); text-decoration-thickness: 2px; }
+  :focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; border-radius: 4px; }
+  /* The capsules sit on the photo, so their ring gets white bands that read on any part of it, as in the game. */
+  .brand:focus-visible, .back:focus-visible {
+    border-radius: 999px;
+    box-shadow: inset 0 1px 0 var(--rim), inset 0 0 0 0.5px var(--rim-soft), 0 0 0 2px #fff, 0 0 0 5px rgb(255 255 255 / 0.85), var(--shadow-sm);
+  }
+
+  /* Phones: the summary box reaches closer to the sheet's edges, so its lines don't get too short. */
+  @media (max-width: 480px) {
+    .sheet { border-radius: 18px; }
+    .summary, .note { margin-inline: -8px; padding: 1rem 1rem 1.1rem; }
+    .summary ul { padding-left: 1.15em; }
+  }
+
+  @media (prefers-reduced-transparency: reduce) {
+    .brand, .back, .sheet { background: #fff; -webkit-backdrop-filter: none; backdrop-filter: none; }
+  }
+  @media (prefers-contrast: more) {
+    :root { --text: #000; --text-2: rgb(0 0 0 / 0.78); --separator: rgb(0 0 0 / 0.25); --fill: rgb(0 0 0 / 0.07); --link: #00438a; }
+    .brand, .back, .sheet { background: #fff; -webkit-backdrop-filter: none; backdrop-filter: none; box-shadow: 0 0 0 1px rgb(0 0 0 / 0.7), var(--shadow-sm); }
+    .note { border-color: rgb(0 0 0 / 0.5); }
+  }
+  @media (forced-colors: active) {
+    body::before { display: none; }
+    .brand, .back, .sheet, .summary, .note { border: 1px solid CanvasText; }
+  }
+
+  @media print {
+    @page { margin: 18mm 16mm; }
+    html, body { background: #fff; }
+    body { font-size: 11pt; line-height: 1.5; color: #000; }
+    body::before, .toc, .foot { display: none; }
+    .top, .sheet { width: auto; }
+    .top { padding: 0 0 10pt; }
+    .brand, .sheet { padding: 0; min-height: 0; border-radius: 0; background: none; box-shadow: none; -webkit-backdrop-filter: none; backdrop-filter: none; }
+    .summary, .note { background: none; border: 1px solid #888; }
+    a { color: #000; }
+    .sheet a[href^="http"]::after { content: " (" attr(href) ")"; font-size: 0.85em; color: #333; word-break: break-all; }
+    h2, h3 { break-after: avoid; }
+    p, li { orphans: 3; widows: 3; }
+  }
+</style>
+</head>
+<body>
+
+<header class="top">
+  <a class="brand" href="https://codemas.aneeshiyer.com"><img src="/favicon.svg" alt="" width="28" height="28"><span>Codemas</span></a>
+</header>
+
+<main class="sheet" id="policy">
+  <h1>Privacy policy</h1>
+  <p class="effective">Effective <time datetime="2026-12-08">December 8, 2026</time></p>
+
+  <!-- PREVIEW NOTE. True only while the live site is the demo build (no Google sign-in, progress in localStorage, other
+       tabs as players). Delete this whole <aside> when Google sign-in goes live, and update the date above. -->
+  <aside class="note" id="preview" aria-labelledby="preview-title">
+    <p><strong id="preview-title">Before sign-in opens.</strong> Until Google sign-in is switched on, this site runs a demo of Codemas with no accounts. The codebuster you make and your progress stay in your browser’s local storage. The other players you see in the world are your own other browser tabs, and the other names and totals on the leaderboard are made-up examples. What you do in the demo stays on your device, though loading the site still goes through a few services, such as Vercel, which hosts it (see <a href="#services">Services that handle your data</a>). The rest of this policy describes Codemas once sign-in opens.</p>
+  </aside>
+  <!-- END PREVIEW NOTE -->
+
+  <section class="summary" id="short">
+    <h2>The short version</h2>
+    <ul>
+      <li>Codemas is a free puzzle game that I, Aneesh Iyer, run on my own as a hobby.</li>
+      <li>You sign in with Google. Google shares your name, email address, profile picture and Google account ID with Codemas. Codemas uses your Google account ID and email address to sign you in, and your name to start your profile. It doesn’t use the picture.</li>
+      <li>Once you solve a puzzle, anyone, even without signing in, can see your username, avatar, scores and badges on the leaderboard. While you play, other signed-in players also see your character and where it is in the world.</li>
+      <li>Other players never see your email address or your private name, and there’s no chat.</li>
+      <li>Your account and progress are stored with Supabase, the database service Codemas runs on, on servers in the United States.</li>
+      <li>There are no ads and no analytics or tracking tools, and I never sell your data.</li>
+      <li>Codemas is for people 13 and older.</li>
+      <li>Email <a href="mailto:privacy@aneeshiyer.com">privacy@aneeshiyer.com</a> from the address you sign in with, and I’ll delete your account and everything stored with it.</li>
+    </ul>
+  </section>
+
+  <nav class="toc" aria-labelledby="toc-title">
+    <h2 id="toc-title">On this page</h2>
+    <ol>
+      <li><a href="#about">What Codemas is and who runs it</a></li>
+      <li><a href="#google">Your Google user data</a></li>
+      <li><a href="#create">What you create in Codemas</a></li>
+      <li><a href="#visible">Who can see what</a></li>
+      <li><a href="#services">Services that handle your data</a></li>
+      <li><a href="#device">What’s kept on your device</a></li>
+      <li><a href="#no-ads">No ads, no selling, no tracking</a></li>
+      <li><a href="#children">Children</a></li>
+      <li><a href="#deleting">Keeping and deleting your data</a></li>
+      <li><a href="#changes">Changes to this policy</a></li>
+      <li><a href="#contact">Contact</a></li>
+    </ol>
+  </nav>
+
+  <section id="about">
+    <h2>What Codemas is and who runs it</h2>
+    <p>Codemas is a free online code-breaking event. From December 14 to 25, 2026, a new Codebusters cipher (a coded message to crack) arrives every day at noon Eastern, in a snowy 3D world you explore with other players. You open each day’s present, track down the cipher, crack it and climb the leaderboard.</p>
+    <p>I’m Aneesh Iyer, and I make and run Codemas on my own as a hobby project. It’s free, with no ads and nothing to buy. This policy covers the Codemas website at codemas.aneeshiyer.com and the game on it.</p>
+  </section>
+
+  <section id="google">
+    <h2>Your Google user data</h2>
+    <p>Codemas uses Google sign-in, so you don’t need a separate password. This section explains exactly what Google shares with Codemas, and how Codemas accesses, uses, stores and shares it.</p>
+    <p>Codemas asks Google only for basic sign-in access: your name, email address and profile picture (Google calls these the openid, email and profile scopes). It can’t see your Gmail, Drive, contacts, calendar or anything else in your Google account.</p>
+
+    <h3>What Google shares when you sign in</h3>
+    <p>When you choose Sign in with Google and agree on Google’s screen, Google shares these with Codemas:</p>
+    <ul>
+      <li>your name</li>
+      <li>your email address, and whether Google has verified it</li>
+      <li>a link to your Google profile picture</li>
+      <li>your Google account ID, a number Google uses for your account</li>
+      <li>for a school or work account, the school’s or organization’s domain name (for example, yourschool.org)</li>
+    </ul>
+    <p>Google’s screen also mentions your language preference. Codemas doesn’t use it.</p>
+    <p>Sign-in runs through Supabase, the service Codemas uses for accounts. Supabase receives these details from Google and creates your Codemas account, with a player ID: a random code that isn’t your Google account ID. Supabase also keeps a record of when you signed in and out and when Codemas renewed your session (about once an hour while you have Codemas open), with the IP address and browser you used.</p>
+
+    <h3>How Codemas uses it</h3>
+    <ul>
+      <li>Your Google account ID and email address sign you in, and connect you to the same Codemas account each time you come back.</li>
+      <li>Your name fills in the private “Your name” box the first time you make your codebuster. You can change it whenever you like.</li>
+      <li>Your profile picture and your school or work domain aren’t used or shown anywhere, not even to you.</li>
+      <li>Your email address is never shown in the game. I use it only to find your account when you write to me, for example to ask me to delete it. Codemas doesn’t send you email.</li>
+    </ul>
+    <p>Codemas doesn’t use your Google data for ads, doesn’t sell it and doesn’t use it to train AI models. Its use of information received from Google follows the <a href="https://developers.google.com/terms/api-services-user-data-policy">Google API Services User Data Policy</a>, including the Limited Use requirements. In short, your Google details are used only to sign you in and run your account.</p>
+
+    <h3>How it’s stored and protected</h3>
+    <p>Supabase stores your account, with the details above, on servers in the United States (Amazon Web Services, US East, in Northern Virginia), and encrypts the data it stores. Your browser also keeps a copy of your sign-in session until you sign out: your player ID, Google account ID, email address, name, picture link and, for a school or work account, its domain. Right after you sign in, that copy also holds a temporary access key from Google for the basic sign-in access above. Codemas never uses it, Google stops accepting it after an hour, and it’s removed the next time Codemas renews your session.</p>
+    <p>Everything travels over encrypted HTTPS connections. The database lets each player read only their own private details, so no other player can see your Google details. I can reach them through Supabase’s dashboard, but I look at a player’s details only when they ask me to (for example, to find and delete their account), to fix a problem or stop abuse, or when the law requires it.</p>
+
+    <h3>Who it’s shared with</h3>
+    <p>Your Google details are shared only with Supabase, which stores them to run sign-in. Other players never see the name, email address, picture or Google account ID that Google shares. I don’t share your Google data with anyone else unless the law requires it.</p>
+
+    <h3>How long it’s kept, and how to delete it</h3>
+    <p>Your Google details stay in your Codemas account until you ask me to delete it. Email <a href="mailto:privacy@aneeshiyer.com">privacy@aneeshiyer.com</a> from the address you sign in with, and I’ll delete your account and everything stored with it, including Supabase’s record of your sign-ins.</p>
+    <p>You can also remove Codemas’s access on your Google account’s <a href="https://myaccount.google.com/connections">third-party connections page</a>. If you sign in to Codemas later, Google will ask for your OK again. Removing access doesn’t delete what Codemas already has, so email me if you want that gone too.</p>
+  </section>
+
+  <section id="create">
+    <h2>What you create in Codemas</h2>
+    <p>After you sign in, you make your codebuster, your character in the world, and start playing. Codemas stores:</p>
+    <ul>
+      <li><strong>Your profile:</strong> your private name (1 to 60 characters; a first name or nickname is fine), your username, your avatar’s colors and hat style, and when you made it.</li>
+      <li><strong>Your solves:</strong> which days you’ve solved and exactly when. Points and the solving badges are worked out from these times.</li>
+      <li><strong>Your answers:</strong> every answer you submit, whether it was right, and when. The game only ever shows you whether each one was right.</li>
+      <li><strong>Your finds:</strong> which days’ hidden ciphers you’ve found, and when.</li>
+      <li><strong>Places you’ve visited:</strong> which of the 11 places in the world you’ve reached, and when you first got there.</li>
+      <li><strong>Progress in activities:</strong> as activities open around the world, Codemas saves a small record of your progress in each one, such as your best times, and anything you make there.</li>
+    </ul>
+    <p>Codemas uses this to save your progress across devices, check your answers (and limit them to 10 a minute), score your solves, show your map and badges, and build the leaderboard. Answers you type but don’t submit stay on the page and disappear when you reload.</p>
+    <p>Codemas never asks your age, birthday, school or grade, though a school email address, or a school account’s domain, can show which school you go to.</p>
+  </section>
+
+  <section id="visible">
+    <h2>Who can see what</h2>
+
+    <h3>Anyone, even without signing in</h3>
+    <p>The leaderboard is public. It lists players who have solved at least one day. It also appears on a scoreboard in the 3D world, which shows in the background of the sign-in screen, so people who haven’t signed in can see it too. For each player it shows:</p>
+    <ul>
+      <li>username and avatar (its colors, including skin tone, and hat style)</li>
+      <li>points for each day solved, total points and number of days solved</li>
+      <li>how many places they’ve visited</li>
+      <li>badges for solving a day first, solving within an hour of release, visiting every place and solving all 12 days</li>
+    </ul>
+    <p>Your points also show when you solved each day. The speed bonus drops by 1 point every minute after a puzzle comes out, for up to 25 hours, so for a solve in that time anyone can work out the minute you solved it.</p>
+    <p>Anyone can also see totals for everyone together, such as how many puzzles have been solved.</p>
+
+    <h3>Other signed-in players</h3>
+    <p>While you’re in the world, other signed-in players who have made a codebuster can see, live:</p>
+    <ul>
+      <li>your username and avatar</li>
+      <li>where you are, which way you’re facing and how you’re moving</li>
+      <li>what you’re doing, such as taking part in an activity</li>
+      <li>your player ID, the random code from above. It isn’t your Google account ID or your email address.</li>
+    </ul>
+    <p>This live information passes through Supabase’s real-time service and isn’t saved. Other players’ screens drop you a few seconds after you leave.</p>
+
+    <h3>No chat</h3>
+    <p>There’s no chat. Players can’t send each other messages, voice or pictures. Usernames can use only letters, numbers and underscores, and they’re checked for offensive words.</p>
+
+    <h3>Activities and things you make</h3>
+    <p>As activities open around the world, some will show what you do there to other players under your username, such as your best times or something you build and name. Some of these can be seen without signing in. Before an activity shows anything to other players, this section will say what it shows and who can see it. Names you give things are checked for offensive words, as usernames are.</p>
+
+    <h3>What other players never see</h3>
+    <p>Other players never see your email address, your private name, your Google profile picture, your Google account ID or the answers you submit.</p>
+
+    <h3>What I can see</h3>
+    <p>As the person who runs Codemas, I can see everything stored about you, including your email address, your private name and the answers you submit. I look at it only to answer your requests, to fix problems, to stop cheating or abuse, or when the law requires it.</p>
+  </section>
+
+  <section id="services">
+    <h2>Services that handle your data</h2>
+    <p>Codemas relies on a few other services:</p>
+    <ul>
+      <li><strong>Supabase</strong> runs sign-in, the database and the live multiplayer world, on servers in the United States. It stores everything described above. Its own logs also record requests and sign-ins, including your IP address and browser details.</li>
+      <li><strong>Vercel</strong> hosts the website. When your browser loads a page or file, Vercel receives your IP address, browser details, the address requested, the page you came from and the time, and keeps them in its request logs.</li>
+      <li><strong>Google</strong> runs Google sign-in and serves this site’s fonts (Google Fonts). When you sign in, Google knows you signed in to Codemas. When your browser fetches the fonts, Google receives your IP address and browser details. Google handles both under <a href="https://policies.google.com/privacy">Google’s privacy policy</a>.</li>
+      <li><strong>jsDelivr</strong>, a free network that hosts open-source files, is used in one rare case. If text in the world needs a character that Codemas’s own fonts don’t have, your browser downloads a font from jsDelivr, which sees your IP address. Usernames use only letters, numbers and underscores, so they never cause this.</li>
+    </ul>
+    <p>Supabase’s and Vercel’s logs are kept for a limited time that each service sets, then deleted. If you play from outside the United States, your information is sent to and stored in the US.</p>
+  </section>
+
+  <section id="device">
+    <h2>What’s kept on your device</h2>
+    <p>Codemas uses your browser’s local storage, not cookies, to keep:</p>
+    <ul>
+      <li>Your sign-in session, so you stay signed in. It holds sign-in keys and the copy of your account details described above. Signing out clears it.</li>
+      <li>A note that Codemas lowered its graphics on this device because it was running slowly. It applies for 7 days and stays in your browser until you clear the site’s data.</li>
+      <li>Settings and unfinished work for some activities, as they open.</li>
+    </ul>
+    <p>Settings and unfinished work stay on your device. Codemas sets no cookies. Google’s sign-in pages may set their own cookies on Google’s websites, under Google’s policy.</p>
+    <p>On a shared or school computer, sign out when you’re done. To remove everything Codemas keeps on your device, sign out and clear this site’s data in your browser’s settings.</p>
+  </section>
+
+  <section id="no-ads">
+    <h2>No ads, no selling, no tracking</h2>
+    <p>Codemas shows no ads and uses no analytics or tracking tools. I never sell your data or share it with advertisers.</p>
+  </section>
+
+  <section id="children">
+    <h2>Children</h2>
+    <p>Codemas is meant for people 13 and older. If you’re under 13, please don’t sign in.</p>
+    <p>Codemas never asks your age. If I learn that a player is under 13, I’ll delete their account and data.</p>
+    <p>If you’re a parent or guardian and think your child under 13 has signed in, email <a href="mailto:privacy@aneeshiyer.com">privacy@aneeshiyer.com</a> with their username. I’ll check that the account is theirs and delete it.</p>
+  </section>
+
+  <section id="deleting">
+    <h2>Keeping and deleting your data</h2>
+    <p>How long things are kept:</p>
+    <ul>
+      <li><strong>Your account, profile and progress:</strong> until you ask me to delete them.</li>
+      <li><strong>Wrong answers:</strong> your 100 most recent for each day. Older ones are deleted automatically.</li>
+      <li><strong>Sign-in records that Supabase keeps in Codemas’s database</strong> (when you signed in and out and when Codemas renewed your session, with the IP address and browser you used): until your account is deleted.</li>
+      <li><strong>Your live position:</strong> never stored.</li>
+      <li><strong>Your sign-in session on a device:</strong> until you sign out or clear the site’s data.</li>
+      <li><strong>Supabase’s and Vercel’s own request logs:</strong> for a limited time set by each service. They aren’t part of your account.</li>
+    </ul>
+    <p>To delete your account, email <a href="mailto:privacy@aneeshiyer.com">privacy@aneeshiyer.com</a> from the address you sign in with. If you can’t use that address, tell me your username and I’ll first check that the account is yours. I’ll delete your sign-in account and its sign-in records, your profile, solves, answers, finds, visits and activity progress, and your username will disappear from the leaderboard.</p>
+    <p>You can change your private name, username and avatar at any time from “Your codebuster” in the menu. Signing out signs you out of Codemas on all your devices (on the others within about an hour) and keeps your account.</p>
+  </section>
+
+  <section id="changes">
+    <h2>Changes to this policy</h2>
+    <p>If I change this policy, I’ll post the new version on this page and update the date at the top. If a change would let Codemas use your Google data in a new way, I’ll tell you in Codemas and ask for your OK before it applies to you.</p>
+  </section>
+
+  <section id="contact">
+    <h2>Contact</h2>
+    <p>Questions about your data, or want it deleted? Email me at <a href="mailto:privacy@aneeshiyer.com">privacy@aneeshiyer.com</a>.</p>
+  </section>
+</main>
+
+<footer class="foot">
+  <a class="back" href="https://codemas.aneeshiyer.com">Back to Codemas</a>
+  <a class="back" href="https://codemas.aneeshiyer.com/terms">Terms</a>
+</footer>
+
+</body>
+</html>
