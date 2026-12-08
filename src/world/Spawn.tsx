@@ -330,7 +330,10 @@ function TownHall() {
   )
 }
 
-/** Post-and-rail fence around the plaza, with a gate toward the tree. Solid only while spawn is locked. */
+/**
+ * Post-and-rail fence around the plaza, with a gate toward the tree. While spawn is locked it is a wall too tall to
+ * jump and the gate is shut; after launch the gate stands open and the rails can be hopped.
+ */
 function Fence({ locked }: { locked: boolean }) {
   const posts = useRef<THREE.InstancedMesh>(null)
   const rails = useRef<THREE.InstancedMesh>(null)
@@ -386,6 +389,8 @@ function Fence({ locked }: { locked: boolean }) {
   })
   const gz = PLAZA.z - Math.sqrt(FENCE_R * FENCE_R - GATE_HALF * GATE_HALF)
   const gy = groundHeight(PLAZA.x, gz)
+  // the rail colliders' half-height and half-thickness: a 5 m wall while locked, the rails themselves after launch
+  const wall = locked ? { hh: 2.5, hz: 0.3 } : { hh: 0.66, hz: 0.12 }
   const leaf = (
     <group>
       {[0.65, 1.25].map((h) => (
@@ -437,14 +442,23 @@ function Fence({ locked }: { locked: boolean }) {
         <group ref={left} position={[-GATE_HALF, 0, 0]}>{leaf}</group>
         <group ref={right} position={[GATE_HALF, 0, 0]}>{leaf}</group>
       </group>
-      {locked && (
-        <RigidBody type="fixed" colliders={false}>
-          {segs.map((s, i) => (
-            <CuboidCollider key={i} args={[s.len / 2 + 0.2, 2.5, 0.3]} position={[s.mid.x, s.mid.y + 2.5, s.mid.z]} rotation={[0, s.yaw, 0]} />
-          ))}
+      {/* One body, rebuilt when the lock changes. Locked: a 5 m wall along the rails and the gate shut. After launch:
+          the rails up to their top (1.32 m, so a jump clears them) and the open leaves. The arch posts always. */}
+      <RigidBody key={locked ? 'locked' : 'open'} type="fixed" colliders={false}>
+        {segs.map((s, i) => (
+          <CuboidCollider key={i} args={[s.len / 2 + 0.2, wall.hh, wall.hz]} position={[s.mid.x, s.mid.y + wall.hh, s.mid.z]} rotation={[0, s.yaw, 0]} />
+        ))}
+        {[-1, 1].map((side) => (
+          <CylinderCollider key={side} args={[2.6, 0.26]} position={[PLAZA.x + side * (GATE_HALF + 0.3), gy + 2.6, gz]} />
+        ))}
+        {locked ? (
           <CuboidCollider args={[GATE_HALF + 0.5, 2.5, 0.3]} position={[PLAZA.x, gy + 2.5, gz]} />
-        </RigidBody>
-      )}
+        ) : (
+          [-1, 1].map((side) => (
+            <CuboidCollider key={side} args={[2.45, 0.67, 0.08]} position={[PLAZA.x + side * 4.75, gy + 0.67, gz - 2.49]} rotation={[0, Math.PI / 2 + side * 0.1, 0]} />
+          ))
+        )}
+      </RigidBody>
     </group>
   )
 }
@@ -474,11 +488,14 @@ function Lamp({ x, z }: { x: number; z: number }) {
         <spriteMaterial map={glow} color="#ffcf8a" transparent opacity={0.55} depthWrite={false} blending={THREE.AdditiveBlending} />
       </sprite>
       <RigidBody type="fixed" colliders={false}>
-        <CylinderCollider args={[2.4, 0.25]} position={[0, 2.4, 0]} />
+        <CylinderCollider args={[2.4, 0.14]} position={[0, 2.4, 0]} />
       </RigidBody>
     </group>
   )
 }
+
+/** Where the campfire's two log benches sit round it (radians; each 2.6 m out). */
+const SEATS = [0.6, 2.4]
 
 function Campfire({ x, z }: { x: number; z: number }) {
   const light = useRef<THREE.PointLight>(null)
@@ -518,7 +535,7 @@ function Campfire({ x, z }: { x: number; z: number }) {
       </sprite>
       <pointLight ref={light} position={[0, 1.2, 0]} color="#ff9c50" distance={22} decay={1.8} castShadow={false} />
       {/* log benches */}
-      {[0.6, 2.4].map((a, i) => (
+      {SEATS.map((a, i) => (
         <mesh key={i} position={[Math.cos(a) * 2.6, 0.3, Math.sin(a) * 2.6]} rotation={[0, -a, Math.PI / 2]} castShadow receiveShadow>
           <cylinderGeometry args={[0.35, 0.35, 2.4, 10]} />
           <meshStandardMaterial color="#5a3b26" roughness={0.95} />
@@ -526,6 +543,10 @@ function Campfire({ x, z }: { x: number; z: number }) {
       ))}
       <RigidBody type="fixed" colliders={false}>
         <CylinderCollider args={[0.5, 0.9]} position={[0, 0.5, 0]} />
+        {/* each log bench, inside the log and 0.6 m tall, so players step up onto it */}
+        {SEATS.map((a, i) => (
+          <CuboidCollider key={i} args={[1.15, 0.3, 0.3]} position={[Math.cos(a) * 2.6, 0.3, Math.sin(a) * 2.6]} rotation={[0, -a, 0]} />
+        ))}
       </RigidBody>
     </group>
   )
