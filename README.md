@@ -52,8 +52,8 @@ Image-to-3D tools (Meshy, Tripo, Hunyuan3D) can make a head from a few photos. G
 
 ## Look
 
-The loading screen is a painted sunset over a sea of clouds (`src/ui/Loading.tsx`). Put a photo at
-`public/loading.jpg` to show that instead.
+The loading screen is the photo at `public/loading.jpg` with the title over it (`src/ui/Loading.tsx`).
+Replace the file to change it.
 
 
 Painterly cel shading: `src/world/toon.ts` patches three.js's standard lighting once at startup (two soft
