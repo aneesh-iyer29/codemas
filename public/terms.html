@@ -1,0 +1,271 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Terms of use · Codemas</title>
+<meta name="description" content="The rules for playing Codemas, a free twelve-day Codebusters puzzle event.">
+<meta name="color-scheme" content="light">
+<meta name="theme-color" content="#6f5a65">
+<meta property="og:site_name" content="Codemas">
+<meta property="og:title" content="Terms of use · Codemas">
+<link rel="canonical" href="https://codemas.aneeshiyer.com/terms">
+<link rel="icon" type="image/svg+xml" href="/favicon.svg">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Newsreader:ital,opsz,wght@0,6..72,400;0,6..72,500;0,6..72,600;1,6..72,400&display=swap" rel="stylesheet">
+<style>
+  /* The game's own look: system type (SF Pro, or Inter where SF isn't installed), Newsreader for titles, and a sheet of
+     the game's light Liquid Glass over its loading photo. One calm column of about 65 characters. Same styles as privacy.html. */
+  :root {
+    --font: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Inter', system-ui, sans-serif;
+    --font-serif: 'Newsreader', Georgia, 'Times New Roman', serif;
+    --text: rgb(0 0 0 / 0.88);
+    --text-2: rgb(0 0 0 / 0.64);
+    --separator: rgb(0 0 0 / 0.09);
+    --fill: rgb(0 0 0 / 0.045);
+    --link: #005bb5;
+    --link-hover: #00468c;
+    --focus: #0071e3;
+    --glass: rgb(255 255 255 / 0.88);
+    --glass-capsule: rgb(255 255 255 / 0.8);
+    --rim: rgb(255 255 255 / 0.85);
+    --rim-soft: rgb(255 255 255 / 0.45);
+    --edge: rgb(0 0 0 / 0.08);
+    --shadow: 0 18px 50px rgb(0 0 0 / 0.2), 0 2px 8px rgb(0 0 0 / 0.08);
+    --shadow-sm: 0 8px 24px rgb(0 0 0 / 0.16), 0 1px 3px rgb(0 0 0 / 0.08);
+    /* 31.5em of text: about 66 characters a line in SF Pro and 64 in Inter */
+    --measure: 31.5em;
+    --pad: clamp(18px, 6vw, 60px);
+    color-scheme: light;
+  }
+  *, *::before, *::after { box-sizing: border-box; }
+  html {
+    background: #e7a07e;
+    -webkit-text-size-adjust: 100%;
+    text-size-adjust: 100%;
+    font-synthesis: none;
+  }
+  @media (prefers-reduced-motion: no-preference) {
+    html { scroll-behavior: smooth; }
+  }
+  body {
+    margin: 0;
+    min-height: 100vh;
+    font-family: var(--font);
+    font-size: clamp(1rem, 0.95rem + 0.25vw, 1.0625rem);
+    line-height: 1.6;
+    color: var(--text);
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    text-rendering: optimizeLegibility;
+    overflow-wrap: break-word;
+  }
+  /* The loading photo, pinned behind the page on a fixed layer (so phones don't stretch it down the whole page). */
+  body::before {
+    content: '';
+    position: fixed;
+    inset: 0;
+    z-index: -1;
+    background: #e7a07e url(/loading.jpg) center / cover no-repeat;
+  }
+  ::selection { background: rgb(10 132 255 / 0.2); }
+
+  .top, .sheet, .foot { width: min(100% - 24px, var(--measure) + 2 * var(--pad)); margin-inline: auto; }
+  .top { padding-block: 16px 12px; }
+  .foot { display: flex; flex-wrap: wrap; justify-content: center; gap: 10px; padding-block: 18px 40px; }
+
+  /* Glass capsules, like the game's menu button. */
+  .brand, .back {
+    display: inline-flex;
+    align-items: center;
+    min-height: 44px;
+    border-radius: 999px;
+    background: var(--glass-capsule);
+    -webkit-backdrop-filter: blur(28px) saturate(180%);
+    backdrop-filter: blur(28px) saturate(180%);
+    box-shadow: inset 0 1px 0 var(--rim), inset 0 0 0 0.5px var(--rim-soft), inset 0 -1px 0 var(--edge), var(--shadow-sm);
+    color: var(--text);
+    text-decoration: none;
+  }
+  .brand { gap: 9px; padding: 6px 18px 6px 8px; font: 500 1.25rem/1 var(--font-serif); letter-spacing: -0.01em; }
+  .brand img { display: block; width: 28px; height: 28px; border-radius: 7px; }
+  .back { padding: 0 20px; font: 500 0.9375rem/1 var(--font); }
+  /* Hover darkens a little, as the game's buttons do, and never makes an opaque capsule see-through. */
+  .brand:hover, .back:hover { background-image: linear-gradient(rgb(0 0 0 / 0.05), rgb(0 0 0 / 0.05)); color: var(--text); }
+
+  /* The sheet: the game's thick glass, opaque enough to read on. */
+  .sheet {
+    padding: clamp(28px, 6vw, 56px) var(--pad) clamp(32px, 6vw, 60px);
+    border-radius: 22px;
+    background: var(--glass);
+    -webkit-backdrop-filter: blur(28px) saturate(180%);
+    backdrop-filter: blur(28px) saturate(180%);
+    box-shadow: inset 0 1px 0 var(--rim), inset 0 0 0 0.5px var(--rim-soft), 0 0 0 0.5px var(--edge), var(--shadow);
+  }
+
+  h1, h2, h3 { text-wrap: balance; }
+  p, li { text-wrap: pretty; }
+  h1 {
+    margin: 0;
+    font-family: var(--font-serif);
+    font-weight: 500;
+    font-size: clamp(2.4rem, 1.8rem + 2.6vw, 3.4rem);
+    line-height: 1.04;
+    letter-spacing: -0.02em;
+    font-variation-settings: 'opsz' 72;
+  }
+  .effective { margin: 0.6rem 0 0; color: var(--text-2); font-size: 0.9375em; }
+  h2 {
+    margin: 0 0 0.6em;
+    font-family: var(--font-serif);
+    font-weight: 500;
+    font-size: clamp(1.5rem, 1.3rem + 0.8vw, 1.8rem);
+    line-height: 1.15;
+    letter-spacing: -0.015em;
+  }
+  h3 { margin: 1.6em 0 0.35em; font-size: 1em; font-weight: 600; line-height: 1.35; letter-spacing: -0.01em; }
+  p, ul, ol { margin: 0 0 0.9em; }
+  ul, ol { padding-left: 1.3em; }
+  li { margin: 0 0 0.4em; }
+  li::marker { color: var(--text-2); }
+  strong { font-weight: 600; }
+
+  section { margin-top: 2.4rem; padding-top: 2.2rem; border-top: 1px solid var(--separator); scroll-margin-top: 1rem; }
+  section > :last-child, .summary > :last-child, .note > :last-child, li > :last-child { margin-bottom: 0; }
+  .summary { margin-top: 1.8rem; padding: 1.3rem 1.5rem 1.4rem; border-top: 0; border-radius: 16px; background: var(--fill); }
+  .summary h2 { font-size: 1.4rem; }
+  /* A temporary note while the live site is the demo (see the comment in the markup). */
+  .note { margin-top: 1.4rem; padding: 0.95rem 1.25rem 1rem; border-radius: 14px; background: rgb(0 91 181 / 0.07); border: 1px solid rgb(0 91 181 / 0.2); }
+
+  .toc { margin-top: 2rem; }
+  .toc h2 { margin: 0 0 0.5rem; font: 600 0.9375rem/1.3 var(--font); letter-spacing: 0; color: var(--text-2); }
+  /* 3rem between the columns, so the second column's numbers don't run into the first column's lines */
+  .toc ol { margin: 0; columns: 2 15rem; column-gap: 3rem; font-size: 0.9375em; }
+  .toc li { margin: 0 0 0.3em; break-inside: avoid; }
+  .toc a { text-decoration: none; }
+  .toc a:hover { text-decoration: underline; }
+
+  a { color: var(--link); text-decoration-line: underline; text-decoration-thickness: 1px; text-underline-offset: 0.2em; }
+  a:hover { color: var(--link-hover); text-decoration-thickness: 2px; }
+  :focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; border-radius: 4px; }
+  /* The capsules sit on the photo, so their ring gets white bands that read on any part of it, as in the game. */
+  .brand:focus-visible, .back:focus-visible {
+    border-radius: 999px;
+    box-shadow: inset 0 1px 0 var(--rim), inset 0 0 0 0.5px var(--rim-soft), 0 0 0 2px #fff, 0 0 0 5px rgb(255 255 255 / 0.85), var(--shadow-sm);
+  }
+
+  /* Phones: the summary box reaches closer to the sheet's edges, so its lines don't get too short. */
+  @media (max-width: 480px) {
+    .sheet { border-radius: 18px; }
+    .summary, .note { margin-inline: -8px; padding: 1rem 1rem 1.1rem; }
+    .summary ul { padding-left: 1.15em; }
+  }
+
+  @media (prefers-reduced-transparency: reduce) {
+    .brand, .back, .sheet { background: #fff; -webkit-backdrop-filter: none; backdrop-filter: none; }
+  }
+  @media (prefers-contrast: more) {
+    :root { --text: #000; --text-2: rgb(0 0 0 / 0.78); --separator: rgb(0 0 0 / 0.25); --fill: rgb(0 0 0 / 0.07); --link: #00438a; }
+    .brand, .back, .sheet { background: #fff; -webkit-backdrop-filter: none; backdrop-filter: none; box-shadow: 0 0 0 1px rgb(0 0 0 / 0.7), var(--shadow-sm); }
+    .note { border-color: rgb(0 0 0 / 0.5); }
+  }
+  @media (forced-colors: active) {
+    body::before { display: none; }
+    .brand, .back, .sheet, .summary, .note { border: 1px solid CanvasText; }
+  }
+
+  @media print {
+    @page { margin: 18mm 16mm; }
+    html, body { background: #fff; }
+    body { font-size: 11pt; line-height: 1.5; color: #000; }
+    body::before, .toc, .foot { display: none; }
+    .top, .sheet { width: auto; }
+    .top { padding: 0 0 10pt; }
+    .brand, .sheet { padding: 0; min-height: 0; border-radius: 0; background: none; box-shadow: none; -webkit-backdrop-filter: none; backdrop-filter: none; }
+    .summary, .note { background: none; border: 1px solid #888; }
+    a { color: #000; }
+    .sheet a[href^="http"]::after { content: " (" attr(href) ")"; font-size: 0.85em; color: #333; word-break: break-all; }
+    h2, h3 { break-after: avoid; }
+    p, li { orphans: 3; widows: 3; }
+  }
+</style>
+</head>
+<body>
+
+<header class="top">
+  <a class="brand" href="https://codemas.aneeshiyer.com"><img src="/favicon.svg" alt="" width="28" height="28"><span>Codemas</span></a>
+</header>
+
+<main class="sheet" id="terms">
+  <h1>Terms of use</h1>
+  <p class="effective">Effective <time datetime="2026-12-08">December 8, 2026</time></p>
+
+  <section class="summary" id="short">
+    <h2>The short version</h2>
+    <ul>
+      <li>Codemas is free. Play fair, and be kind to other players.</li>
+      <li>Don’t use bots or scripts, and don’t try to break the game or its leaderboard.</li>
+      <li>I can remove scores, usernames or accounts that break these rules.</li>
+      <li>Codemas is a hobby project, provided as it is. It may change during the event and may close after it.</li>
+    </ul>
+  </section>
+
+  <section id="about">
+    <h2>About these terms</h2>
+    <p>These terms cover the Codemas website at codemas.aneeshiyer.com and the game on it. By playing Codemas, you agree to them. I’m Aneesh Iyer, and I run Codemas on my own as a free hobby project.</p>
+  </section>
+
+  <section id="who">
+    <h2>Who can play</h2>
+    <p>Codemas is for people 13 and older. Please keep to one account each.</p>
+  </section>
+
+  <section id="username">
+    <h2>Your username</h2>
+    <p>Your username is public. Don’t pick one that’s offensive or that pretends to be someone else. Usernames are checked automatically, and I may change or remove one that gets through.</p>
+  </section>
+
+  <section id="fair">
+    <h2>Playing fair</h2>
+    <ul>
+      <li>Don’t use bots, scripts or other tools that play for you or send answers automatically.</li>
+      <li>Don’t try to break into Codemas, read data that isn’t yours, overload the site or change the leaderboard.</li>
+      <li>Don’t harass other players, and don’t use Codemas to break the law.</li>
+    </ul>
+    <p>If someone breaks these rules, I may remove their scores or badges, change their username or delete their account.</p>
+  </section>
+
+  <section id="event">
+    <h2>The event</h2>
+    <p>Codemas runs from December 14 to 25, 2026. I may change puzzles, scoring or the world during the event, for example to fix a mistake, and I may correct scores or badges if something goes wrong. After the event, the site may change or close.</p>
+  </section>
+
+  <section id="no-guarantees">
+    <h2>No guarantees</h2>
+    <p>Codemas is free and provided as it is. I try to keep it running smoothly, but it may have bugs or go offline, and I can’t promise that it will always work or that your progress will never be lost.</p>
+  </section>
+
+  <section id="privacy">
+    <h2>Your privacy</h2>
+    <p>How Codemas handles your information, including what Google shares when you sign in, is in the <a href="https://codemas.aneeshiyer.com/privacy">privacy policy</a>.</p>
+  </section>
+
+  <section id="changes">
+    <h2>Changes to these terms</h2>
+    <p>If I change these terms, I’ll post the new version on this page and update the date at the top.</p>
+  </section>
+
+  <section id="contact">
+    <h2>Contact</h2>
+    <p>Questions? Email me at <a href="mailto:privacy@aneeshiyer.com">privacy@aneeshiyer.com</a>.</p>
+  </section>
+</main>
+
+<footer class="foot">
+  <a class="back" href="https://codemas.aneeshiyer.com">Back to Codemas</a>
+  <a class="back" href="https://codemas.aneeshiyer.com/privacy">Privacy policy</a>
+</footer>
+
+</body>
+</html>
