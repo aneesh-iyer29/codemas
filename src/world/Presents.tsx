@@ -125,10 +125,10 @@ function Present({ day, state }: { day: number; state: 'locked' | 'open' | 'solv
           <planeGeometry args={[s * 0.62, s * 0.3]} />
           <meshStandardMaterial color="#f5ecd6" roughness={0.9} />
         </mesh>
-        <Text font="/fonts/montserrat-latin-800-normal.woff" fontSize={s * 0.12} color="#5a1520" position={[0, s * 0.04, 0.01]} anchorY="middle">
+        <Text font="/fonts/lilita-one-latin-400-normal.woff" fontSize={s * 0.12} color="#5a1520" position={[0, s * 0.04, 0.01]} anchorY="middle">
           {`Day ${day}`}
         </Text>
-        <Text font="/fonts/nunito-latin-600-normal.woff" fontSize={s * 0.065} color="#5a1520" position={[0, -s * 0.07, 0.01]} anchorY="middle">
+        <Text font="/fonts/m-plus-rounded-1c-latin-500-normal.woff" fontSize={s * 0.065} color="#5a1520" position={[0, -s * 0.07, 0.01]} anchorY="middle">
           {state === 'solved' ? 'Solved' : dayDateLabel(day)}
         </Text>
       </group>

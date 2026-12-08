@@ -10,11 +10,11 @@
     "preview": "vite preview"
   },
   "dependencies": {
-    "@fontsource-variable/montserrat": "^5.3.1",
-    "@fontsource-variable/nunito": "^5.3.1",
+    "@fontsource/courier-prime": "^5.3.1",
     "@fontsource/fraunces": "^5.3.1",
     "@fontsource/inter": "^5.3.1",
-    "@fontsource/jetbrains-mono": "^5.3.1",
+    "@fontsource/lilita-one": "^5.3.1",
+    "@fontsource/m-plus-rounded-1c": "^5.3.1",
     "@react-three/drei": "^10.7.9",
     "@react-three/fiber": "^9.8.2",
     "@react-three/postprocessing": "^3.2.2",

@@ -13,9 +13,9 @@ import { groundHeight } from './shape'
 import { useGlowTexture } from './Sky'
 import { woodTexture } from './textures'
 
-const DISPLAY = '/fonts/montserrat-latin-800-normal.woff'
-const BODY = '/fonts/nunito-latin-600-normal.woff'
-const MONO = '/fonts/jetbrains-mono-latin-700-normal.woff'
+const DISPLAY = '/fonts/lilita-one-latin-400-normal.woff'
+const BODY = '/fonts/m-plus-rounded-1c-latin-500-normal.woff'
+const MONO = '/fonts/courier-prime-latin-700-normal.woff'
 const GOLD = '#f4c56a'
 const CREAM = '#f3ead6'
 
