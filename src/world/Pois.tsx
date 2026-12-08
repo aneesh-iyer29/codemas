@@ -3,7 +3,7 @@ import { useFrame } from '@react-three/fiber'
 import { Billboard, Text } from '@react-three/drei'
 import * as THREE from 'three'
 import { CylinderCollider, RigidBody } from '@react-three/rapier'
-import { clockPos, DISCOVER_RADIUS, faceTreeYaw, POIS, POI_RING, type Poi } from '../lib/config'
+import { clockPos, DISCOVER_RADIUS, DISCOVERY_EXTRA, faceTreeYaw, POIS, POI_RING, type Poi } from '../lib/config'
 import { player } from '../lib/runtime'
 import { useGame } from '../lib/store'
 import { groundHeight } from './shape'
@@ -13,6 +13,7 @@ import { POI_BUILDS } from './places'
 import { Safe } from './Safe'
 import { SHOT, shows } from '../lib/devflags'
 import { activeDef } from '../activity/store'
+import { envNow } from '../activity/env'
 import { FONT_BODY, FONT_DISPLAY } from './fonts'
 
 export const poiCenter = (p: Poi) => {
@@ -100,11 +101,12 @@ export function Pois() {
   const visit = useGame((s) => s.visit)
   const centers = useMemo(() => POIS.map(poiCenter), [])
 
-  // Discovery: walking into a POI marks it on your map (not while an activity carries you, unless it allows it; never
-  // in a shot, which saves nothing and shows no toasts)
+  // Discovery: walking into a POI (or one of its extra points, config.ts DISCOVERY_EXTRA) marks it on your map (not
+  // while an activity carries you, unless it allows it, nor while an activity hides the world; never in a shot, which
+  // saves nothing and shows no toasts)
   useFrame(() => {
     const st = useGame.getState()
-    if (SHOT || st.phase !== 'ready') return
+    if (SHOT || st.phase !== 'ready' || envNow.hideWorld) return
     const def = activeDef()
     if (def && !def.allowDiscovery) return
     POIS.forEach((p, i) => {
@@ -112,6 +114,8 @@ export function Pois() {
       const c = centers[i]
       if (Math.hypot(player.pos.x - c.x, player.pos.z - c.z) < DISCOVER_RADIUS) visit(p.id)
     })
+    for (const e of DISCOVERY_EXTRA)
+      if (!st.visited.includes(e.poi) && Math.hypot(player.pos.x - e.x, player.pos.z - e.z) < e.r) visit(e.poi)
   })
 
   return (

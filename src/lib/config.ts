@@ -43,10 +43,10 @@ export type Poi = {
 // they walk into one. Each has named hiding places for a day's locked gift (see src/world/pois).
 export const POIS: Poi[] = [
   { id: 'lake', hour: 1, name: 'Frozen Lake', blurb: 'A skating rink, an ice-fishing camp and a warming hut.', built: true },
-  { id: 'mill', hour: 2, name: 'The Old Mill', blurb: 'A waterwheel frozen mid-turn beside a stone mill.', built: true },
+  { id: 'mill', hour: 2, name: 'Elsewhere', blurb: 'A warm house at the foot of a long sled hill.', built: true },
   { id: 'ski', hour: 3, name: 'Ski Lodge', blurb: 'A chairlift that stopped for the season, and a lodge.', built: true },
   { id: 'library', hour: 4, name: 'Cozy Library', blurb: 'Warm windows, tall shelves and an armchair by the fire.', built: true },
-  { id: 'station', hour: 5, name: 'Train Station', blurb: 'A little steam train waiting at a snowy platform.', built: true },
+  { id: 'station', hour: 5, name: 'Codemas Central', blurb: 'A grand station where the trains round the valley begin.', built: true },
   { id: 'springs', hour: 7, name: 'Hot Springs', blurb: 'Steaming pools under a small waterfall.', built: true },
   { id: 'lighthouse', hour: 8, name: 'Lighthouse', blurb: 'A striped lighthouse on a frozen cliff.', built: true },
   { id: 'observatory', hour: 9, name: 'Observatory', blurb: 'A domed telescope pointed at the winter sky.', built: true },
@@ -56,6 +56,33 @@ export const POIS: Poi[] = [
 ]
 
 export const poiById = (id: string | null | undefined) => POIS.find((p) => p.id === id)
+
+/**
+ * Extra places that discover a site besides its marker (FEATURES.md §2.10): walking into Codemas Central's waiting room
+ * (clock 5, r 252) reveals the station. `r` is the discovery radius.
+ */
+export const DISCOVERY_EXTRA: readonly { poi: string; x: number; z: number; r: number }[] = [
+  (() => {
+    const [x, z] = clockPos(5, 252)
+    return { poi: 'station', x, z, r: 34 }
+  })(),
+]
+
+/**
+ * What there is to do at a site, one line each, and the feature that runs it (features/flags.ts `poiActivityLine`
+ * shows a line only while that feature is on). The library's secret door is never listed.
+ */
+export const POI_ACTIVITY: Readonly<Record<string, { line: string; feature: string }>> = {
+  lake: { line: 'Ice fishing on the lake', feature: 'lake' },
+  mill: { line: 'Sled run to the house', feature: 'sled' },
+  ski: { line: 'Chairlift and three ski runs', feature: 'ski' },
+  station: { line: 'Trains to every site', feature: 'train' },
+  springs: { line: 'Geyser rides and hot pools', feature: 'springs' },
+  lighthouse: { line: 'A spyglass at the top', feature: 'skyview' },
+  observatory: { line: 'Stargazing on the blankets', feature: 'skyview' },
+  bakery: { line: 'Build a gingerbread house', feature: 'gingerbread' },
+  castle: { line: 'Snow pillars to climb', feature: 'castle' },
+}
 
 // ---------------------------------------------------------------------------------------------------------
 // Days. Questions release at noon US Eastern (EST = UTC-5 in December), Dec 14 to Dec 25.
@@ -95,5 +122,5 @@ export const PRESENCE_BUDGET = 350
 // production (leave it unset while testing), or add ?lock=1 to the URL to preview the locked gate.
 export const LAUNCH = releaseAt(1)
 export const LOCK_SPAWN =
-  import.meta.env.VITE_LOCK_SPAWN === '1' || (typeof location !== 'undefined' && new URLSearchParams(location.search).has('lock'))
+  import.meta.env?.VITE_LOCK_SPAWN === '1' || (typeof location !== 'undefined' && new URLSearchParams(location.search).has('lock'))
 export const spawnLocked = (at: Date) => LOCK_SPAWN && at.getTime() < LAUNCH.getTime()

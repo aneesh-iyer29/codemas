@@ -2,6 +2,7 @@ import { create } from 'zustand'
 import { backend } from './backend'
 import { poiById } from './config'
 import { chime } from './audio'
+import { poiActivityLine } from '../features/flags'
 import type { AuthUser, Profile, Progress, QuestionMeta, Solve } from './types'
 
 export type Mode = 'play' | 'map' | 'cinematic'
@@ -166,7 +167,8 @@ export const useGame = create<State>((set, get) => ({
     void backend.markVisited(poi)
     const p = poiById(poi)
     chime('discover')
-    if (p) get().toast({ title: `Discovered: ${p.name}`, body: 'Added to your map.', tone: 'green' })
+    const line = poiActivityLine(poi)
+    if (p) get().toast({ title: `Discovered: ${p.name}`, body: line ? `Added to your map. ${line}.` : 'Added to your map.', tone: 'green' })
   },
 
   async find(day) {

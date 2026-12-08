@@ -5,6 +5,7 @@ import { interactables } from '../lib/runtime'
 import { useGame, type Prompt, type Toast } from '../lib/store'
 import { activityDef } from '../activity/registry'
 import { useActivity } from '../activity/store'
+import { poiActivityLine } from '../features/flags'
 import { touchLayerOn } from '../activity/input'
 import { ActivityHud, Ring } from './activity/ActivityHud'
 import { TouchControls } from './activity/TouchControls'
@@ -74,11 +75,13 @@ function MapPanel({ closing }: { closing: boolean }) {
             .map((p) => {
               const known = p.id === 'spawn' || visited.includes(p.id)
               const q = questions.find((x) => x.hide.poi === p.id && finds.includes(x.day))
+              const line = known ? poiActivityLine(p.id) : null
               return (
                 <li key={p.id} className={known ? 'known' : ''}>
                   <span className="hour">{p.hour}:00</span>
                   <span className="name">{known ? p.name : '???'}</span>
                   {q && known && <span className="tag">Day {q.day} found here</span>}
+                  {line && <span className="activity">{line}</span>}
                 </li>
               )
             })}

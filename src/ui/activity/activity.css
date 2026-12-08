@@ -220,3 +220,13 @@
   .act-progress::before { background: Highlight; }
   .act-ring .arc { stroke: Highlight; }
 }
+
+/* The map list's activity line beside a discovered site (features/flags.ts poiActivityLine): one muted line that
+   gives way to the name and the "Day found here" tag. The list's one column stays the panel's width (an auto column
+   would grow to the longest line's min-content and clip every row at the panel's edge, with no ellipsis). */
+.map-panel ul { grid-template-columns: minmax(0, 1fr); }
+/* every row stays one line: the "Day found here" pill keeps its words, and a name that meets it shortens with an
+   ellipsis (a wrapped name and pill would spill out of the 28 px row) */
+.map-panel li .name { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.map-panel li .tag { flex: none; white-space: nowrap; }
+.map-panel li .activity { flex: 1 1 0; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: 11.5px; font-weight: 400; color: var(--text-2); }
