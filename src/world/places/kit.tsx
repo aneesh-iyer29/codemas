@@ -13,12 +13,12 @@ import { CuboidCollider, CylinderCollider } from '@react-three/rapier'
 import { makeSnowyMaterial } from '../materials'
 import { barkTexture, pineAtlas, woodTexture } from '../textures'
 import { makePineGeometry } from '../Forest'
+import { FONT_BODY, FONT_DISPLAY, FONT_MONO, FONT_STRONG } from '../fonts'
 
 /** A place a day's locked gift can be hidden. Coordinates are POI-local; y is where the gift's base sits. */
 export type HidingSpot = { id: string; label: string; x: number; y: number; z: number }
 
-export const FONT_DISPLAY = '/fonts/lilita-one-latin-400-normal.woff'
-export const FONT_BODY = '/fonts/m-plus-rounded-1c-latin-500-normal.woff'
+export { FONT_BODY, FONT_DISPLAY, FONT_MONO, FONT_STRONG }
 
 type V3 = [number, number, number]
 

@@ -12,6 +12,7 @@ import { useGlowTexture } from './Sky'
 import { POI_BUILDS } from './places'
 import { Safe } from './Safe'
 import { shows } from '../lib/devflags'
+import { FONT_BODY, FONT_DISPLAY } from './fonts'
 
 export const poiCenter = (p: Poi) => {
   const [x, z] = clockPos(p.hour)
@@ -52,10 +53,10 @@ function Plaza({ poi, discovered }: { poi: Poi; discovered: boolean }) {
           <boxGeometry args={[3.4, 1.0, 0.14]} />
           <meshStandardMaterial color="#7a5030" roughness={0.85} />
         </mesh>
-        <Text font="/fonts/lilita-one-latin-400-normal.woff" fontSize={0.36} color="#f3ead6" position={[0, 2.45, 0.13]} anchorY="middle" maxWidth={3.2} textAlign="center">
+        <Text font={FONT_DISPLAY} fontSize={0.36} color="#f3ead6" position={[0, 2.45, 0.13]} anchorY="middle" maxWidth={3.2} textAlign="center">
           {discovered ? poi.name : '???'}
         </Text>
-        <Text font="/fonts/m-plus-rounded-1c-latin-500-normal.woff" fontSize={0.16} color="#f3ead6" position={[0, 2.1, 0.13]} anchorY="middle">
+        <Text font={FONT_BODY} fontSize={0.16} color="#f3ead6" position={[0, 2.1, 0.13]} anchorY="middle">
           Under construction
         </Text>
       </group>
@@ -81,7 +82,7 @@ function Marker({ discovered }: { discovered: boolean }) {
         </mesh>
       ) : (
         <Billboard>
-          <Text font="/fonts/lilita-one-latin-400-normal.woff" fontSize={3} color={color} anchorY="middle" outlineWidth={0.06} outlineColor="#1a2440">
+          <Text font={FONT_DISPLAY} fontSize={3} color={color} anchorY="middle" outlineWidth={0.06} outlineColor="#1a2440">
             ?
           </Text>
         </Billboard>

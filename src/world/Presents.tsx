@@ -9,6 +9,7 @@ import { useGame } from '../lib/store'
 import { groundHeight, TOP_PLATFORM } from './shape'
 import { useGlowTexture } from './Sky'
 import { wrappingPaper } from './textures'
+import { FONT_BODY, FONT_DISPLAY } from './fonts'
 
 export const WRAPS: [string, string][] = [
   ['#b3203a', '#f2d27a'], ['#1f6b4a', '#f4e9d0'], ['#2b4f9e', '#e8c766'], ['#f1ece1', '#c8213a'],
@@ -135,10 +136,10 @@ function Present({ day, state }: { day: number; state: 'locked' | 'open' | 'solv
           <planeGeometry args={[s * 0.62, s * 0.3]} />
           <meshStandardMaterial color="#f5ecd6" roughness={0.9} />
         </mesh>
-        <Text font="/fonts/lilita-one-latin-400-normal.woff" fontSize={s * 0.12} color="#5a1520" position={[0, s * 0.04, 0.01]} anchorY="middle">
+        <Text font={FONT_DISPLAY} fontSize={s * 0.12} color="#5a1520" position={[0, s * 0.04, 0.01]} anchorY="middle">
           {`Day ${day}`}
         </Text>
-        <Text font="/fonts/m-plus-rounded-1c-latin-500-normal.woff" fontSize={s * 0.065} color="#5a1520" position={[0, -s * 0.07, 0.01]} anchorY="middle">
+        <Text font={FONT_BODY} fontSize={s * 0.065} color="#5a1520" position={[0, -s * 0.07, 0.01]} anchorY="middle">
           {state === 'solved' ? 'Solved' : dayDateLabel(day)}
         </Text>
       </group>

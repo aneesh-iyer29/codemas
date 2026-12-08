@@ -7,6 +7,7 @@ import { player, remotes } from '../lib/runtime'
 import { useGame } from '../lib/store'
 import type { PlayerState, WorldLink } from '../lib/types'
 import { AvatarModel } from './Avatar'
+import { FONT_STRONG } from './fonts'
 
 const SEND_HZ = 8
 const STALE_MS = 6000
@@ -108,7 +109,7 @@ function RemotePlayer({ id }: { id: string }) {
         <AvatarModel look={look} legPhase={phase} />
       </group>
       <Billboard position={[0, 0.65, 0]}>
-        <Text font="/fonts/m-plus-rounded-1c-latin-800-normal.woff" fontSize={0.26} color="#ffffff" outlineWidth={0.02} outlineColor="#0b1430" anchorY="bottom">
+        <Text font={FONT_STRONG} fontSize={0.26} color="#ffffff" outlineWidth={0.02} outlineColor="#0b1430" anchorY="bottom">
           {r.state.username}
         </Text>
       </Billboard>
