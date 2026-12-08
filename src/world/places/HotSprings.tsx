@@ -1,362 +1,350 @@
-import { useLayoutEffect, useMemo, useRef } from 'react'
+/**
+ * The Hot Springs POI (7 o'clock): an onsen garden under a cliff of snow-capped basalt columns. A waterfall
+ * pours off the cliff's lip into the upper rock pool, which spills over two small falls into a cream
+ * travertine pool and the big lower pool; snow monkeys soak in them and in their own pool by the cracked
+ * boulders, rubber ducks drift about. On the left a raised cedar veranda holds a roofed soaking tub, a
+ * washing corner, paper lanterns and the changing hut, with the two-storey ryokan behind it; on the right a
+ * fenced scalding "blood pond" and an egg stall boiling onsen tamago. A boardwalk under lantern strings leads
+ * in from the paved plaza and its red gate; bamboo groves, maples, snowy pines and boulders ring the pad.
+ * Statics are merged into a handful of meshes; the steam is part of the sector's (see springs/poi.ts).
+ *
+ * POI-local frame: +Z toward the tree (the arrival side), +X toward the 8 o'clock side, ground at y = 0.
+ */
+import { useMemo, useRef } from 'react'
 import { useFrame } from '@react-three/fiber'
 import { Text } from '@react-three/drei'
 import * as THREE from 'three'
 import { CuboidCollider, CylinderCollider, RigidBody } from '@react-three/rapier'
-import { makeSnowyMaterial, roughen } from '../materials'
-import { useGlowTexture } from '../Sky'
-import { Box, Cyl, FONT_DISPLAY, GableRoof, type HidingSpot, NameSign, Pine, SnowCap, useMats } from './kit'
+import { clockPos } from '../../lib/config'
+import { makePineGeometry } from '../Forest'
+import { pineAtlas } from '../textures'
+import { buildProp, glowMaterial, type Item, PropInstances, propMaterial, propMaterialBare } from '../sectors/scatter'
+import {
+  bambooFenceProp,
+  bambooProp,
+  basinProp,
+  benchProp,
+  duckProp,
+  fernProp,
+  jizoProp,
+  lanternProp,
+  lavaGeo,
+  mapleProp,
+  mergeAll,
+  monkeyProp,
+  mossProp,
+  paveMaterial,
+  SIGN,
+  signFace,
+  signMaterial,
+  signProp,
+  spoutProp,
+  SPRING_TIME,
+  stepStoneProp,
+  toriiProp,
+  towelRackProp,
+  umbrellaProp,
+  warmMaterial,
+  washKitProp,
+  waterMaterial,
+  woodpileProp,
+} from '../sectors/springs/kit'
+import { POI_HOUR, POI_RYOKAN, POI_SPILLS, POI_STALL, stallToPoi } from '../sectors/springs/poi'
+import { cliffColliders, cliffColumns, cliffGeo, courtyard, CRACK_COLS, garden, HUT, LEDGE_TOP, LEDGE_X, LEDGE_Z, mergeProps, placed, rockParts, ROCKS, RYOKAN, ryokanParts, stallParts, timber, waterGeos } from '../sectors/springs/poiParts'
+import { FONT_DISPLAY, type HidingSpot, NameSign } from './kit'
 
-type V3 = [number, number, number]
 
 /** Hiding places for a locked gift, in this POI's local frame. */
 export const SPOTS: HidingSpot[] = [
-  { id: 'waterfall', label: 'Behind the waterfall', x: 0, y: 0.62, z: -11.5 },
-  { id: 'boulder-crack', label: 'In the crack between the big boulders', x: 11.8, y: 0, z: -5.8 },
+  { id: 'waterfall', label: 'Behind the waterfall, on the basalt ledge', x: LEDGE_X, y: LEDGE_TOP, z: LEDGE_Z },
+  { id: 'boulder-crack', label: 'In the crack between the big boulders', x: 11.8, y: 0, z: -5.75 },
   { id: 'towel-rack', label: 'Under the towel rack', x: -6.8, y: 0, z: 4.2 },
 ]
 
-let cachedMats: ReturnType<typeof makeSpringMats> | null = null
-function makeSpringMats() {
-  return {
-    rock: makeSnowyMaterial('#7b7e92', { threshold: 0.5 }),
-    water: new THREE.MeshStandardMaterial({
-      color: '#3cc9c2', emissive: '#1b9aa0', emissiveIntensity: 0.35, roughness: 0.08, metalness: 0.1, transparent: true, opacity: 0.86,
-    }),
-    poolFloor: new THREE.MeshStandardMaterial({ color: '#9be6de', roughness: 0.9 }),
-    sheet: new THREE.MeshStandardMaterial({
-      color: '#c8f4f2', emissive: '#5fc8d0', emissiveIntensity: 0.3, roughness: 0.1, transparent: true, opacity: 0.68,
-      side: THREE.DoubleSide, depthWrite: false,
-    }),
-    foam: new THREE.MeshBasicMaterial({ color: '#ffffff', transparent: true, opacity: 0.55, depthWrite: false, side: THREE.DoubleSide }),
-    bamboo: new THREE.MeshStandardMaterial({ color: '#b9b46c', roughness: 0.7 }),
-    paper: new THREE.MeshBasicMaterial({ color: new THREE.Color(2.4, 1.1, 0.5), toneMapped: false }),
-    steam: new THREE.SpriteMaterial({ color: '#dff3ff', transparent: true, opacity: 0.22, depthWrite: false, blending: THREE.AdditiveBlending }),
-  }
+// ---------------------------------------------------------------------------------------------------------
+// Placements
+
+const item = (x: number, z: number, ry = 0, s = 1, y = 0): Item => ({ x, y, z, ry, s })
+
+/** POI-local point of a ryokan-local one. */
+function ryokanToPoi(x: number, z: number): [number, number] {
+  const c = Math.cos(POI_RYOKAN.ry), s = Math.sin(POI_RYOKAN.ry)
+  return [POI_RYOKAN.x + x * c + z * s, POI_RYOKAN.z - x * s + z * c]
 }
-function useSpringMats() {
-  return useMemo(() => (cachedMats ??= makeSpringMats()), [])
-}
+const RY_LANTERN_L = ryokanToPoi(-2.3, RYOKAN.D / 2 + 3.0)
+const RY_LANTERN_R = ryokanToPoi(2.3, RYOKAN.D / 2 + 3.0)
+const RY_ENGAWA = ryokanToPoi(0, RYOKAN.D / 2 + 1.3)
+const RY_PLAQUE = ryokanToPoi(0, RYOKAN.D / 2 + 0.17)
+const STALL_LANTERN = stallToPoi(-2.4, 3.0)
+const STALL_PARASOL = stallToPoi(2.4, 2.9)
+const STALL_BODY = stallToPoi(0.3, 0)
+const STALL_BOARD = stallToPoi(0.3, 1.25)
 
-const xf = (p: V3, r: V3 = [0, 0, 0], s: V3 = [1, 1, 1]) =>
-  new THREE.Matrix4().compose(new THREE.Vector3(...p), new THREE.Quaternion().setFromEuler(new THREE.Euler(...r)), new THREE.Vector3(...s))
-
-function Instanced({ geo, mat, list, shadow = true }: { geo: THREE.BufferGeometry; mat: THREE.Material; list: THREE.Matrix4[]; shadow?: boolean }) {
-  const ref = useRef<THREE.InstancedMesh>(null)
-  useLayoutEffect(() => {
-    const im = ref.current!
-    list.forEach((m, i) => im.setMatrixAt(i, m))
-    im.instanceMatrix.needsUpdate = true
-    im.computeBoundingSphere()
-  }, [list])
-  return <instancedMesh ref={ref} args={[geo, mat, list.length]} castShadow={shadow} receiveShadow />
-}
-
-type Rock = { p: V3; s: V3; seed: number; amt?: number; dark?: boolean; col?: V3 }
-
-/** The cliff behind the main pool, the overhanging lip the waterfall pours from, the hollow ledge and the crack boulders. */
-const ROCKS: Rock[] = [
-  { p: [-4.2, 2.0, -13], s: [2.4, 2.4, 2.6], seed: 1, dark: true },
-  { p: [4.3, 2.1, -13.2], s: [2.5, 2.5, 2.7], seed: 2 },
-  { p: [0, 1.8, -14.6], s: [2.6, 2.4, 2.2], seed: 3, dark: true },
-  { p: [0, 4.6, -11.2], s: [3.6, 0.8, 2.4], seed: 4, amt: 0.25, col: [3.2, 0.55, 2.0] }, // overhanging lip
-  { p: [-2.6, 6.0, -13.6], s: [3, 1.8, 2.4], seed: 5 },
-  { p: [3, 6.3, -13.8], s: [3.2, 2.0, 2.4], seed: 6, dark: true },
-  { p: [0, 6.8, -14.8], s: [2.4, 1.6, 2.0], seed: 7 },
-  { p: [-8.6, 1.8, -14], s: [2.6, 2.2, 2.6], seed: 8 },
-  { p: [9, 1.6, -13.6], s: [2.6, 2.0, 2.6], seed: 9, dark: true },
-  { p: [-7, 4.6, -15], s: [2.4, 1.8, 2.2], seed: 10, dark: true },
-  { p: [7.4, 4.4, -15], s: [2.4, 1.8, 2.2], seed: 11 },
-  { p: [0, 0.3, -11.55], s: [1.3, 0.32, 0.6], seed: 12, amt: 0.04, col: [1.2, 0.31, 0.5] }, // dry ledge behind the falls
-  // the crack: two big boulders with a capstone and a back stone
-  { p: [11.5, 1.5, -3.2], s: [2.2, 1.7, 2.0], seed: 13, dark: true },
-  { p: [11.8, 1.7, -8.6], s: [2.4, 1.9, 2.2], seed: 14 },
-  { p: [12.2, 3.4, -5.9], s: [1.6, 0.8, 2.3], seed: 15, amt: 0.15 },
-  { p: [14.2, 1.0, -5.9], s: [1.3, 1.1, 1.6], seed: 16, dark: true },
+const LANTERNS: Item[] = [
+  item(-4.6, 31.5),
+  item(4.6, 31.5),
+  item(-6.4, -5.2, 0.4),
+  item(6.6, -1.4, 1.1),
+  item(-6.3, 9.7, 2),
+  item(6.5, 9.7, 0.7),
+  item(-8.4, 17),
+  item(8.6, 18.5, 1.3),
+  item(RY_LANTERN_L[0], RY_LANTERN_L[1], 0.3),
+  item(RY_LANTERN_R[0], RY_LANTERN_R[1], 0.3),
+  item(STALL_LANTERN[0], STALL_LANTERN[1], 0.2),
+  item(19.2, -6.6, 0.9),
 ]
+const BENCHES: Item[] = [item(-2.7, 9.3, Math.PI, 1, 0.3), item(2.7, 9.3, Math.PI, 1, 0.3), item(-8.2, 12.5, Math.PI / 2 + 0.3), item(17.6, 1.6, -Math.PI / 2 - 0.35)]
+const JIZO: Item[] = [item(6.2, 13.2, 0.1, 0.95), item(7.0, 13.4, -0.05, 1.05), item(7.8, 13.2, 0.2, 0.9)]
+const KITS: Item[] = [item(-16.4, -8.9, 0.2, 1, 0.45), item(-14.5, -8.9, -0.1, 1, 0.45), item(-12.6, -8.8, 0.1, 1, 0.45), item(-4.4, 1.8, 2.4), item(7.0, 6.6, 4.0)]
+const SCREENS: Item[] = [item(-17.5, -10.3, 0, 1, 0.45), item(-14.5, -10.3, 0, 1, 0.45), item(-11.5, -10.3, 0, 1, 0.45)]
+/** The blood pond's fence: bamboo panels round its far side (the near side stays open to look in). */
+const POND: [number, number] = [23.5, -2.8]
+const POND_FENCE: Item[] = [-80, -30, 20, 70].map((deg) => {
+  const t = (deg * Math.PI) / 180
+  return item(POND[0] + Math.cos(t) * 4.1, POND[1] + Math.sin(t) * 4.1, Math.atan2(-Math.cos(t), -Math.sin(t)), 1, -0.05)
+})
+const SIGNS: { x: number; z: number; ry: number; cell: number }[] = [
+  { x: 14.9, z: 0.3, ry: -0.5, cell: SIGN.HOT_WATER },
+  { x: 19.0, z: -0.6, ry: -Math.PI / 2 + 0.45, cell: SIGN.DANGER },
+]
+const STONES: Item[] = [
+  [-3.2, -6.0],
+  [-4.3, -6.9],
+  [5.2, -3.2],
+  [6.2, -4.5],
+  [11.6, -1.3],
+  [12.1, -2.5],
+  [-7.6, 8.0],
+  [-8.4, 9.3],
+  [8.2, 10.4],
+  [9.2, 9.4],
+].map(([x, z], i) => item(x, z, i * 1.3, 0.9))
 
-function Rocks() {
-  const m = useMats()
-  const s = useSpringMats()
-  const geos = useMemo(
-    () => ROCKS.map((r) => roughen(new THREE.IcosahedronGeometry(1, 3).scale(...r.s), r.amt ?? 0.3, 0.9, r.seed * 1.7)),
-    [],
-  )
-  return (
-    <group>
-      {ROCKS.map((r, i) => (
-        <group key={i} position={r.p}>
-          <mesh geometry={geos[i]} material={r.dark ? m.darkStone : s.rock} castShadow receiveShadow />
-          <CuboidCollider args={r.col ?? [r.s[0] * 0.8, r.s[1] * 0.8, r.s[2] * 0.8]} />
-        </group>
-      ))}
-    </group>
-  )
+/** Monkeys: soaking ones bob at their pool's water line; three sit on rocks and the cliff, watching. */
+type Monkey = { x: number; y: number; z: number; ry: number; soak: boolean }
+function monkeys(): Monkey[] {
+  const jamb = cliffColumns()
+    .filter((c) => c.row === 0)
+    .reduce((a, b) => (Math.abs(b.x - 2.84) < Math.abs(a.x - 2.84) ? b : a))
+  return [
+    { x: -1.6, y: 1.6 - 0.36, z: -8.4, ry: 0.3, soak: true },
+    { x: 1.9, y: 1.6 - 0.36, z: -7.3, ry: -0.6, soak: true },
+    { x: -2.6, y: 0.95 - 0.36, z: -1.8, ry: 0.9, soak: true },
+    { x: 9.6, y: 0.34 - 0.36, z: 3.2, ry: 1.9, soak: true },
+    { x: 11.5, y: 0.34 - 0.36, z: 4.3, ry: -2.4, soak: true },
+    { x: 10.4, y: 0.34 - 0.36, z: 2.2, ry: 3.0, soak: true },
+    { x: 3.4, y: 0.32 - 0.36, z: 5.2, ry: 2.6, soak: true },
+    { x: 12.4, y: 4.18, z: -6.3, ry: 0.2, soak: false },
+    { x: jamb.x, y: jamb.h, z: jamb.z, ry: 0.4, soak: false },
+    { x: 7.5, y: 0.92, z: 6.4, ry: -2.2, soak: false },
+  ]
 }
+const DUCKS = 3
 
-type Pool = { x: number; z: number; r: number; y: number; skip: number[] }
-const POOL_A: Pool = { x: 0, z: -5.2, r: 3.6, y: 0.3, skip: [Math.PI, Math.atan2(5, 5.2)] }
-const POOL_B: Pool = { x: 5.2, z: -0.2, r: 2.3, y: 0.2, skip: [Math.atan2(5, 5.2) + Math.PI] }
-const POOL_C = { x: -7.5, z: -5.5, r: 2.7, h: 1.2 } // raised basin, top terrace
+const [WX, WZ] = clockPos(POI_HOUR)
 
-/** Rim stones around the pools: one instanced mesh. */
-function RimStones() {
-  const s = useSpringMats()
-  const geo = useMemo(() => roughen(new THREE.IcosahedronGeometry(1, 1), 0.12, 2.2, 3), [])
-  const list = useMemo(() => {
-    const out: THREE.Matrix4[] = []
-    let k = 0
-    const ring = (cx: number, cz: number, r: number, y: number, n: number, size: number, skip: number[]) => {
-      for (let i = 0; i < n; i++) {
-        const a = (i / n) * Math.PI * 2
-        if (skip.some((b) => Math.abs(Math.atan2(Math.sin(a - b), Math.cos(a - b))) < 0.28)) continue
-        k++
-        const sc = size * (0.8 + ((k * 37) % 10) / 22)
-        out.push(xf([cx + Math.cos(a) * r, y, cz + Math.sin(a) * r], [k * 0.7, k * 1.3, 0], [sc * 1.25, sc * 0.7, sc]))
-      }
-    }
-    ring(POOL_A.x, POOL_A.z, POOL_A.r + 0.25, 0.15, 20, 0.55, POOL_A.skip)
-    ring(POOL_B.x, POOL_B.z, POOL_B.r + 0.2, 0.12, 14, 0.45, POOL_B.skip)
-    ring(POOL_C.x, POOL_C.z, POOL_C.r - 0.15, POOL_C.h + 0.08, 16, 0.38, [0])
-    return out
-  }, [])
-  return <Instanced geo={geo} mat={s.rock} list={list} />
-}
-
-function Pools() {
-  const m = useMats()
-  const s = useSpringMats()
-  const flat: V3 = [-Math.PI / 2, 0, 0]
-  return (
-    <group>
-      {[POOL_A, POOL_B].map((p) => (
-        <group key={p.x} position={[p.x, 0, p.z]}>
-          <mesh position={[0, 0.02, 0]} rotation={flat} material={s.poolFloor} receiveShadow>
-            <circleGeometry args={[p.r + 0.15, 28]} />
-          </mesh>
-          <mesh position={[0, p.y, 0]} rotation={flat} material={s.water}>
-            <circleGeometry args={[p.r, 28]} />
-          </mesh>
-        </group>
-      ))}
-      {/* raised top terrace: stone basin with its own water */}
-      <group position={[POOL_C.x, 0, POOL_C.z]}>
-        <Cyl r={POOL_C.r} rBottom={POOL_C.r + 0.3} h={POOL_C.h} position={[0, POOL_C.h / 2, 0]} mat={m.stone} seg={20} />
-        <mesh position={[0, POOL_C.h + 0.02, 0]} rotation={flat} material={s.water}>
-          <circleGeometry args={[POOL_C.r - 0.25, 24]} />
-        </mesh>
-        <CylinderCollider args={[POOL_C.h / 2, POOL_C.r + 0.1]} position={[0, POOL_C.h / 2, 0]} />
-      </group>
-      {/* spill from the top terrace into the main pool, and a runnel from the main pool to the lower one */}
-      <Box size={[1.64, 0.05, 0.8]} position={[-4.1, 0.73, -5.5]} rotation={[0, 0, -0.545]} mat={s.water} shadow={false} />
-      <Box size={[2.4, 0.06, 0.7]} position={[3.07, 0.2, -2.25]} rotation={[0, -0.766, 0]} mat={s.water} shadow={false} />
-    </group>
-  )
-}
-
-/** Water sheet with foam streaks sliding down and foam blobs bobbing at its foot. */
-function Waterfall() {
-  const m = useMats()
-  const s = useSpringMats()
-  const streaks = useRef<THREE.Group>(null)
-  const splash = useRef<THREE.Group>(null)
-  const TOP = 5.1
-  const BOT = 0.3
-  const Z = -8.6
-  useFrame(({ clock }) => {
-    const t = clock.elapsedTime
-    streaks.current!.children.forEach((c, i) => {
-      const p = (t * 0.9 + i * 0.37) % 1
-      c.position.y = TOP - 0.6 - p * (TOP - BOT - 1.2)
-      c.scale.y = 0.6 + p * 0.8
-    })
-    splash.current!.children.forEach((c, i) => {
-      c.scale.setScalar(0.85 + 0.25 * Math.sin(t * 6 + i * 2.1))
-    })
-  })
-  return (
-    <group>
-      <Box size={[1.8, 0.08, 3.2]} position={[0, 5.45, -10.4]} rotation={[0.2, 0, 0]} mat={s.water} shadow={false} />
-      <mesh position={[0, (TOP + BOT) / 2, Z]} material={s.sheet}>
-        <planeGeometry args={[1.9, TOP - BOT]} />
-      </mesh>
-      <group ref={streaks}>
-        {Array.from({ length: 8 }, (_, i) => (
-          <mesh key={i} position={[-0.8 + i * 0.23, 3, Z + 0.03]} material={s.foam}>
-            <planeGeometry args={[0.1 + (i % 3) * 0.04, 1.2]} />
-          </mesh>
-        ))}
-      </group>
-      <group ref={splash} position={[0, BOT, Z + 0.25]}>
-        {[-0.6, 0, 0.6].map((x, i) => (
-          <mesh key={x} position={[x, 0.05, i === 1 ? 0.15 : 0]} material={m.snow} scale={[1, 0.6, 1]}>
-            <sphereGeometry args={[0.38, 10, 6]} />
-          </mesh>
-        ))}
-      </group>
-    </group>
-  )
-}
-
-/** Soft steam drifting up off the pools. */
-function Steam() {
-  const s = useSpringMats()
-  const glow = useGlowTexture()
-  const mat = useMemo(() => {
-    s.steam.map = glow
-    return s.steam
-  }, [s, glow])
-  const seeds = useMemo(() => {
-    const out: { x: number; z: number; y: number; ph: number; sp: number }[] = []
-    const add = (cx: number, cz: number, r: number, y: number, n: number) => {
-      for (let i = 0; i < n; i++) {
-        const a = i * 2.4
-        const d = r * (0.25 + ((i * 7) % 5) / 7)
-        out.push({ x: cx + Math.cos(a) * d, z: cz + Math.sin(a) * d, y, ph: (i * 0.618) % 1, sp: 0.12 + (i % 3) * 0.03 })
-      }
-    }
-    add(POOL_A.x, POOL_A.z, POOL_A.r, POOL_A.y, 7)
-    add(POOL_B.x, POOL_B.z, POOL_B.r, POOL_B.y, 4)
-    add(POOL_C.x, POOL_C.z, POOL_C.r - 0.4, POOL_C.h, 3)
-    return out
-  }, [])
-  const refs = useRef<(THREE.Sprite | null)[]>([])
-  useFrame(({ clock }) => {
-    const t = clock.elapsedTime
-    refs.current.forEach((sp, i) => {
-      if (!sp) return
-      const k = seeds[i]
-      const p = (t * k.sp + k.ph) % 1
-      sp.position.set(k.x + Math.sin(t * 0.5 + i) * 0.4 * p, k.y + 0.3 + p * 3.2, k.z + Math.cos(t * 0.4 + i) * 0.3 * p)
-      sp.scale.setScalar((1.4 + p * 2.8) * Math.sin(Math.PI * p))
-    })
-  })
-  return (
-    <group>
-      {seeds.map((_, i) => (
-        <sprite key={i} ref={(el) => { refs.current[i] = el }} material={mat} />
-      ))}
-    </group>
-  )
-}
-
-function ChangingHut({ position }: { position: V3 }) {
-  const m = useMats()
-  const glow = useGlowTexture()
-  return (
-    <group position={position}>
-      <Box size={[3.8, 0.3, 3.2]} position={[0, 0.15, 0]} mat={m.darkStone} />
-      <Box size={[3.6, 2.5, 3]} position={[0, 1.55, 0]} mat={m.wood} solid />
-      {[-1.75, 1.75].flatMap((x) => [-1.45, 1.45].map((z) => (
-        <Box key={`${x}${z}`} size={[0.2, 2.55, 0.2]} position={[x, 1.55, z]} mat={m.darkWood} />
-      )))}
-      <GableRoof w={3.6} d={3} y={2.8} pitch={0.6} overhang={0.45} />
-      <Box size={[1.0, 2.0, 0.1]} position={[-0.7, 1.3, 1.53]} mat={m.redWood} />
-      <Cyl r={0.05} h={0.05} position={[-0.35, 1.3, 1.6]} rotation={[Math.PI / 2, 0, 0]} mat={m.brass} seg={8} shadow={false} />
-      <mesh position={[0.85, 1.75, 1.52]} material={m.window}>
-        <planeGeometry args={[0.8, 0.7]} />
-      </mesh>
-      <Box size={[0.06, 0.78, 0.06]} position={[0.85, 1.75, 1.55]} mat={m.darkWood} shadow={false} />
-      <Box size={[0.88, 0.06, 0.06]} position={[0.85, 1.75, 1.55]} mat={m.darkWood} shadow={false} />
-      <sprite position={[0.85, 1.75, 1.9]} scale={2.2}>
-        <spriteMaterial map={glow} color="#ffb867" transparent opacity={0.3} depthWrite={false} blending={THREE.AdditiveBlending} />
-      </sprite>
-      <Box size={[1.5, 0.4, 0.08]} position={[0, 2.55, 1.54]} mat={m.darkWood} />
-      <Text font={FONT_DISPLAY} fontSize={0.2} color="#f3ead6" position={[0, 2.55, 1.59]} anchorY="middle">
-        Changing
-      </Text>
-    </group>
-  )
-}
-
-function BambooFence({ x0, x1, z }: { x0: number; x1: number; z: number }) {
-  const m = useMats()
-  const s = useSpringMats()
-  const geo = useMemo(() => new THREE.CylinderGeometry(0.075, 0.08, 1, 7), [])
-  const list = useMemo(() => {
-    const n = Math.round((x1 - x0) / 0.2)
-    return Array.from({ length: n + 1 }, (_, i) => {
-      const h = 2.0 + ((i * 13) % 7) * 0.05
-      return xf([x0 + i * 0.2, h / 2, z], [0, 0, 0], [1, h, 1])
-    })
-  }, [x0, x1, z])
-  const len = x1 - x0
-  const cx = (x0 + x1) / 2
-  return (
-    <group>
-      <Instanced geo={geo} mat={s.bamboo} list={list} />
-      {[0.55, 1.65].map((y) => (
-        <Box key={y} size={[len + 0.2, 0.1, 0.1]} position={[cx, y, z + 0.11]} mat={m.darkWood} />
-      ))}
-      <SnowCap size={[len + 0.3, 0.16, 0.3]} position={[cx, 2.28, z]} />
-      <CuboidCollider args={[len / 2 + 0.1, 1.15, 0.18]} position={[cx, 1.15, z]} />
-    </group>
-  )
-}
-
-function TowelRack({ position }: { position: V3 }) {
-  const m = useMats()
-  const along: V3 = [0, 0, Math.PI / 2]
-  return (
-    <group position={position}>
-      {[-1.1, 1.1].map((x) => (
-        <group key={x}>
-          <Cyl r={0.06} h={1.75} position={[x, 0.875, 0]} mat={m.darkWood} seg={6} />
-          <Box size={[0.12, 0.08, 0.6]} position={[x, 0.04, 0]} mat={m.darkWood} />
-          <SnowCap size={[0.18, 0.08, 0.18]} position={[x, 1.75, 0]} />
-          <CylinderCollider args={[0.875, 0.08]} position={[x, 0.875, 0]} />
-        </group>
-      ))}
-      <Cyl r={0.04} h={2.3} position={[0, 1.62, 0]} rotation={along} mat={m.wood} seg={6} />
-      <Cyl r={0.035} h={2.3} position={[0, 0.95, 0]} rotation={along} mat={m.wood} seg={6} />
-      <Box size={[0.55, 0.6, 0.1]} position={[-0.6, 1.33, 0]} mat={m.fabricRed} />
-      <Box size={[0.5, 0.55, 0.1]} position={[0.05, 1.35, 0]} mat={m.plaster} />
-      <Box size={[0.5, 0.6, 0.1]} position={[0.65, 1.33, 0]} mat={m.fabricGreen} />
-    </group>
-  )
-}
-
-function Lantern({ position }: { position: V3 }) {
-  const m = useMats()
-  const s = useSpringMats()
-  const glow = useGlowTexture()
-  return (
-    <group position={position}>
-      <Cyl r={0.07} rBottom={0.1} h={2.7} position={[0, 1.35, 0]} mat={m.darkWood} seg={6} />
-      <Box size={[0.7, 0.08, 0.08]} position={[0.3, 2.6, 0]} mat={m.darkWood} />
-      <Cyl r={0.2} h={0.42} position={[0.55, 2.25, 0]} mat={s.paper} seg={10} shadow={false} />
-      <SnowCap size={[0.36, 0.12, 0.36]} position={[0.55, 2.48, 0]} />
-      <sprite position={[0.55, 2.25, 0]} scale={2}>
-        <spriteMaterial map={glow} color="#ffa860" transparent opacity={0.5} depthWrite={false} blending={THREE.AdditiveBlending} />
-      </sprite>
-      <CylinderCollider args={[1.35, 0.12]} position={[0, 1.35, 0]} />
-    </group>
-  )
-}
+let _pineMat: THREE.Material | null = null
 
 export function HotSprings() {
+  const built = useMemo(() => {
+    const t = timber()
+    const ry = ryokanParts()
+    const body = mergeProps([t.body, placed(ry.body, POI_RYOKAN.x, POI_RYOKAN.z, POI_RYOKAN.ry), placed(stallParts(), POI_STALL.x, POI_STALL.z, POI_STALL.ry)])
+    const roof = mergeProps([t.roof, placed(ry.roof, POI_RYOKAN.x, POI_RYOKAN.z, POI_RYOKAN.ry)])
+    const w = waterGeos(POI_SPILLS)
+    const faces = mergeAll(SIGNS.map((s) => signFace(s.cell, s.x + Math.sin(s.ry) * 0.04, 1.25, s.z + Math.cos(s.ry) * 0.04, s.ry)))
+    return {
+      rocks: buildProp(rockParts()).solid!,
+      cliff: cliffGeo(),
+      body,
+      roof: roof.solid!,
+      water: w.water,
+      rims: w.rims,
+      pave: courtyard(),
+      faces,
+      garden: garden(),
+      monkeys: monkeys(),
+      lava: { solid: lavaGeo(), glow: null },
+      pine: makePineGeometry(7),
+    }
+  }, [])
+  const pineMat = (_pineMat ??= new THREE.MeshStandardMaterial({ vertexColors: true, map: pineAtlas(), roughness: 0.92 }))
+  const pines = useRef<THREE.InstancedMesh>(null)
+  const monkeyMesh = useRef<THREE.InstancedMesh>(null)
+  const duckMesh = useRef<THREE.InstancedMesh>(null)
+  const detail = useRef<THREE.Group>(null)
+  const _o = useMemo(() => new THREE.Object3D(), [])
+
+  // the one animation loop: spring time, near-only detail, the monkeys and ducks (only within 250 m)
+  useFrame(({ clock, camera }) => {
+    const t = clock.elapsedTime
+    SPRING_TIME.value = t
+    const d2 = (camera.position.x - WX) ** 2 + (camera.position.z - WZ) ** 2
+    if (detail.current) detail.current.visible = d2 < 130 * 130
+    const pm = pines.current
+    if (pm && !pm.userData.ready) {
+      built.garden.pines.forEach((p, i) => {
+        _o.position.set(p.x, p.y, p.z)
+        _o.rotation.set(0, p.ry ?? 0, 0)
+        _o.scale.setScalar(p.s ?? 1)
+        _o.updateMatrix()
+        pm.setMatrixAt(i, _o.matrix)
+      })
+      pm.instanceMatrix.needsUpdate = true
+      pm.computeBoundingSphere()
+      pm.userData.ready = true
+    }
+    if (d2 > 250 * 250) return
+    const m = monkeyMesh.current
+    if (m) {
+      built.monkeys.forEach((k, i) => {
+        _o.position.set(k.x, k.y + (k.soak ? 0.03 * Math.sin(t * 1.2 + i * 1.7) : 0), k.z)
+        _o.rotation.set(0, k.ry + (k.soak ? 0.25 : 0.5) * Math.sin(t * (k.soak ? 0.35 : 0.22) + i * 2.3), 0)
+        _o.scale.setScalar(1)
+        _o.updateMatrix()
+        m.setMatrixAt(i, _o.matrix)
+      })
+      m.instanceMatrix.needsUpdate = true
+    }
+    const dm = duckMesh.current
+    if (dm) {
+      for (let i = 0; i < DUCKS; i++) {
+        const a = t * 0.07 + (i / DUCKS) * Math.PI * 2
+        _o.position.set(1.2 + Math.cos(a) * (2.6 + 0.5 * Math.sin(i * 2.1)), 0.32 + 0.015 * Math.sin(t * 2 + i), 4.6 + Math.sin(a) * 1.5)
+        _o.rotation.set(0, -a + 0.2 * Math.sin(t * 0.8 + i), 0)
+        _o.scale.setScalar(1.3)
+        _o.updateMatrix()
+        dm.setMatrixAt(i, _o.matrix)
+      }
+      dm.instanceMatrix.needsUpdate = true
+    }
+  })
+
+  const g = built.garden
+
   return (
-    <group>
+    <group name="hot-springs">
+      {/* merged statics */}
+      <mesh name="springs-cliff" geometry={built.cliff} material={propMaterialBare()} castShadow receiveShadow />
+      <mesh name="springs-rocks" geometry={built.rocks} material={propMaterial()} castShadow receiveShadow />
+      <mesh name="springs-timber" geometry={built.body.solid!} material={propMaterialBare()} castShadow receiveShadow />
+      <mesh name="springs-timber~glow" geometry={built.body.glow!} material={glowMaterial()} />
+      <mesh name="springs-roofs" geometry={built.roof} material={propMaterial()} castShadow receiveShadow />
+      <mesh name="springs-pools" geometry={built.water} material={waterMaterial()} receiveShadow />
+      <mesh name="springs-rims" geometry={built.rims} material={warmMaterial()} castShadow receiveShadow />
+      <mesh name="springs-courtyard" geometry={built.pave} material={paveMaterial()} receiveShadow />
+      <mesh name="springs-sign-faces" geometry={built.faces} material={signMaterial()} />
+
+      {/* big silhouettes: the gate, lanterns, trees, boulders */}
+      <PropInstances name="springs-gate" prop={toriiProp()} items={[item(0, 28.2, 0, 1, -0.05)]} castShadow />
+      <PropInstances name="springs-lanterns" prop={lanternProp()} items={LANTERNS} castShadow />
+      <PropInstances name="springs-maples" prop={mapleProp(0)} items={g.maples[0]} castShadow />
+      <PropInstances name="springs-maples-orange" prop={mapleProp(1)} items={g.maples[1]} castShadow />
+      {g.bamboo.map((list, i) => (
+        <PropInstances key={i} name={`springs-bamboo-${i}`} prop={bambooProp(i)} items={list} castShadow />
+      ))}
+      <PropInstances name="springs-boulders" prop={built.lava} items={g.boulders} castShadow />
+      <instancedMesh name="springs-pines" ref={pines} args={[built.pine, pineMat, g.pines.length]} castShadow receiveShadow />
+      <PropInstances name="springs-pond-fence" prop={bambooFenceProp()} items={POND_FENCE} />
+      <PropInstances name="springs-screens" prop={bambooFenceProp()} items={SCREENS} />
+      <PropInstances name="springs-benches" prop={benchProp()} items={BENCHES} snow={false} />
+      <PropInstances name="springs-towel-rack" prop={towelRackProp()} items={[item(-6.8, 4.2, 0, 1, -0.02)]} snow={false} />
+      <PropInstances name="springs-parasols" prop={umbrellaProp()} items={[item(-8.6, 13.6, 0.4, 1, -0.05), item(STALL_PARASOL[0], STALL_PARASOL[1], 1.1, 1, -0.05)]} snow={false} />
+      <PropInstances name="springs-signs" prop={signProp()} items={SIGNS.map((s) => item(s.x, s.z, s.ry, 1, -0.05))} />
+      <instancedMesh name="springs-monkeys" ref={monkeyMesh} args={[monkeyProp().solid!, propMaterialBare(), built.monkeys.length]} frustumCulled={false} />
+      <instancedMesh name="springs-ducks" ref={duckMesh} args={[duckProp().solid!, propMaterialBare(), DUCKS]} frustumCulled={false} />
+
+      {/* small things, shown only near */}
+      <group ref={detail}>
+        <PropInstances name="springs-wash-kits" prop={washKitProp()} items={KITS} snow={false} />
+        <PropInstances name="springs-jizo" prop={jizoProp()} items={JIZO} />
+        <PropInstances name="springs-stones" prop={stepStoneProp()} items={STONES} snow={false} />
+        <PropInstances name="springs-ferns" prop={fernProp()} items={g.ferns} />
+        <PropInstances name="springs-moss" prop={mossProp()} items={g.moss} />
+        <PropInstances name="springs-spout" prop={spoutProp()} items={[item(12.9, 1.6, -0.9)]} snow={false} />
+        <PropInstances name="springs-basin" prop={basinProp()} items={[item(-6.0, 25.0, 0.5)]} />
+        <PropInstances name="springs-woodpile" prop={woodpileProp()} items={[item(-21.6, 2.4, Math.PI / 2)]} />
+      </group>
+
+      <Text font={FONT_DISPLAY} fontSize={0.22} color="#f3ead6" position={[HUT.x + 0.9, HUT.y + 2.35, HUT.z + 1.79]} anchorY="middle">
+        Changing
+      </Text>
+      <Text font={FONT_DISPLAY} fontSize={0.34} color="#f6e6c4" position={[RY_PLAQUE[0], 3.4, RY_PLAQUE[1]]} rotation={[0, POI_RYOKAN.ry, 0]} anchorY="middle">
+        Ryokan
+      </Text>
+      <Text font={FONT_DISPLAY} fontSize={0.26} color="#f6e6c4" position={[STALL_BOARD[0], 2.62, STALL_BOARD[1]]} rotation={[-0.12, POI_STALL.ry, 0, 'YXZ']} anchorY="middle">
+        Onsen Tamago
+      </Text>
+      <pointLight position={[-13.5, 2.7, -4]} color="#ffc48a" intensity={16} distance={15} decay={2} />
+
       <RigidBody type="fixed" colliders={false}>
-        <Rocks />
-        <RimStones />
-        <Pools />
-        <Waterfall />
-        <Steam />
-        <ChangingHut position={[-12, 0, 3.5]} />
-        <BambooFence x0={-15} x1={-9.6} z={-1.6} />
-        <TowelRack position={[-6.8, 0, 4.2]} />
-        <Lantern position={[-4.6, 0, 0.8]} />
-        <Lantern position={[2.4, 0, 2.8]} />
-        <Lantern position={[8.8, 0, 1.6]} />
-        <Lantern position={[-5.6, 0, -10.0]} />
-        <Pine position={[-16, 0, -8]} scale={0.65} />
-        <Pine position={[16.5, 0, -2]} scale={0.6} rot={1.1} />
-        <Pine position={[15, 0, 8]} scale={0.55} rot={2.4} />
-        <Pine position={[-16.5, 0, 9]} scale={0.6} rot={0.4} />
-        <NameSign text="Hot Springs" position={[6, 0, 15]} width={4} />
+        {ROCKS.map((r, i) => (r.col === false ? null : <CuboidCollider key={`r${i}`} args={r.col ?? [r.s[0] * 0.78, r.s[1] * 0.78, r.s[2] * 0.78]} position={r.p} />))}
+        {CRACK_COLS.map((b, i) => (
+          <CuboidCollider key={`k${i}`} args={b.half} position={b.p} />
+        ))}
+        {cliffColliders().map((b, i) => (
+          <CuboidCollider key={`c${i}`} args={b.half} position={b.pos} rotation={[0, b.yaw, 0]} />
+        ))}
+        {/* pool floors step up toward the falls: wade in from the front */}
+        <CuboidCollider args={[4.3, 0.325, 3.15]} position={[-1.2, 0.325, -2.75]} />
+        <CuboidCollider args={[3.9, 0.65, 2.95]} position={[0, 0.65, -8.55]} />
+        {/* decks and railings */}
+        <CuboidCollider args={[2, 0.15, 5.75]} position={[0, 0.15, 16.75]} />
+        <CuboidCollider args={[5.2, 0.15, 1.35]} position={[0, 0.15, 9.85]} />
+        <CuboidCollider args={[5, 0.225, 8.1]} position={[-14, 0.225, -1.9]} />
+        <CuboidCollider args={[0.08, 0.5, 5.55]} position={[-2.05, 0.8, 16.75]} />
+        <CuboidCollider args={[0.08, 0.5, 5.55]} position={[2.05, 0.8, 16.75]} />
+        <CuboidCollider args={[1.55, 0.5, 0.08]} position={[-3.6, 0.8, 11.15]} />
+        <CuboidCollider args={[1.55, 0.5, 0.08]} position={[3.6, 0.8, 11.15]} />
+        <CuboidCollider args={[0.08, 0.5, 6.1]} position={[-18.95, 0.95, 0]} />
+        <CuboidCollider args={[0.08, 0.5, 0.5]} position={[-18.95, 0.95, -9.4]} />
+        <CuboidCollider args={[3.25, 0.5, 0.08]} position={[-15.65, 0.95, 6.15]} />
+        {/* the pavilion's posts, the hut, the tub, the screens */}
+        {[-17.6, -10.4].flatMap((x) => [-9.2, -1.0].map((z) => <CuboidCollider key={`p${x}${z}`} args={[0.12, 1.5, 0.12]} position={[x, 1.95, z]} />))}
+        <CuboidCollider args={[2.25, 1.4, 1.75]} position={[HUT.x, HUT.y + 1.4, HUT.z]} />
+        <CylinderCollider args={[0.4, 1.35]} position={[-13, 0.85, -5]} />
+        <CuboidCollider args={[4.5, 1.0, 0.12]} position={[-14.5, 1.45, -10.3]} />
+        {/* the towel rack's posts (the gift fits between them) */}
+        <CylinderCollider args={[0.78, 0.07]} position={[-7.65, 0.78, 4.2]} />
+        <CylinderCollider args={[0.78, 0.07]} position={[-5.95, 0.78, 4.2]} />
+        {/* the ryokan (house and engawa) and the egg stall */}
+        <CuboidCollider args={[6.4, 2.2, 4.9]} position={[POI_RYOKAN.x, 2.2, POI_RYOKAN.z]} rotation={[0, POI_RYOKAN.ry, 0]} />
+        <CuboidCollider args={[6.4, 0.33, 1.0]} position={[RY_ENGAWA[0], 0.33, RY_ENGAWA[1]]} rotation={[0, POI_RYOKAN.ry, 0]} />
+        <CuboidCollider args={[1.8, 1.25, 1.05]} position={[STALL_BODY[0], 1.25, STALL_BODY[1]]} rotation={[0, POI_STALL.ry, 0]} />
+        {/* gate posts, lantern-string posts, lanterns, trees, boulders, fences */}
+        <CylinderCollider args={[3, 0.34]} position={[-3.3, 3, 28.2]} />
+        <CylinderCollider args={[3, 0.34]} position={[3.3, 3, 28.2]} />
+        {[12.6, 17.2, 21.8].flatMap((z) => [-2.6, 2.6].map((x) => <CylinderCollider key={`s${x}${z}`} args={[1.5, 0.09]} position={[x, 1.5, z]} />))}
+        {LANTERNS.map((l, i) => (
+          <CylinderCollider key={`l${i}`} args={[1, 0.42]} position={[l.x, 1, l.z]} />
+        ))}
+        {[...g.maples[0], ...g.maples[1]].map((m, i) => (
+          <CylinderCollider key={`m${i}`} args={[1.6, 0.34]} position={[m.x, 1.5, m.z]} />
+        ))}
+        {g.bamboo.flat().map((b, i) => (
+          <CylinderCollider key={`b${i}`} args={[2.5, 0.85]} position={[b.x, 2.4, b.z]} />
+        ))}
+        {g.pines.map((p, i) => (
+          <CylinderCollider key={`t${i}`} args={[3 * (p.s ?? 1), 0.6 * (p.s ?? 1)]} position={[p.x, 3 * (p.s ?? 1), p.z]} />
+        ))}
+        {g.boulders.map((b, i) => (
+          <CylinderCollider key={`o${i}`} args={[0.5 * (b.sy ?? 1), 0.85 * (b.s ?? 1)]} position={[b.x, 0.3 * (b.sy ?? 1), b.z]} />
+        ))}
+        {POND_FENCE.map((f, i) => (
+          <CuboidCollider key={`f${i}`} args={[1.5, 0.95, 0.1]} position={[f.x, 0.95, f.z]} rotation={[0, f.ry ?? 0, 0]} />
+        ))}
+        {BENCHES.map((b, i) => (
+          <CuboidCollider key={`n${i}`} args={[0.95, 0.3, 0.24]} position={[b.x, b.y + 0.3, b.z]} rotation={[0, b.ry ?? 0, 0]} />
+        ))}
+        {SIGNS.map((s, i) => (
+          <CylinderCollider key={`g${i}`} args={[0.8, 0.12]} position={[s.x, 0.8, s.z]} />
+        ))}
+        <CylinderCollider args={[1.15, 0.3]} position={[-8.6, 1.15, 13.6]} />
+        <CylinderCollider args={[1.15, 0.3]} position={[STALL_PARASOL[0], 1.15, STALL_PARASOL[1]]} />
+        <CuboidCollider args={[1.2, 0.75, 0.6]} position={[-21.6, 0.75, 2.4]} rotation={[0, Math.PI / 2, 0]} />
+        <NameSign text="Hot Springs" position={[6.8, 0, 24.5]} width={4} />
       </RigidBody>
-      <pointLight position={[0, 3, -1]} color="#ffc48a" intensity={25} distance={16} decay={2} />
     </group>
   )
 }
