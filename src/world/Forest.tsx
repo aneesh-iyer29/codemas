@@ -1,7 +1,8 @@
 import { sectorOf, sectorOffset } from './sectors/frame'
 import { BIOMES } from './sectors/biomes'
 import { densityAt } from './sectors/biomes/util'
-import { useLayoutEffect, useMemo, useRef } from 'react'
+import { useEffect, useMemo } from 'react'
+import { useFrame } from '@react-three/fiber'
 import * as THREE from 'three'
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js'
 import { CylinderCollider, RigidBody } from '@react-three/rapier'
@@ -9,6 +10,7 @@ import { CLEARING_RADIUS, clockPos, PLAY_RADIUS, POIS, POI_RING, SPAWN } from '.
 import { RING_PATH, groundHeight, pathMask, rng } from './shape'
 import { makeSnowyMaterial, roughen } from './materials'
 import { PINE_UV, pineAtlas } from './textures'
+import { SHADOW_FOCUS, SHADOW_REACH } from './sunFocus'
 
 const tmpN = new THREE.Vector3()
 const tmpA = new THREE.Vector3()
@@ -48,26 +50,26 @@ export function makePineGeometry(seed = 3, far = false) {
   const tip = new THREE.Color('#5b8f5e')
   const snow = new THREE.Color('#ffffff')
 
-  const trunk = new THREE.CylinderGeometry(0.1, 0.42, H * 0.9, 7, 3).translate(0, H * 0.45, 0)
-  parts.push(finish(trunk, PINE_UV.bark, () => white))
+  const trunk = far ? new THREE.CylinderGeometry(0.1, 0.42, H * 0.9, 5, 1, true) : new THREE.CylinderGeometry(0.1, 0.42, H * 0.9, 7, 3)
+  parts.push(finish(trunk.translate(0, H * 0.45, 0), PINE_UV.bark, () => white))
   // root flare
-  const flare = new THREE.ConeGeometry(0.75, 0.9, 7, 1, true).translate(0, 0.25, 0)
-  parts.push(finish(flare, PINE_UV.bark, () => white))
+  if (!far) parts.push(finish(new THREE.ConeGeometry(0.75, 0.9, 7, 1, true).translate(0, 0.25, 0), PINE_UV.bark, () => white))
 
-  const core = new THREE.ConeGeometry(2.5, H * 0.78, 10, 1, true).translate(0, 1.6 + (H * 0.78) / 2, 0)
+  const core = new THREE.ConeGeometry(2.5, H * 0.78, far ? 8 : 10, 1, true).translate(0, 1.6 + (H * 0.78) / 2, 0)
   parts.push(finish(core, PINE_UV.needles, () => deep))
 
-  const whorls = far ? 4 : 7
+  // the lighter model keeps nearly as many branches (so the dark core stays covered), each a flat four-sided blade
+  const whorls = far ? 6 : 7
   for (let w = 0; w < whorls; w++) {
     const t = w / (whorls - 1)
     const y = 1.7 + t * (H - 3.1)
     const len = 3.5 * (1 - t * 0.8) + 0.35
-    const n = far ? Math.round(7 - t * 2) : Math.round(10 - t * 4)
+    const n = far ? Math.round(9 - t * 4) : Math.round(10 - t * 4)
     for (let b = 0; b < n; b++) {
       const a = (b / n) * Math.PI * 2 + w * 0.73 + rand() * 0.35
       const r0 = len * 0.42 + 0.2
       // a wide, blunt fan of needles: flattened and only slightly tapered, not a spike
-      const br = new THREE.CylinderGeometry(r0 * 0.35, r0, len, far ? 4 : 6, far ? 1 : 2, false).translate(0, len / 2, 0).rotateZ(-Math.PI / 2)
+      const br = new THREE.CylinderGeometry(r0 * 0.35, r0, len, far ? 4 : 6, far ? 1 : 2, far).translate(0, len / 2, 0).rotateZ(-Math.PI / 2)
       br.scale(1, 0.34, 1)
       // droop toward the tip, a little more on the lower, heavier branches
       const droop = (0.7 + 0.9 * (1 - t)) * (0.8 + rand() * 0.4)
@@ -87,8 +89,45 @@ export function makePineGeometry(seed = 3, far = false) {
       )
     }
   }
-  const top = new THREE.ConeGeometry(0.42, 1.5, 6).translate(0, H - 0.3, 0)
+  const top = new THREE.ConeGeometry(0.42, 1.5, far ? 5 : 6, 1, far).translate(0, H - 0.3, 0)
   parts.push(finish(top, PINE_UV.needles, (up) => (up > 0.3 ? snow : green)))
+  return mergeGeometries(parts)!
+}
+
+/**
+ * A pine for the far hills and the view from the air, about 130 triangles: four whorls, each a snow-laden cone with a
+ * star-shaped rim (branch ends and the gaps between them) over a band of green tips, around a dark core, so that
+ * from a few hundred metres it reads like the full tree, from the side and from above.
+ */
+export function makeFarPineGeometry(seed = 7) {
+  const rand = rng(seed)
+  const white = new THREE.Color('#ffffff')
+  const deep = new THREE.Color('#163a33')
+  const green = new THREE.Color('#2a5c48')
+  const tip = new THREE.Color('#5b8f5e')
+  const parts = [
+    finish(new THREE.CylinderGeometry(0.14, 0.42, 3.2, 5, 1, true).translate(0, 1.6, 0), PINE_UV.bark, () => white),
+    finish(new THREE.ConeGeometry(1.9, 7.6, 6, 1, true).translate(0, 1.7 + 3.8, 0), PINE_UV.needles, () => deep),
+  ]
+  const SEG = 10
+  // [radius, height of the snowy top, base of it]
+  const whorls = [[3.9, 2.7, 2.0], [3.1, 2.5, 4.0], [2.3, 2.3, 5.9], [1.4, 2.3, 7.7]] as const
+  whorls.forEach(([r, h, y], w) => {
+    const turn = rand() * Math.PI * 2
+    const star = (g: THREE.BufferGeometry) => {
+      const p = g.attributes.position
+      for (let k = 0; k < p.count; k++) {
+        const a = Math.atan2(p.getZ(k), p.getX(k))
+        const f = Math.round(a / ((Math.PI * 2) / SEG)) % 2 ? 0.72 : 1 + (rand() - 0.5) * 0.12
+        p.setXYZ(k, p.getX(k) * f, p.getY(k), p.getZ(k) * f)
+      }
+      return g.rotateY(turn)
+    }
+    const top = star(new THREE.ConeGeometry(r, h, SEG, 1, true)).translate(0, y + h / 2, 0)
+    parts.push(finish(top, PINE_UV.needles, (_up, _y, i) => ((i * 3 + w) % 7 < 2 ? tip : white)))
+    const hang = star(new THREE.CylinderGeometry(r * 0.94, r * 0.98, 0.75, SEG, 1, true)).translate(0, y - 0.33, 0)
+    parts.push(finish(hang, PINE_UV.needles, (_up, _y, i) => (i % 3 === 0 ? tip : green)))
+  })
   return mergeGeometries(parts)!
 }
 
@@ -150,101 +189,279 @@ function placeTrees(): Placed[] {
   return out
 }
 
-const col = new THREE.Color()
-function PineGroup({ trees, seed, far = false }: { trees: Placed[]; seed: number; far?: boolean }) {
-  const ref = useRef<THREE.InstancedMesh>(null)
-  const geometry = useMemo(() => makePineGeometry(seed, far), [seed, far])
-  useLayoutEffect(() => {
-    const m = new THREE.Matrix4()
-    const q = new THREE.Quaternion()
-    trees.forEach((t, i) => {
-      q.setFromAxisAngle(new THREE.Vector3(0, 1, 0), t.rot)
-      m.compose(new THREE.Vector3(t.x, groundHeight(t.x, t.z) - 0.2, t.z), q, new THREE.Vector3(t.s, t.s * (0.9 + (i % 5) * 0.06), t.s))
-      ref.current!.setMatrixAt(i, m)
-      const tint = BIOMES[sectorOf(t.x, t.z)].pineTint
-      ref.current!.setColorAt(i, col.set(tint ?? '#ffffff'))
-    })
-    ref.current!.instanceMatrix.needsUpdate = true
-    if (ref.current!.instanceColor) ref.current!.instanceColor.needsUpdate = true
-    ref.current!.computeBoundingSphere()
-  }, [trees])
-  return (
-    <instancedMesh ref={ref} args={[geometry, undefined, trees.length]} castShadow receiveShadow name="pines">
-      <meshStandardMaterial vertexColors map={pineAtlas()} roughness={0.92} />
-    </instancedMesh>
-  )
+type Level = {
+  /** Model variants, alternated by instance index. */
+  geometries: THREE.BufferGeometry[]
+  /** Used up to this distance from the camera (m); the last level takes everything beyond. */
+  until: number
+  shadow: boolean
 }
 
-/** Snow-capped boulders scattered over the open ground, a few big ones and many small. */
-function Rocks() {
-  const ref = useRef<THREE.InstancedMesh>(null)
-  const geometry = useMemo(() => {
-    const g = roughen(new THREE.IcosahedronGeometry(1, 2), 0.22, 1.7, 4)
-    g.scale(1, 0.62, 1)
-    g.computeVertexNormals()
-    return g
-  }, [])
-  const material = useMemo(() => makeSnowyMaterial('#7f8296', { threshold: 0.5 }), [])
-  const rocks = useMemo(() => {
-    const rand = rng(808)
-    const out: { x: number; z: number; s: number; rot: number }[] = []
-    for (let i = 0; i < 9000 && out.length < 700; i++) {
-      const a = rand() * Math.PI * 2
-      const d = CLEARING_RADIUS + 6 + rand() * (PLAY_RADIUS - CLEARING_RADIUS)
-      const x = Math.cos(a) * d
-      const z = Math.sin(a) * d
-      if (pathMask(x, z) > 0.05) continue
-      if (rand() > biomeDensity('rocks', x, z)) continue
-      if (POIS.some((p) => { const [px, pz] = clockPos(p.hour); return Math.hypot(x - px, z - pz) < 64 })) continue
-      if (Math.hypot(x - SPAWN.x, z - (SPAWN.z - 12)) < 64) continue
-      if (z > 0 && z < SPAWN.z && Math.abs(x) < 12 + z * 0.12) continue
-      const big = rand() < 0.12
-      out.push({ x, z, s: big ? 1.8 + rand() * 1.6 : 0.35 + rand() * 0.8, rot: rand() * Math.PI * 2 })
+/** Metres either side of a level's distance before an instance switches, so trees on the line don't flicker. */
+const HYSTERESIS = 8
+/** dev: ?lod=N draws every instance at that level, for comparing the models from the same spot */
+const FORCE_LOD = import.meta.env.DEV ? Number(new URLSearchParams(location.search).get('lod') ?? NaN) : NaN
+const _pv = new THREE.Matrix4()
+const _frustum = new THREE.Frustum()
+
+/**
+ * Many copies of a few models, drawn only where they matter. Whenever the camera moves, every instance is tested
+ * against the view (with a margin for the frame of lag), given a level of detail by its distance, and packed into
+ * one InstancedMesh per level and variant. Instances within SHADOW_REACH of the sun's shadow focus are kept at the
+ * first level even out of view, so the shadows they throw into the view stay put.
+ */
+function CulledInstances({ name, matrices, spheres, colors, material, levels }: {
+  name: string
+  /** 16 floats per instance */
+  matrices: Float32Array
+  /** world bounding sphere per instance: x, y, z, radius */
+  spheres: Float32Array
+  /** linear r, g, b per instance */
+  colors?: Float32Array
+  material: THREE.Material
+  levels: Level[]
+}) {
+  const n = spheres.length / 4
+  const { meshes, base } = useMemo(() => {
+    const meshes: THREE.InstancedMesh[] = []
+    const base: number[] = []
+    for (const l of levels) {
+      base.push(meshes.length)
+      for (const g of l.geometries) {
+        const m = new THREE.InstancedMesh(g, material, n)
+        m.name = name
+        m.frustumCulled = false
+        m.castShadow = l.shadow
+        m.receiveShadow = l.shadow
+        m.count = 0
+        m.visible = false
+        m.instanceMatrix.setUsage(THREE.DynamicDrawUsage)
+        if (colors) m.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(n * 3), 3).setUsage(THREE.DynamicDrawUsage)
+        meshes.push(m)
+      }
     }
-    return out
-  }, [])
-  useLayoutEffect(() => {
-    const m = new THREE.Matrix4()
-    const q = new THREE.Quaternion()
-    rocks.forEach((r, i) => {
-      q.setFromEuler(new THREE.Euler(0.15 * Math.sin(i), r.rot, 0.12 * Math.cos(i * 3)))
-      m.compose(new THREE.Vector3(r.x, groundHeight(r.x, r.z) - r.s * 0.18, r.z), q, new THREE.Vector3(r.s * (1 + (i % 3) * 0.15), r.s, r.s))
-      ref.current!.setMatrixAt(i, m)
-    })
-    ref.current!.instanceMatrix.needsUpdate = true
-    ref.current!.computeBoundingSphere()
-  }, [rocks])
+    return { meshes, base }
+  }, [levels, material, n, name, colors])
+  useEffect(() => () => meshes.forEach((m) => m.dispose()), [meshes])
+  const state = useMemo(() => ({ lod: new Uint8Array(n).fill(255), counts: new Int32Array(meshes.length), key: new Float64Array(34), dirty: true }), [n, meshes])
+  useEffect(() => {
+    state.dirty = true
+  }, [matrices, state])
+
+  useFrame(({ camera }) => {
+    camera.updateMatrixWorld()
+    const we = camera.matrixWorld.elements
+    const pe = camera.projectionMatrix.elements
+    const key = state.key
+    let same = !state.dirty
+    for (let k = 0; k < 16; k++) {
+      if (key[k] !== we[k] || key[16 + k] !== pe[k]) same = false
+      key[k] = we[k]
+      key[16 + k] = pe[k]
+    }
+    if (key[32] !== SHADOW_FOCUS.x || key[33] !== SHADOW_FOCUS.z) same = false
+    key[32] = SHADOW_FOCUS.x
+    key[33] = SHADOW_FOCUS.z
+    if (same) return
+    state.dirty = false
+
+    _pv.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse)
+    const P = _frustum.setFromProjectionMatrix(_pv).planes
+    const cx = we[12], cy = we[13], cz = we[14]
+    const fx = SHADOW_FOCUS.x, fz = SHADOW_FOCUS.z
+    const reach2 = SHADOW_REACH * SHADOW_REACH
+    const { lod, counts } = state
+    counts.fill(0)
+    const last = levels.length - 1
+    for (let i = 0; i < n; i++) {
+      const j = i * 4
+      const x = spheres[j], y = spheres[j + 1], z = spheres[j + 2], r = spheres[j + 3]
+      const dx = x - cx, dy = y - cy, dz = z - cz
+      const d = Math.sqrt(dx * dx + dy * dy + dz * dz)
+      const sx = x - fx, sz = z - fz
+      let li = 0
+      if (sx * sx + sz * sz > reach2) {
+        const margin = -(r + 3 + d * 0.12)
+        let seen = true
+        for (let k = 0; k < 6; k++) {
+          const p = P[k]
+          if (p.normal.x * x + p.normal.y * y + p.normal.z * z + p.constant < margin) {
+            seen = false
+            break
+          }
+        }
+        if (!seen) {
+          lod[i] = 255
+          continue
+        }
+        const prev = lod[i]
+        while (li < last && d > levels[li].until + (prev <= li ? HYSTERESIS : -HYSTERESIS)) li++
+      }
+      if (FORCE_LOD >= 0) li = Math.min(FORCE_LOD, last)
+      lod[i] = li
+      const mi = base[li] + (i % levels[li].geometries.length)
+      const mesh = meshes[mi]
+      const c = counts[mi]++
+      const dst = mesh.instanceMatrix.array as Float32Array
+      const o = c * 16, s = i * 16
+      for (let k = 0; k < 16; k++) dst[o + k] = matrices[s + k]
+      if (colors) {
+        const cd = mesh.instanceColor!.array as Float32Array
+        cd[c * 3] = colors[i * 3]
+        cd[c * 3 + 1] = colors[i * 3 + 1]
+        cd[c * 3 + 2] = colors[i * 3 + 2]
+      }
+    }
+    for (let k = 0; k < meshes.length; k++) {
+      const m = meshes[k], c = counts[k]
+      m.count = c
+      m.visible = c > 0
+      m.instanceMatrix.clearUpdateRanges()
+      m.instanceMatrix.addUpdateRange(0, c * 16)
+      m.instanceMatrix.needsUpdate = true
+      if (m.instanceColor) {
+        m.instanceColor.clearUpdateRanges()
+        m.instanceColor.addUpdateRange(0, c * 3)
+        m.instanceColor.needsUpdate = true
+      }
+    }
+  })
+
   return (
     <>
-      <instancedMesh ref={ref} args={[geometry, material, rocks.length]} castShadow receiveShadow name="rocks" />
-      <RigidBody type="fixed" colliders={false}>
-        {rocks.filter((r) => r.s > 1.2).map((r, i) => (
-          <CylinderCollider key={i} args={[r.s * 0.5, r.s * 0.9]} position={[r.x, groundHeight(r.x, r.z) + r.s * 0.3, r.z]} />
-        ))}
-      </RigidBody>
+      {meshes.map((m, i) => (
+        <primitive key={i} object={m} />
+      ))}
     </>
   )
 }
 
+/** Full pines (with shadows) this close to the camera, ... */
+const PINE_NEAR = 140
+/** ... the lighter pine out to here (still casting shadows, which reach a long way in the low sun), the far one beyond. */
+const PINE_MID = 340
+/** Full boulders this close, a coarser one beyond. */
+const ROCK_NEAR = 120
+
+const _col = new THREE.Color()
+const _m = new THREE.Matrix4()
+const _q = new THREE.Quaternion()
+const _e = new THREE.Euler()
+const _p = new THREE.Vector3()
+const _s = new THREE.Vector3()
+const UP = new THREE.Vector3(0, 1, 0)
+
+/** Matrices, world bounding spheres and biome tints of the placed trees. */
+function pineInstances(trees: Placed[], bound: THREE.Sphere) {
+  const n = trees.length
+  const matrices = new Float32Array(n * 16)
+  const spheres = new Float32Array(n * 4)
+  const colors = new Float32Array(n * 3)
+  trees.forEach((t, i) => {
+    const sy = t.s * (0.9 + (i % 5) * 0.06)
+    const y = groundHeight(t.x, t.z) - 0.2
+    _m.compose(_p.set(t.x, y, t.z), _q.setFromAxisAngle(UP, t.rot), _s.set(t.s, sy, t.s)).toArray(matrices, i * 16)
+    spheres.set([t.x, y + bound.center.y * sy, t.z, bound.radius * Math.max(t.s, sy)], i * 4)
+    _col.set(BIOMES[sectorOf(t.x, t.z)].pineTint ?? '#ffffff')
+    colors.set([_col.r, _col.g, _col.b], i * 3)
+  })
+  return { matrices, spheres, colors }
+}
+
+/** Snow-capped boulders scattered over the open ground, a few big ones and many small. */
+function placeRocks(): Placed[] {
+  const rand = rng(808)
+  const out: Placed[] = []
+  for (let i = 0; i < 9000 && out.length < 700; i++) {
+    const a = rand() * Math.PI * 2
+    const d = CLEARING_RADIUS + 6 + rand() * (PLAY_RADIUS - CLEARING_RADIUS)
+    const x = Math.cos(a) * d
+    const z = Math.sin(a) * d
+    if (pathMask(x, z) > 0.05) continue
+    if (rand() > biomeDensity('rocks', x, z)) continue
+    if (POIS.some((p) => { const [px, pz] = clockPos(p.hour); return Math.hypot(x - px, z - pz) < 64 })) continue
+    if (Math.hypot(x - SPAWN.x, z - (SPAWN.z - 12)) < 64) continue
+    if (z > 0 && z < SPAWN.z && Math.abs(x) < 12 + z * 0.12) continue
+    const big = rand() < 0.12
+    out.push({ x, z, s: big ? 1.8 + rand() * 1.6 : 0.35 + rand() * 0.8, rot: rand() * Math.PI * 2 })
+  }
+  return out
+}
+
+function rockGeometry(detail: number) {
+  const g = roughen(new THREE.IcosahedronGeometry(1, detail), 0.22, 1.7, 4)
+  g.scale(1, 0.62, 1)
+  g.computeVertexNormals()
+  g.computeBoundingSphere()
+  return g
+}
+
+function rockInstances(rocks: Placed[], bound: THREE.Sphere) {
+  const matrices = new Float32Array(rocks.length * 16)
+  const spheres = new Float32Array(rocks.length * 4)
+  rocks.forEach((r, i) => {
+    const y = groundHeight(r.x, r.z) - r.s * 0.18
+    const sx = r.s * (1 + (i % 3) * 0.15)
+    _q.setFromEuler(_e.set(0.15 * Math.sin(i), r.rot, 0.12 * Math.cos(i * 3)))
+    _m.compose(_p.set(r.x, y, r.z), _q, _s.set(sx, r.s, r.s)).toArray(matrices, i * 16)
+    spheres.set([r.x, y, r.z, bound.radius * sx], i * 4)
+  })
+  return { matrices, spheres }
+}
+
 export function Forest() {
   const trees = useMemo(placeTrees, [])
-  // full detail where people can walk; a lighter model for the forest out on the hills
-  const groups = useMemo(() => {
-    const near = trees.filter((t) => Math.hypot(t.x, t.z) < PLAY_RADIUS + 10)
-    const far = trees.filter((t) => Math.hypot(t.x, t.z) >= PLAY_RADIUS + 10)
-    return [near.filter((_, i) => i % 2 === 0), near.filter((_, i) => i % 2 === 1), far]
+  const rocks = useMemo(placeRocks, [])
+  const pines = useMemo(() => {
+    const near = [makePineGeometry(3), makePineGeometry(11)]
+    near[0].computeBoundingSphere()
+    const levels: Level[] = [
+      { geometries: near, until: PINE_NEAR, shadow: true },
+      { geometries: [makePineGeometry(5, true)], until: PINE_MID, shadow: true },
+      { geometries: [makeFarPineGeometry()], until: Infinity, shadow: false },
+    ]
+    return { levels, radius: near[0].boundingSphere!.radius, ...pineInstances(trees, near[0].boundingSphere!) }
   }, [trees])
+  const boulders = useMemo(() => {
+    const near = rockGeometry(2)
+    const levels: Level[] = [
+      { geometries: [near], until: ROCK_NEAR, shadow: true },
+      { geometries: [rockGeometry(1)], until: Infinity, shadow: false },
+    ]
+    return { levels, radius: near.boundingSphere!.radius, ...rockInstances(rocks, near.boundingSphere!) }
+  }, [rocks])
+  const pineMaterial = useMemo(() => new THREE.MeshStandardMaterial({ vertexColors: true, map: pineAtlas(), roughness: 0.92 }), [])
+  const rockMaterial = useMemo(() => makeSnowyMaterial('#7f8296', { threshold: 0.5 }), [])
+  useEffect(
+    () => () => {
+      for (const l of [...pines.levels, ...boulders.levels]) l.geometries.forEach((g) => g.dispose())
+      pineMaterial.dispose()
+      rockMaterial.dispose()
+    },
+    [pines, boulders, pineMaterial, rockMaterial],
+  )
+  // the dev census maps every tree and rock, not just the ones drawn from where the camera happens to be
+  const userData = useMemo(
+    () => ({
+      placements(each: (x: number, z: number, radius: number, name: string) => void) {
+        for (const t of trees) each(t.x, t.z, pines.radius * t.s, 'pines')
+        for (const r of rocks) each(r.x, r.z, boulders.radius * r.s, 'rocks')
+      },
+    }),
+    [trees, rocks, pines, boulders],
+  )
   const colliders = trees.filter((t) => Math.hypot(t.x, t.z) < PLAY_RADIUS + 20)
 
   return (
-    <group name="forest">
-      <PineGroup trees={groups[0]} seed={3} />
-      <PineGroup trees={groups[1]} seed={11} />
-      <PineGroup trees={groups[2]} seed={5} far />
-      <Rocks />
+    <group name="forest" userData={userData}>
+      <CulledInstances name="pines" material={pineMaterial} levels={pines.levels} matrices={pines.matrices} spheres={pines.spheres} colors={pines.colors} />
+      <CulledInstances name="rocks" material={rockMaterial} levels={boulders.levels} matrices={boulders.matrices} spheres={boulders.spheres} />
       <RigidBody type="fixed" colliders={false}>
         {colliders.map((t, i) => (
           <CylinderCollider key={i} args={[3, 0.6 * t.s]} position={[t.x, groundHeight(t.x, t.z) + 3, t.z]} />
+        ))}
+        {rocks.filter((r) => r.s > 1.2).map((r, i) => (
+          <CylinderCollider key={`r${i}`} args={[r.s * 0.5, r.s * 0.9]} position={[r.x, groundHeight(r.x, r.z) + r.s * 0.3, r.z]} />
         ))}
       </RigidBody>
     </group>

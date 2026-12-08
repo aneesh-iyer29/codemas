@@ -254,7 +254,10 @@ function coverage(hour: number, roots: THREE.Object3D[], forest: THREE.Object3D 
     kinds[row][col].add(name.replace(/~glow$/, ''))
   }
   for (const r of roots) placements(r, (x, _y, z, radius, name) => put(x, z, radius, name))
-  if (forest) placements(forest, (x, _y, z, radius, name) => put(x, z, radius * 0.5, name))
+  // the forest draws only what the camera can see, so it lists every tree and rock itself
+  const all = forest?.userData.placements as ((each: (x: number, z: number, radius: number, name: string) => void) => void) | undefined
+  if (all) all((x, z, radius, name) => put(x, z, radius * 0.5, name))
+  else if (forest) placements(forest, (x, _y, z, radius, name) => put(x, z, radius * 0.5, name))
   const sym = ' .:+*#'
   const lines: string[] = []
   let open = 0, empty = 0, treesOnly = 0, varietySum = 0
