@@ -5,9 +5,36 @@ import { useGame } from '../lib/store'
 import { DEFAULT_AVATAR, type Avatar, type HatStyle } from '../lib/types'
 import { AvatarPreview } from './AvatarPreview'
 
-const COATS = ['#c8324a', '#2f6b4f', '#2b4f9e', '#d9a520', '#7b2d8f', '#e8e4da', '#24305e', '#c46a1d']
-const ACCENTS = ['#f4c56a', '#f2f2f2', '#c8324a', '#2f8f6f', '#7cc8ff', '#f3b5c4', '#24305e', '#e07b39']
-const SKINS = ['#f3d2b8', '#e8b48f', '#c98d64', '#9c6644', '#6e4329', '#4a2d1c']
+type Swatch = { hex: string; name: string }
+// named, so a screen reader says "Coat: Cranberry" rather than spelling out a hex code
+const COATS: Swatch[] = [
+  { hex: '#c8324a', name: 'Cranberry' },
+  { hex: '#2f6b4f', name: 'Pine' },
+  { hex: '#2b4f9e', name: 'Royal blue' },
+  { hex: '#d9a520', name: 'Mustard' },
+  { hex: '#7b2d8f', name: 'Plum' },
+  { hex: '#e8e4da', name: 'Snow' },
+  { hex: '#24305e', name: 'Navy' },
+  { hex: '#c46a1d', name: 'Copper' },
+]
+const ACCENTS: Swatch[] = [
+  { hex: '#f4c56a', name: 'Gold' },
+  { hex: '#f2f2f2', name: 'White' },
+  { hex: '#c8324a', name: 'Cranberry' },
+  { hex: '#2f8f6f', name: 'Green' },
+  { hex: '#7cc8ff', name: 'Sky blue' },
+  { hex: '#f3b5c4', name: 'Pink' },
+  { hex: '#24305e', name: 'Navy' },
+  { hex: '#e07b39', name: 'Orange' },
+]
+const SKINS: Swatch[] = [
+  { hex: '#f3d2b8', name: 'Very light' },
+  { hex: '#e8b48f', name: 'Light' },
+  { hex: '#c98d64', name: 'Medium' },
+  { hex: '#9c6644', name: 'Medium dark' },
+  { hex: '#6e4329', name: 'Dark' },
+  { hex: '#4a2d1c', name: 'Very dark' },
+]
 const HATS: { id: HatStyle; label: string }[] = [
   { id: 'beanie', label: 'Beanie' },
   { id: 'santa', label: 'Santa hat' },
@@ -19,20 +46,20 @@ const ERRORS: Record<string, string> = {
   USERNAME_NOT_ALLOWED: 'Pick a different username.',
 }
 
-function Swatches({ label, colors, value, onChange }: { label: string; colors: string[]; value: string; onChange: (c: string) => void }) {
+function Swatches({ label, colors, value, onChange }: { label: string; colors: Swatch[]; value: string; onChange: (c: string) => void }) {
   return (
     <fieldset className="swatches">
       <legend>{label}</legend>
       <div className="swatch-row">
-        {colors.map((c) => (
+        {colors.map(({ hex, name }) => (
           <button
-            key={c}
+            key={hex}
             type="button"
-            className={`swatch ${c === value ? 'selected' : ''}`}
-            style={{ background: c }}
-            aria-label={`${label} ${c}`}
-            aria-pressed={c === value}
-            onClick={() => onChange(c)}
+            className={`swatch ${hex === value ? 'selected' : ''}`}
+            style={{ background: hex }}
+            aria-label={`${label}: ${name}`}
+            aria-pressed={hex === value}
+            onClick={() => onChange(hex)}
           />
         ))}
       </div>
