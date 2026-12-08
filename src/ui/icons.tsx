@@ -1,19 +1,19 @@
 /**
- * Line glyphs in the spirit of SF Symbols: a 20px grid, 1.5px strokes, round caps. They take the text colour,
- * so they follow hover and highlight states for free.
+ * Line glyphs in the style of the owner's site (lucide): a 24px grid, 1.75 strokes, round caps and joins. They take
+ * the text colour, so they follow hover and highlight states for free.
  */
 type IconProps = { size?: number; className?: string }
 
 function Glyph({ size = 18, className, children }: IconProps & { children: React.ReactNode }) {
   return (
     <svg
-      viewBox="0 0 20 20"
+      viewBox="0 0 24 24"
       width={size}
       height={size}
       className={className}
       fill="none"
       stroke="currentColor"
-      strokeWidth="1.5"
+      strokeWidth="1.75"
       strokeLinecap="round"
       strokeLinejoin="round"
       aria-hidden
@@ -26,81 +26,77 @@ function Glyph({ size = 18, className, children }: IconProps & { children: React
 
 export const MenuGlyph = (p: IconProps) => (
   <Glyph {...p}>
-    <path d="M4 6.5h12M4 10h12M4 13.5h12" />
+    <path d="M4 7h16M4 12h16M4 17h16" />
   </Glyph>
 )
 
 export const MapGlyph = (p: IconProps) => (
   <Glyph {...p}>
-    <path d="M2.75 5.25 7.25 3.5l5.5 2 4.5-1.75v11l-4.5 1.75-5.5-2-4.5 1.75z" />
-    <path d="M7.25 3.5v11M12.75 5.5v11" />
+    <path d="M3 6.75 9 4.5l6 2.25 6-2.25v12.75L15 19.5l-6-2.25-6 2.25z" />
+    <path d="M9 4.5v12.75M15 6.75V19.5" />
   </Glyph>
 )
 
 export const TrophyGlyph = (p: IconProps) => (
   <Glyph {...p}>
-    <path d="M6.25 3.25h7.5v4.5a3.75 3.75 0 0 1-7.5 0z" />
-    <path d="M6.25 4.75H4.5a2.25 2.25 0 0 0 2.4 2.95M13.75 4.75h1.75a2.25 2.25 0 0 1-2.4 2.95" />
-    <path d="M10 11.5v3M7 16.75h6M8 14.5h4" />
+    <path d="M7 4h10v5a5 5 0 0 1-10 0z" />
+    <path d="M7 6H4.5v1a3.5 3.5 0 0 0 3.25 3.5M17 6h2.5v1a3.5 3.5 0 0 1-3.25 3.5" />
+    <path d="M12 14v3.5M10 17.5h4l1.25 3h-6.5z" />
   </Glyph>
 )
 
 export const HelpGlyph = (p: IconProps) => (
   <Glyph {...p}>
-    <circle cx="10" cy="10" r="7.25" />
-    <path d="M7.9 7.9a2.15 2.15 0 1 1 3.05 1.95c-.55.25-.95.7-.95 1.3v.35" />
-    <circle cx="10" cy="13.9" r=".35" fill="currentColor" />
+    <circle cx="12" cy="12" r="9" />
+    <path d="M9.4 9.4a2.75 2.75 0 0 1 5.35.9c0 1.85-2.75 2.45-2.75 4.2" />
+    <path d="M12 17.5h.01" />
   </Glyph>
 )
 
 export const DocGlyph = (p: IconProps) => (
   <Glyph {...p}>
-    <path d="M5.25 2.75h6.25l3.25 3.25v11.25h-9.5z" />
-    <path d="M11.5 2.75V6h3.25M7.75 9.75h4.5M7.75 12.25h4.5M7.75 14.75h2.75" />
-  </Glyph>
-)
-
-export const ExternalGlyph = (p: IconProps) => (
-  <Glyph {...p}>
-    <path d="M7 13 13.25 6.75M8.25 6.75h5v5" />
+    <path d="M14 3H7.5A2.5 2.5 0 0 0 5 5.5v13A2.5 2.5 0 0 0 7.5 21h9a2.5 2.5 0 0 0 2.5-2.5V8z" />
+    <path d="M14 3v5h5M9 13h6M9 17h4" />
   </Glyph>
 )
 
 export const SignOutGlyph = (p: IconProps) => (
   <Glyph {...p}>
-    <path d="M8.75 3.5H5.5a1.25 1.25 0 0 0-1.25 1.25v10.5a1.25 1.25 0 0 0 1.25 1.25h3.25" />
-    <path d="M9 10h7.75M13.75 7l3 3-3 3" />
+    <path d="M9 21H5.5A2.5 2.5 0 0 1 3 18.5v-13A2.5 2.5 0 0 1 5.5 3H9" />
+    <path d="m16 17 5-5-5-5M21 12H9" />
   </Glyph>
 )
 
 export const SpeakerGlyph = ({ muted, ...p }: IconProps & { muted?: boolean }) => (
   <Glyph {...p}>
-    <path d="M3.5 7.75h2.75L10 4.5v11l-3.75-3.25H3.5z" />
-    {muted ? <path d="m13 8 4 4M17 8l-4 4" /> : <path d="M13 7.5a3.5 3.5 0 0 1 0 5M15.25 5.5a6.5 6.5 0 0 1 0 9" />}
+    <path d="M11 5 6.5 9H3.5v6h3l4.5 4z" />
+    {muted ? <path d="m16 9 6 6M22 9l-6 6" /> : <path d="M15.5 8.5a5 5 0 0 1 0 7M18.5 5.5a9 9 0 0 1 0 13" />}
   </Glyph>
 )
 
 export const CloseGlyph = (p: IconProps) => (
   <Glyph {...p}>
-    <path d="m5.75 5.75 8.5 8.5M14.25 5.75l-8.5 8.5" />
+    <path d="M18 6 6 18M6 6l12 12" />
   </Glyph>
 )
 
 export const CheckGlyph = (p: IconProps) => (
   <Glyph {...p}>
-    <path d="m4.75 10.5 3.25 3.25 7.25-7.5" />
+    <path d="M20 6 9 17l-5-5" />
   </Glyph>
 )
 
 export const PinGlyph = (p: IconProps) => (
   <Glyph {...p}>
-    <path d="M10 17.25s5.25-4.9 5.25-8.75a5.25 5.25 0 0 0-10.5 0c0 3.85 5.25 8.75 5.25 8.75z" />
-    <circle cx="10" cy="8.5" r="1.9" />
+    <path d="M12 21.5s7-6.2 7-11.5a7 7 0 0 0-14 0c0 5.3 7 11.5 7 11.5z" />
+    <circle cx="12" cy="10" r="2.5" />
   </Glyph>
 )
 
 export const PrintGlyph = (p: IconProps) => (
   <Glyph {...p}>
-    <path d="M6 7.25V3.25h8v4M6 14H3.75V8.25h12.5V14H14M6 11.5h8v5.25H6z" />
+    <path d="M6 9V3.5h12V9" />
+    <path d="M6 18H4.5A2.5 2.5 0 0 1 2 15.5v-4A2.5 2.5 0 0 1 4.5 9h15a2.5 2.5 0 0 1 2.5 2.5v4a2.5 2.5 0 0 1-2.5 2.5H18" />
+    <path d="M6 14h12v7H6z" />
   </Glyph>
 )

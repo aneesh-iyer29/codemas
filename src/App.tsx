@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { World } from './world/World'
-import { Hud, requestPlay } from './ui/Hud'
-import { closeMenu, openMenu, useMenu } from './ui/Menu'
+import { Hud } from './ui/Hud'
+import { closeMenu, openMenu, requestPlay, useMenu } from './ui/Menu'
 import { Modals } from './ui/Modals'
 import { DesktopOnly, Landing, Onboarding } from './ui/Screens'
 import { Loading } from './ui/Loading'
@@ -45,11 +45,15 @@ export default function App() {
       return !!t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.isContentEditable)
     }
     const down = (e: KeyboardEvent) => {
-      if (typing(e)) return
       const st = useGame.getState()
       if (st.phase !== 'ready') return
-      startAudio(st.muted)
       const menuOpen = useMenu.getState().open
+      if (typing(e)) {
+        // a text field keeps its keys, except Escape, which still closes the window (or menu) it sits in
+        if (e.code !== 'Escape' || !(menuOpen || st.modal)) return
+        ;(e.target as HTMLElement).blur()
+      }
+      startAudio(st.muted)
       if (e.code === 'Escape') {
         if (e.repeat) return
         if (menuOpen) closeMenu()
@@ -65,11 +69,18 @@ export default function App() {
         if (e.code !== 'KeyM' && e.code !== 'KeyL') return
         closeMenu()
       }
+      // so does an open window: Space and Enter go to its buttons, and only L (the leaderboard) still toggles
+      if (st.modal) {
+        if (e.code === 'KeyL' && !e.repeat) {
+          if (st.modal.kind === 'leaderboard') st.closeModal()
+          else st.openModal({ kind: 'leaderboard' })
+        }
+        return
+      }
       keys.add(e.code)
       if (e.code === 'Space') e.preventDefault()
-      if (e.repeat) return
-      if (st.mode === 'cinematic') return
-      if (e.code === 'KeyM' && !st.modal) {
+      if (e.repeat || st.mode === 'cinematic') return
+      if (e.code === 'KeyM') {
         if (st.mode === 'map') {
           st.setMode('play')
           requestPlay()
@@ -78,13 +89,8 @@ export default function App() {
           st.setMode('map')
         }
       }
-      if (e.code === 'KeyL') {
-        if (st.modal?.kind === 'leaderboard') st.closeModal()
-        else st.openModal({ kind: 'leaderboard' })
-      }
-      if (e.code === 'KeyE' && st.mode === 'play' && !st.modal && st.prompt) {
-        interactables.get(st.prompt.id)?.action()
-      }
+      if (e.code === 'KeyL') st.openModal({ kind: 'leaderboard' })
+      if (e.code === 'KeyE' && st.mode === 'play' && st.prompt) interactables.get(st.prompt.id)?.action()
     }
     const up = (e: KeyboardEvent) => keys.delete(e.code)
     const blur = () => keys.clear()

@@ -8,18 +8,51 @@ import type { LeaderRow, Question } from '../lib/types'
 import { CheckGlyph, CloseGlyph, DocGlyph, PrintGlyph, TrophyGlyph } from './icons'
 import { ProfileForm } from './ProfileForm'
 
+const FOCUSABLE = 'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
+
 function Modal({ title, onClose, children, wide }: { title: string; onClose: () => void; children: React.ReactNode; wide?: boolean }) {
   const ref = useRef<HTMLDivElement>(null)
+  // whatever had focus when the window opened gets it back when it closes
+  const [returnTo] = useState(() => document.activeElement as HTMLElement | null)
   useEffect(() => {
-    const prev = document.activeElement as HTMLElement | null
-    ref.current?.querySelector<HTMLElement>('input, button.btn.primary, [data-autofocus]')?.focus()
-    return () => prev?.focus?.()
-  }, [])
+    const dialog = ref.current
+    // the first field or main button if there is one, otherwise the window itself, so keys can't reach what's under it
+    ;(dialog?.querySelector<HTMLElement>('input, button.btn.primary, [data-autofocus]') ?? dialog)?.focus({ preventScroll: true })
+    return () => {
+      if (returnTo && returnTo !== document.body && returnTo.isConnected) returnTo.focus({ preventScroll: true })
+    }
+  }, [returnTo])
+  // Tab and Shift+Tab go round inside the window
+  const trapTab = (e: React.KeyboardEvent) => {
+    if (e.key !== 'Tab' || !ref.current) return
+    const all = [...ref.current.querySelectorAll<HTMLElement>(FOCUSABLE)]
+    const first = all[0]
+    const last = all[all.length - 1]
+    const at = document.activeElement
+    if (!first) e.preventDefault()
+    else if (e.shiftKey && (at === first || at === ref.current)) {
+      e.preventDefault()
+      last.focus()
+    } else if (!e.shiftKey && at === last) {
+      e.preventDefault()
+      first.focus()
+    }
+  }
   return (
     <div className="modal-scrim" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
-      <div className={`modal lg lg-thick lg-sheen lg-lens lg-window ${wide ? 'wide' : ''}`} role="dialog" aria-modal="true" aria-labelledby="modal-title" ref={ref}>
+      <div
+        className={`modal lg lg-thick lg-sheen lg-lens lg-window ${wide ? 'wide' : ''}`}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="modal-title"
+        tabIndex={-1}
+        ref={ref}
+        onKeyDown={trapTab}
+      >
         <header className="modal-head">
-          <h2 id="modal-title">{title}</h2>
+          <h2 id="modal-title" className="display">
+            {title}
+          </h2>
           <button className="close-btn" onClick={onClose} aria-label="Close">
             <CloseGlyph size={18} />
           </button>
@@ -104,6 +137,7 @@ function QuestionModal({ day }: { day: number }) {
   const [status, setStatus] = useState<'idle' | 'checking' | 'wrong' | 'error'>('idle')
   const [message, setMessage] = useState('')
   const [shake, setShake] = useState(0)
+  const inputRef = useRef<HTMLInputElement>(null)
 
   useEffect(() => {
     backend
@@ -113,6 +147,17 @@ function QuestionModal({ day }: { day: number }) {
         setMessage(e.message === 'NOT_FOUND' ? 'Find this day’s envelope out in the world first.' : 'Couldn’t open the question. Try again in a moment.'),
       )
   }, [day])
+
+  // the answer box arrives with the question: it takes focus then, unless the player has already moved it
+  useEffect(() => {
+    if (!question) return
+    const at = document.activeElement
+    if (!at || at === document.body || at.getAttribute('role') === 'dialog') inputRef.current?.focus({ preventScroll: true })
+  }, [question])
+  // a wrong guess remounts the box to replay the shake: keep typing in it
+  useEffect(() => {
+    if (shake) inputRef.current?.focus({ preventScroll: true })
+  }, [shake])
 
   const elapsed = date.getTime() - releaseAt(day).getTime()
 
@@ -146,15 +191,15 @@ function QuestionModal({ day }: { day: number }) {
           <div className="question-tools">
             {question.pdf ? (
               <a className="btn" href={question.pdf} target="_blank" rel="noreferrer">
-                <PrintGlyph /> Download the PDF
+                <PrintGlyph size={16} /> Download the PDF
               </a>
             ) : (
               <button className="btn" onClick={() => printQuestion(question)}>
-                <PrintGlyph /> Print or save as PDF
+                <PrintGlyph size={16} /> Print or save as PDF
               </button>
             )}
             <a href={REFERENCE_PDF} target="_blank" rel="noreferrer" className="btn">
-              <DocGlyph /> Reference sheet
+              <DocGlyph size={16} /> Reference sheet
             </a>
           </div>
           <pre className="cipher">{question.prompt}</pre>
@@ -171,6 +216,7 @@ function QuestionModal({ day }: { day: number }) {
             <label className="sr-only" htmlFor="answer">Your answer</label>
             <input
               id="answer"
+              ref={inputRef}
               key={shake}
               className={status === 'wrong' ? 'shake' : ''}
               value={guess}
@@ -196,8 +242,8 @@ function QuestionModal({ day }: { day: number }) {
       {!solve && elapsed > 0 && question && (
         <footer className="modal-foot">
           <span className="timer">
-            Released <span className="mono">{formatCountdown(elapsed)}</span> ago. Worth{' '}
-            <span className="mono">{scoreFor(releaseAt(day), date).toLocaleString()}</span> points now, 1 less every 3 minutes.
+            Released {formatCountdown(elapsed)} ago. Worth {scoreFor(releaseAt(day), date).toLocaleString()} points now, 1 less every 3
+            minutes.
           </span>
         </footer>
       )}
@@ -209,9 +255,9 @@ function Solved({ score }: { score: number }) {
   return (
     <div className="solved-banner">
       <span className="solved-mark">
-        <CheckGlyph size={17} />
+        <CheckGlyph size={16} />
       </span>
-      <strong>Solved</strong>
+      <strong className="display">Solved</strong>
       <span className="pts">{score.toLocaleString()} points</span>
     </div>
   )
@@ -303,7 +349,7 @@ function BoardModal() {
   const close = useGame((s) => s.closeModal)
   const open = useGame((s) => s.openModal)
   return (
-    <Modal title="Welcome to Codemas" onClose={close} wide>
+    <Modal title="How to play" onClose={close} wide>
       <div className="board-grid">
         <section>
           <h3>How it works</h3>
@@ -321,16 +367,16 @@ function BoardModal() {
             <dt><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd></dt><dd>Walk</dd>
             <dt><kbd>Shift</kbd></dt><dd>Run</dd>
             <dt><kbd>Space</kbd></dt><dd>Jump</dd>
-            <dt><kbd>E</kbd></dt><dd>Open, read, use</dd>
+            <dt><kbd>E</kbd></dt><dd>Interact</dd>
             <dt><kbd>M</kbd></dt><dd>Map</dd>
             <dt><kbd>L</kbd></dt><dd>Leaderboard</dd>
             <dt><kbd>Esc</kbd></dt><dd>Free the mouse, then open the menu</dd>
           </dl>
           <a className="btn" href={REFERENCE_PDF} target="_blank" rel="noreferrer">
-            <DocGlyph /> Open the reference sheet
+            <DocGlyph size={16} /> Open the reference sheet
           </a>
           <button className="btn" onClick={() => open({ kind: 'leaderboard' })}>
-            <TrophyGlyph /> See the full leaderboard
+            <TrophyGlyph size={16} /> See the full leaderboard
           </button>
         </section>
       </div>

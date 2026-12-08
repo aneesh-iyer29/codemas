@@ -1,11 +1,11 @@
 import { useEffect, useRef, useState } from 'react'
 import { create } from 'zustand'
 import { backend } from '../lib/backend'
-import { SOUND_ENABLED } from '../lib/audio'
+import { SOUND_ENABLED, startAudio } from '../lib/audio'
 import { formatCountdown, useClock } from '../lib/clock'
 import { currentDay, DAY_COUNT, nextRelease, REFERENCE_PDF } from '../lib/config'
 import { useGame } from '../lib/store'
-import { CheckGlyph, DocGlyph, ExternalGlyph, HelpGlyph, MapGlyph, MenuGlyph, SignOutGlyph, SpeakerGlyph, TrophyGlyph } from './icons'
+import { CheckGlyph, DocGlyph, HelpGlyph, MapGlyph, MenuGlyph, SignOutGlyph, SpeakerGlyph, TrophyGlyph } from './icons'
 
 /**
  * The one control on screen while playing: a glass capsule at the top right that opens an anchored glass panel
@@ -14,10 +14,43 @@ import { CheckGlyph, DocGlyph, ExternalGlyph, HelpGlyph, MapGlyph, MenuGlyph, Si
 type MenuState = { open: boolean; focus: 'menu' | 'first' | 'last' }
 export const useMenu = create<MenuState>(() => ({ open: false, focus: 'menu' }))
 
-/** `focus` says where keyboard focus lands: the panel itself (opened by a click), or its first or last item. */
-export const openMenu = (focus: MenuState['focus'] = 'menu') => useMenu.setState({ open: true, focus })
-export const closeMenu = () => {
-  if (useMenu.getState().open) useMenu.setState({ open: false })
+/**
+ * Where focus goes when the menu closes. Only a menu opened from its button with the keyboard hands focus back to
+ * the button; otherwise it goes back to the page, so Space and the arrow keys go to the game again.
+ */
+let returnFocusTo: HTMLElement | null = null
+
+/**
+ * Opens the menu, unless something else has the screen (a window, the cinematic, sign-in). `focus` says where
+ * keyboard focus lands: the menu itself (opened by a click), or its first or last item. `from` is the button, when
+ * the keyboard opened the menu from it.
+ */
+export function openMenu(focus: MenuState['focus'] = 'menu', from: HTMLElement | null = null) {
+  const g = useGame.getState()
+  if (g.phase !== 'ready' || g.modal || g.mode === 'cinematic') return
+  returnFocusTo = from
+  useMenu.setState({ open: true, focus })
+}
+
+/** Closes the menu. If focus was inside it, focus goes back where it came from before anything else runs. */
+export function closeMenu() {
+  if (!useMenu.getState().open) return
+  const active = document.activeElement as HTMLElement | null
+  if (active?.closest('.menu-panel')) {
+    if (returnFocusTo?.isConnected) returnFocusTo.focus({ preventScroll: true })
+    else active.blur()
+  }
+  returnFocusTo = null
+  useMenu.setState({ open: false })
+}
+
+/** Captures the mouse and starts play (it needs a click or a key press to be allowed). */
+export function requestPlay() {
+  const canvas = document.querySelector<HTMLCanvasElement>('#world canvas')
+  startAudio(useGame.getState().muted)
+  // a focused HUD control would otherwise catch Space (jump) and Enter while playing
+  ;(document.activeElement as HTMLElement | null)?.blur?.()
+  void canvas?.requestPointerLock()?.catch?.(() => {})
 }
 
 const reducedMotion = () => typeof matchMedia !== 'undefined' && matchMedia('(prefers-reduced-motion: reduce)').matches
@@ -59,13 +92,7 @@ function MenuStatus() {
     <div className="menu-status" id="menu-status">
       <div className="menu-day">{day ? `Day ${day} of ${DAY_COUNT}` : 'Starts Dec 14'}</div>
       <div className="menu-next">
-        {next ? (
-          <>
-            Day {next.day} unwraps in <span className="mono">{formatCountdown(next.at.getTime() - date.getTime())}</span>
-          </>
-        ) : (
-          'All twelve days are out'
-        )}
+        {next ? `Day ${next.day} unwraps in ${formatCountdown(next.at.getTime() - date.getTime())}` : 'All twelve days are out'}
       </div>
       <dl className="menu-stats">
         <div>
@@ -108,15 +135,12 @@ export function Menu() {
 
   const items = (): HTMLElement[] => [...(listRef.current?.querySelectorAll<HTMLElement>('[role^="menuitem"]') ?? [])]
 
-  // focus: into the panel on open, back to the button on close (if it was inside)
+  // focus moves into the menu when it opens (closeMenu hands it back)
   useEffect(() => {
-    if (open) {
-      const list = items()
-      const target = focusTarget === 'first' ? list[0] : focusTarget === 'last' ? list[list.length - 1] : listRef.current
-      target?.focus({ preventScroll: true })
-    } else if (panelRef.current?.contains(document.activeElement)) {
-      buttonRef.current?.focus({ preventScroll: true })
-    }
+    if (!open) return
+    const list = items()
+    const target = focusTarget === 'first' ? list[0] : focusTarget === 'last' ? list[list.length - 1] : listRef.current
+    target?.focus({ preventScroll: true })
   }, [open, focusTarget])
 
   // a press outside closes the menu and does nothing else: the first click only dismisses it
@@ -142,8 +166,7 @@ export function Menu() {
   if (!profile) return null
 
   const choose = (item: Item) => {
-    buttonRef.current?.focus({ preventScroll: true })
-    closeMenu()
+    closeMenu() // hands focus back first, so a window the item opens returns it to the same place when it closes
     item.run?.()
   }
 
@@ -152,21 +175,22 @@ export function Menu() {
     {
       id: 'map',
       label: 'Map',
-      icon: <MapGlyph />,
+      icon: <MapGlyph size={16} />,
       shortcut: 'M',
       checked: mode === 'map',
       run: () => {
         if (st().mode === 'map') {
           st().setMode('play')
+          requestPlay()
         } else {
           document.exitPointerLock()
           st().setMode('map')
         }
       },
     },
-    { id: 'leaderboard', label: 'Leaderboard', icon: <TrophyGlyph />, shortcut: 'L', run: () => st().openModal({ kind: 'leaderboard' }) },
-    { id: 'help', label: 'How to play', icon: <HelpGlyph />, run: () => st().openModal({ kind: 'board' }) },
-    { id: 'reference', label: 'Reference sheet', icon: <DocGlyph />, href: REFERENCE_PDF },
+    { id: 'leaderboard', label: 'Leaderboard', icon: <TrophyGlyph size={16} />, shortcut: 'L', run: () => st().openModal({ kind: 'leaderboard' }) },
+    { id: 'help', label: 'How to play', icon: <HelpGlyph size={16} />, run: () => st().openModal({ kind: 'board' }) },
+    { id: 'reference', label: 'Reference sheet', icon: <DocGlyph size={16} />, href: REFERENCE_PDF },
     'sep',
     {
       id: 'profile',
@@ -175,8 +199,8 @@ export function Menu() {
       detail: profile.username,
       run: () => st().openModal({ kind: 'profile' }),
     },
-    ...(SOUND_ENABLED ? [{ id: 'sound', label: 'Sound', icon: <SpeakerGlyph muted={muted} />, checked: !muted, run: () => st().toggleMute() }] : []),
-    { id: 'signout', label: 'Sign out', icon: <SignOutGlyph />, run: () => void backend.signOut() },
+    ...(SOUND_ENABLED ? [{ id: 'sound', label: 'Sound', icon: <SpeakerGlyph size={16} muted={muted} />, checked: !muted, run: () => st().toggleMute() }] : []),
+    { id: 'signout', label: 'Sign out', icon: <SignOutGlyph size={16} />, run: () => void backend.signOut() },
   ]
 
   const onListKey = (e: React.KeyboardEvent) => {
@@ -220,13 +244,22 @@ export function Menu() {
         aria-label="Menu"
         aria-haspopup="menu"
         aria-expanded={open}
-        aria-controls="game-menu"
-        onClick={() => (open ? closeMenu() : openMenu('menu'))}
+        aria-controls={open ? 'game-menu' : undefined}
+        // a press doesn't leave focus parked on the button, where Space and the arrows would reopen the menu
+        onMouseDown={(e) => e.preventDefault()}
+        onClick={(e) => {
+          if (open) return closeMenu()
+          // a click with no pointer behind it (a screen reader, the keyboard) lands on the first item and comes back here
+          const keyboard = e.detail === 0
+          openMenu(keyboard ? 'first' : 'menu', keyboard ? e.currentTarget : null)
+        }}
         onKeyDown={(e) => {
-          if (e.key === 'ArrowDown' || e.key === 'ArrowUp' || ((e.key === 'Enter' || e.key === ' ') && !open)) {
+          // only with keyboard focus on the button: otherwise these keys belong to the game
+          if (open || !e.currentTarget.matches(':focus-visible')) return
+          if (e.key === 'ArrowDown' || e.key === 'ArrowUp' || e.key === 'Enter' || e.key === ' ') {
             e.preventDefault()
             e.stopPropagation()
-            openMenu(e.key === 'ArrowUp' ? 'last' : 'first')
+            openMenu(e.key === 'ArrowUp' ? 'last' : 'first', e.currentTarget)
           }
         }}
       >
@@ -234,7 +267,7 @@ export function Menu() {
         <MenuGlyph size={18} />
       </button>
       {rendered && (
-        <div ref={panelRef} className="menu-panel lg lg-thick lg-sheen lg-lens lg-panel" data-state={open ? 'open' : 'closed'}>
+        <div ref={panelRef} className="menu-panel lg lg-thick lg-sheen lg-lens" data-state={open ? 'open' : 'closed'}>
           <MenuStatus />
           <div className="menu-sep" role="presentation" />
           <div
@@ -246,7 +279,10 @@ export function Menu() {
             tabIndex={-1}
             className="menu-list"
             onKeyDown={onListKey}
-            onPointerLeave={() => listRef.current?.focus({ preventScroll: true })}
+            onPointerLeave={() => {
+              // the pointer leaving unhighlights the row; a closing panel (it stops taking the pointer) keeps its hands off focus
+              if (useMenu.getState().open && panelRef.current?.contains(document.activeElement)) listRef.current?.focus({ preventScroll: true })
+            }}
           >
             {list.map((item, i) =>
               item === 'sep' ? (
@@ -289,16 +325,26 @@ function MenuRow({ item, onChoose }: { item: Item; onChoose: (item: Item) => voi
   const hover = (e: React.PointerEvent<HTMLElement>) => {
     if (document.activeElement !== e.currentTarget) e.currentTarget.focus({ preventScroll: true })
   }
+  const trailing = item.checked || item.detail || item.shortcut || item.href
   const body = (
     <>
       <span className="icon">{item.icon}</span>
       <span className="label">{item.label}</span>
-      {item.checked && <CheckGlyph size={15} className="check" />}
-      {item.detail && <span className="detail">{item.detail}</span>}
-      {item.shortcut && <span className="shortcut" aria-hidden>{item.shortcut}</span>}
-      {item.href && (
-        <span className="shortcut" aria-hidden>
-          <ExternalGlyph size={14} />
+      {item.href && <span className="sr-only"> (opens in a new tab)</span>}
+      {trailing && (
+        <span className="trail">
+          {item.checked && <CheckGlyph size={14} className="check" />}
+          {item.detail && <span className="detail">{item.detail}</span>}
+          {item.shortcut && (
+            <span className="shortcut" aria-hidden>
+              {item.shortcut}
+            </span>
+          )}
+          {item.href && (
+            <span className="shortcut" aria-hidden>
+              ↗
+            </span>
+          )}
         </span>
       )}
     </>

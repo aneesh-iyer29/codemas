@@ -1,16 +1,14 @@
-import { useEffect } from 'react'
-import { setMuted, startAudio } from '../lib/audio'
+import { useEffect, useState } from 'react'
+import { setMuted } from '../lib/audio'
 import { POIS } from '../lib/config'
-import { useGame } from '../lib/store'
-import { CheckGlyph, PinGlyph } from './icons'
-import { closeMenu, Menu, useMenu } from './Menu'
+import { useGame, type Toast } from '../lib/store'
+import { CheckGlyph, CloseGlyph, PinGlyph } from './icons'
+import { closeMenu, Menu, requestPlay, useMenu } from './Menu'
 
-export function requestPlay() {
-  const canvas = document.querySelector<HTMLCanvasElement>('#world canvas')
-  startAudio(useGame.getState().muted)
-  // a focused HUD control would otherwise catch Space (jump) and Enter while playing
-  ;(document.activeElement as HTMLElement | null)?.blur?.()
-  void canvas?.requestPointerLock()?.catch?.(() => {})
+/** Back to the world from the map, the way M does it: the mouse is captured again. */
+function leaveMap() {
+  useGame.getState().setMode('play')
+  requestPlay()
 }
 
 function MapPanel() {
@@ -20,10 +18,17 @@ function MapPanel() {
   const found = POIS.filter((p) => visited.includes(p.id)).length
   return (
     <aside className="map-panel lg lg-thick lg-sheen lg-lens lg-panel" aria-labelledby="map-title">
-      <h2 id="map-title">Map</h2>
-      <p className="map-count">
-        {found} of {POIS.length} sites found
-      </p>
+      <header className="map-head">
+        <div>
+          <h2 id="map-title">Map</h2>
+          <p className="map-count">
+            {found} of {POIS.length} sites found
+          </p>
+        </div>
+        <button type="button" className="close-btn" onClick={leaveMap} aria-label="Close the map">
+          <CloseGlyph size={16} />
+        </button>
+      </header>
       <ul>
         {[...POIS, { id: 'spawn', hour: 6, name: 'Spawn', built: true, blurb: '' }]
           .sort((a, b) => a.hour - b.hour)
@@ -46,22 +51,32 @@ function MapPanel() {
   )
 }
 
+/** A toast arrives, sits still while it's read, and leaves just before the store drops it (5.2 s). */
+function ToastItem({ t }: { t: Toast }) {
+  const [leaving, setLeaving] = useState(false)
+  useEffect(() => {
+    const id = setTimeout(() => setLeaving(true), 4900)
+    return () => clearTimeout(id)
+  }, [])
+  const tone = t.tone ?? 'plain'
+  return (
+    <div className={`toast lg lg-thick lg-sheen lg-lens lg-capsule ${tone} ${leaving ? 'leaving' : ''}`}>
+      {tone !== 'plain' && <span className="toast-mark">{tone === 'green' ? <PinGlyph size={16} /> : <CheckGlyph size={16} />}</span>}
+      <span className="toast-text">
+        <strong>{t.title}</strong>
+        {t.body && <span>{t.body}</span>}
+      </span>
+    </div>
+  )
+}
+
 function Toasts() {
   const toasts = useGame((s) => s.toasts)
   return (
     <div className="toasts" aria-live="polite">
-      {toasts.map((t) => {
-        const tone = t.tone ?? 'plain'
-        return (
-          <div key={t.id} className={`toast lg lg-thick lg-sheen lg-lens lg-capsule ${tone}`}>
-            {tone !== 'plain' && <span className="toast-mark">{tone === 'green' ? <PinGlyph size={17} /> : <CheckGlyph size={17} />}</span>}
-            <span className="toast-text">
-              <strong>{t.title}</strong>
-              {t.body && <span>{t.body}</span>}
-            </span>
-          </div>
-        )
-      })}
+      {toasts.map((t) => (
+        <ToastItem key={t.id} t={t} />
+      ))}
     </div>
   )
 }
@@ -86,7 +101,8 @@ export function Hud() {
 
   return (
     <>
-      <div className={`hud mode-${mode}`}>
+      {/* under an open window, nothing here can be clicked, tabbed to or read out */}
+      <div className={`hud mode-${mode}`} inert={!!modal}>
         {free && (
           <div
             className="play-surface"
@@ -110,11 +126,12 @@ export function Hud() {
             Click to play
           </button>
         )}
-        {mode === 'map' && <MapPanel />}
+        {/* the menu opens in the same corner, so the map panel steps aside while it's open */}
+        {mode === 'map' && !menuOpen && <MapPanel />}
         {mode === 'cinematic' && (
-          <div className="cinematic-caption" key={recovering ? 'r' : 'g'}>
+          <p className="cinematic-caption display" key={recovering ? 'r' : 'g'}>
             {recovering ? `The Day ${recovering.day} gift comes home` : 'A new branch grows toward the star'}
-          </div>
+          </p>
         )}
         <Menu />
       </div>
