@@ -12,7 +12,6 @@ export function Landing() {
   return (
     <div className="landing">
       <div className="landing-card">
-        <div className="eyebrow">A new puzzle every day at noon ET, Dec 14 to 25</div>
         <h1>
           Codemas
           <em>Twelve Days of Codebusters</em>
