@@ -1961,9 +1961,10 @@ export function buildLayout(): Layout {
   // anything toppled over, and anything in the rail's way.
 
   {
-    // (the budget counts every shape: 446, plus the 79 the gates, porches and field runs and the 277 the hedges and
-    // picket fences above added, and 306 here past the 61 it used to reach: 89 more from 1.25 m up, 217 below)
-    const CAP = 1108
+    // (the budget counts every shape, 1,100 in all: the gates, porches, field runs, hedges and picket fences above
+    // bring the sector to 742, which leaves this pass 358: all 150 from 1.25 m up and 208 of the 217 below, all but
+    // the 9 farthest from the lanes)
+    const CAP = 1100
     const covered = (x: number, z: number, rad: number) => {
       for (const s of shapes) {
         if (s.kind !== 'box') {
