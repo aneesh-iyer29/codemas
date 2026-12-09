@@ -7,7 +7,7 @@ import * as THREE from 'three'
 import { create } from 'zustand'
 import { now } from '../lib/clock'
 import { spawnLocked, SPAWN } from '../lib/config'
-import { prefersReducedMotion } from './hooks'
+import { compileAsDrawn, prefersReducedMotion, warmObject } from './hooks'
 import { findStandSpot } from './standSpot'
 import { activeId, endActivity } from './store'
 import type { MovingBlocker, TransitionSpec } from './types'
@@ -139,11 +139,20 @@ let renderer: { gl: THREE.WebGLRenderer; scene: THREE.Scene; camera: THREE.Camer
 export function bindRenderer(r: typeof renderer) {
   renderer = r
 }
-/** Compiles every shader the scene needs now (renderer.compileAsync): await it inside a fade's hold. */
-export async function warmPrograms(): Promise<void> {
+/**
+ * Compiles shaders as the frame draws them (renderer.compileAsync, with the scene's lights and fog). With no argument:
+ * every shader the scene needs now; await it inside a fade's hold. With `obj`: only that subtree, hidden parts too,
+ * logged in `latchLog()` under `obj.name`; build a group hidden, await this, then show it, so it never hitches (with
+ * `holdFeaturesReady` for a World that builds over several frames). Never rejects.
+ */
+export async function warmPrograms(obj?: THREE.Object3D): Promise<void> {
   if (!renderer) return
+  if (obj) {
+    await warmObject(obj, renderer, obj.name || 'warmed group')
+    return
+  }
   try {
-    await renderer.gl.compileAsync(renderer.scene, renderer.camera)
+    await compileAsDrawn(renderer.gl, renderer.scene, renderer.camera)
   } catch (e) {
     console.warn('[codemas] warmPrograms', e)
   }
@@ -170,7 +179,15 @@ export function movingPush(x: number, z: number, r: number, push: { x: number; z
   if (!blockerFills.size) return false
   let any = false
   for (const fill of blockerFills) {
-    const n = Math.min(SLOTS, fill(slots))
+    let n: number
+    try {
+      n = Math.min(SLOTS, fill(slots))
+    } catch (e) {
+      // the walker calls this every frame: a broken fill goes (once) rather than stopping the frame
+      console.error('[codemas] a moving-blocker fill threw, so it was removed', e)
+      blockerFills.delete(fill)
+      continue
+    }
     for (let i = 0; i < n; i++) {
       const b = slots[i]
       const c = Math.cos(b.yaw)

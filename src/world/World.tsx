@@ -42,6 +42,7 @@ import { ActivityBoundary } from '../activity/hooks'
 import { bindCanvas } from '../activity/gestures'
 import { bindMouseLook } from '../activity/input'
 import { bindRenderer } from '../activity/transitions'
+import { FeatureWorlds } from '../features/registry'
 import { declineQuality, loadQuality, onQuality, quality, type Quality } from '../lib/quality'
 import './dev'
 import { groundHeight, smoothstep } from './shape'
@@ -291,6 +292,8 @@ function Scene({ tier, lowAtLoad }: { tier: Quality; lowAtLoad: boolean }) {
         <HiddenGifts />
         {phase === 'ready' && (!SHOT || PLAY) && <Player />}
         <ActivityLayer />
+        {/* features: outside the overworld group; each in its own Safe and Suspense, so none holds up the loader */}
+        <FeatureWorlds />
         <DevPhysicsHandle />
       </Physics>
       {phase === 'ready' && <Multiplayer />}

@@ -4,6 +4,10 @@
    Only visibility toggles. An opacity fade on .hud would make it a backdrop root for the glass inside, so every
    .lg control would show unblurred until the fade ended and then snap to its blur. */
 .hud[data-preload] { visibility: hidden; }
+/* feature Huds (Hud.tsx): a wrapper with no box of its own, hidden the same way under the loader, the map and a
+   cinematic */
+.feature-huds { display: contents; }
+.feature-huds[data-hidden] { visibility: hidden; }
 
 /* the canvas takes focus back after an activity (tabindex -1), without a ring of its own */
 #world canvas:focus { outline: none; }
@@ -230,3 +234,11 @@
 .map-panel li .name { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .map-panel li .tag { flex: none; white-space: nowrap; }
 .map-panel li .activity { flex: 1 1 0; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: 11.5px; font-weight: 400; color: var(--text-2); }
+
+/* "A new version is ready" (App.tsx NewVersion): a toast you can act on, above the windows (the loader still covers
+   it while it fades). While it shows, the ordinary toasts queue under it instead of on top of it. */
+.toasts.new-version { z-index: 60; }
+.new-version .toast { pointer-events: auto; gap: 8px; padding-right: 6px; }
+.new-version .toast-text { margin-right: 4px; }
+.new-version .close-btn { width: 30px; height: 30px; }
+body:has(.new-version) .toasts:not(.new-version) { top: 72px; }

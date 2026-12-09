@@ -6,6 +6,7 @@ import { useGame, type Prompt, type Toast } from '../lib/store'
 import { activityDef } from '../activity/registry'
 import { useActivity } from '../activity/store'
 import { poiActivityLine } from '../features/flags'
+import { FeatureHuds } from '../features/registry'
 import { touchLayerOn } from '../activity/input'
 import { ActivityHud, Ring } from './activity/ActivityHud'
 import { TouchControls } from './activity/TouchControls'
@@ -190,6 +191,15 @@ export function Hud() {
       {touch && <TouchControls />}
       <Veil />
       <ActivityHud />
+      {/* Feature Huds (FeatureEntry.Hud): not drawn under the loader, the map or a cinematic, and never clickable
+          under an open window. Not inert under pointer lock, so their live regions still announce. */}
+      <div
+        className="feature-huds"
+        inert={!!modal || !worldReady || !loaderGone || mode !== 'play'}
+        data-hidden={!loaderGone || mode !== 'play' ? '' : undefined}
+      >
+        <FeatureHuds />
+      </div>
       <Toasts />
     </>
   )

@@ -23,9 +23,25 @@ let bestLabel: PromptLabel = null
 let bestPri = -Infinity
 let bestD = Infinity
 
+let allowWarned: ActivityDef | null = null
+/** The active def's `allowPrompts`; one that throws counts as false (logged once per def). */
+function allowed(it: Interactable): boolean {
+  const def = scanDef
+  if (!def?.allowPrompts) return false
+  try {
+    return def.allowPrompts(it)
+  } catch (e) {
+    if (allowWarned !== def) {
+      allowWarned = def
+      console.error(`[codemas] activity ${def.id}: allowPrompts threw`, e)
+    }
+    return false
+  }
+}
+
 function consider(it: Interactable) {
   const modes = it.modes ?? WORLD
-  if (!modes.includes(scanMode) && !(scanDef?.allowPrompts?.(it) ?? false)) return
+  if (!modes.includes(scanMode) && !allowed(it)) return
   const pri = it.priority ?? 0
   if (pri < bestPri) return
   let d: number
@@ -39,8 +55,16 @@ function consider(it: Interactable) {
   }
   if (d > it.radius) return
   if (pri === bestPri && d >= bestD) return
-  if (it.when && !it.when()) return
-  const label = it.label()
+  let label: PromptLabel
+  try {
+    if (it.when && !it.when()) return
+    label = it.label()
+  } catch (e) {
+    // the scan runs in the Player's frame: one throw there would stop every frame, so the broken prompt goes (once)
+    console.error(`[codemas] prompt ${it.id}: when() or label() threw, so it was removed`, e)
+    if (interactables.get(it.id) === it) interactables.delete(it.id)
+    return
+  }
   if (label === null || label === '' || (typeof label === 'object' && !label.text)) return
   best = it
   bestLabel = label
@@ -95,10 +119,20 @@ export function registerSpotReach(poi: string, fn: (spotId: string, local: THREE
   }
 }
 
-/** Whether the player can reach a hiding spot from where they stand; true when the POI registered no test. */
+/**
+ * Whether the player can reach a hiding spot from where they stand; true when the POI registered no test. A test that
+ * throws is removed (logged once), so its spots count as reachable rather than stopping the frame.
+ */
 export function spotReach(poi: string, spotId: string, local: THREE.Vector3): boolean {
   const fn = spotTests.get(poi)
-  return fn ? fn(spotId, local) : true
+  if (!fn) return true
+  try {
+    return fn(spotId, local)
+  } catch (e) {
+    console.error(`[codemas] ${poi}: its spot reach test threw, so it was removed`, e)
+    if (spotTests.get(poi) === fn) spotTests.delete(poi)
+    return true
+  }
 }
 
 // ---- the audit ------------------------------------------------------------------------------------------------

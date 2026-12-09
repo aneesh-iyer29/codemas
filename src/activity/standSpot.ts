@@ -40,8 +40,16 @@ export function registerSoftBlocker(test: (x: number, z: number) => boolean): ()
     softBlockers.delete(test)
   }
 }
+/** Whether a soft blocker covers (x, z). A test that throws is removed (logged once) and blocks nothing. */
 export function softBlocked(x: number, z: number): boolean {
-  for (const t of softBlockers) if (t(x, z)) return true
+  for (const t of softBlockers) {
+    try {
+      if (t(x, z)) return true
+    } catch (e) {
+      console.error('[codemas] a soft blocker threw, so it was removed', e)
+      softBlockers.delete(t)
+    }
+  }
   return false
 }
 

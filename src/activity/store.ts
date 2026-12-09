@@ -5,7 +5,9 @@
  */
 import { create, type StoreApi, type UseBoundStore } from 'zustand'
 import { featureOn } from '../features/flags'
-import { useGame } from '../lib/store'
+import { bindBeforeSignOut } from '../lib/backend'
+import { flushProgress } from '../lib/progress'
+import { isChunkError, noteNewVersion, useGame } from '../lib/store'
 import { activityDef, loadActivity } from './registry'
 import type { ActivityCtx, ActivityDef, ActivityId, ActivityModule, ExitReason, HudPatch, Interrupt } from './types'
 
@@ -122,7 +124,11 @@ export async function startActivity<P>(id: ActivityId, params: P): Promise<boole
     mod = m
   } catch (e) {
     console.warn(`[codemas] activity ${id} did not load`, e)
-    abandon(token, true)
+    // a chunk a deploy replaced: "A new version is ready" rather than "try again" (trying again can't help)
+    const chunk = isChunkError(e)
+    const current = pending?.token === token
+    abandon(token, !chunk)
+    if (chunk && current) noteNewVersion()
     return false
   } finally {
     clearTimeout(timer)
@@ -278,7 +284,46 @@ export function failActivity(token: number, what: string, e: unknown) {
   endActivity('error')
 }
 
+/**
+ * @internal registry.ts: a feature failed. Its running activity ends with 'error', and a start of one of its
+ * activities that is still loading is abandoned (silently: the registry shows the feature's one toast).
+ */
+export function abandonFeature(feature: string) {
+  if (running?.def.feature === feature) return endActivity('error')
+  if (pending && activityDef(pending.id)?.feature === feature) abandon(pending.token, false)
+  if (queuedEnter?.def.feature === feature) {
+    queuedEnter = null
+    const cur = useActivity.getState().current
+    if (cur?.phase === 'loading' && !running) useActivity.setState({ current: null, hud: {} })
+  }
+}
+
 // ---- forced exits ---------------------------------------------------------------------------------------------
+/**
+ * Before a sign-out reaches the backend, while the session still holds (backend.ts runs this for at most 3 s): the
+ * running activity ends with 'signout' and its exit lands (the next tick), then every unsent progress value goes out,
+ * so a feature's exit-time `saveProgress` and its debounced values are stored under the player who made them.
+ */
+bindBeforeSignOut(async () => {
+  if (running || pending || queuedEnter) endActivity('signout')
+  if (running) {
+    await new Promise<void>((resolve) => {
+      let off = () => {}
+      const done = () => {
+        clearTimeout(timer)
+        off()
+        resolve()
+      }
+      // a hidden tab draws no frames, so the exit may not land: go on after a second
+      const timer = setTimeout(done, 1000)
+      off = useActivity.subscribe((s) => {
+        if (!s.current) done()
+      })
+    })
+  }
+  await flushProgress()
+})
+
 const unsubGame = useGame.subscribe((s, p) => {
   if (s.mode !== p.mode) setInterrupt('map', s.mode === 'map')
   if (!!s.modal !== !!p.modal) setInterrupt('modal', !!s.modal)

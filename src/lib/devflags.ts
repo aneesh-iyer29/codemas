@@ -14,6 +14,12 @@
  *   ?wt=600             offset world time (worldTime.ts) by this many seconds; ?wt=2026-12-20T12:00Z starts it at
  *                       that instant when the page loads, and it runs on (trains depart, timers advance)
  *   &wtfreeze=1         hold world time still where ?wt= puts it (or at load time without it): stills at an exact instant
+ *   ?featfail=ski       the feature's World, Hud and activity chunks fail to load, as a broken import would (the
+ *                       feature's error path); `ski:chunk` fails them as a deploy that replaced the chunk would (the
+ *                       "new version" path). Comma-separate several
+ *   ?perf=1             log `PERF avg=… p95=…` (frame times, ms) 5 s after the world is ready
+ *   ?demo=0             preview production's local mode: no invented players, names or board rows (backend.ts);
+ *                       ?bots=0 keeps demo bots out (presence.ts)
  */
 // `?.`: Node (tests, sims) has no import.meta.env; Vite still replaces the whole expression with false in builds
 const q = import.meta.env?.DEV && typeof location !== 'undefined' ? new URLSearchParams(location.search) : null
@@ -45,6 +51,21 @@ export const WT: string | null = q?.get('wt') ?? null
 
 /** ?wtfreeze=1: world time held still where ?wt= puts it (worldTime.ts), for stills at an exact instant. */
 export const WT_FREEZE = q?.get('wtfreeze') === '1'
+
+/** ?featfail=key[:chunk],…: features whose chunks fail to load (registry.ts), with how. */
+export const FEATFAIL: ReadonlyMap<string, 'error' | 'chunk'> = new Map(
+  (q?.get('featfail') ?? '')
+    .split(',')
+    .map((s) => s.trim())
+    .filter(Boolean)
+    .map((s) => {
+      const [k, how] = s.split(':')
+      return [k, how === 'chunk' ? 'chunk' : 'error'] as const
+    }),
+)
+
+/** ?perf=1: frame-time stats in the console 5 s after ready (dev.ts). */
+export const PERF = q?.get('perf') === '1'
 
 declare const __CODEMAS_ROOT__: string
 declare const __CODEMAS_HEAD__: string
