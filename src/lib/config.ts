@@ -142,8 +142,9 @@ export const SHOW_OTHER_PLAYERS = false
  */
 export const PRESENCE_BUDGET = 350
 
-// Before Day 1 the spawn plaza is fenced in. The fence only blocks people when VITE_LOCK_SPAWN=1 is set in
-// production (leave it unset while testing), or add ?lock=1 to the URL to preview the locked gate.
+// The spawn plaza's fence always stops walkers (they can jump its rails) and its gate stands open. Before Day 1,
+// VITE_LOCK_SPAWN=1 in production (leave it unset while testing), or ?lock=1 in the URL to preview it, turns the fence
+// into a 5 m wall and shuts the gate.
 export const LAUNCH = releaseAt(1)
 export const LOCK_SPAWN =
   import.meta.env?.VITE_LOCK_SPAWN === '1' || (typeof location !== 'undefined' && new URLSearchParams(location.search).has('lock'))
