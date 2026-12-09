@@ -207,108 +207,105 @@ function build() {
   shapes.push(...L.outcropDrums)
   // the rest only where a player can reach: inside the play radius and out of the rail's keep-out
   const reachable = (x: number, z: number, r: number) => Math.hypot(x, z) < 594 && !railBlocked(x, z, r)
-  // lava and granite boulders from scale 1 (whichever side of the drawn split at 1.3); under half a metre they are
-  // steps. Balls kept to the drawn rock (it is rough and flattened: a ball inside the mesh would be small, and a drum
-  // sticks out), never out of the ground round it, scored against the rock along level rays from all round it
-  const ray = new THREE.Ray(), hit = new THREE.Vector3(), ta = new THREE.Vector3(), tb = new THREE.Vector3(), tc = new THREE.Vector3()
-  const rockBalls = (geo: THREE.BufferGeometry, it: Item) => {
-    const s = it.s ?? 1, sx = it.sx ?? s, sy = it.sy ?? s, sz = it.sz ?? s, W = Math.max(sx, sz)
-    if (s < 1 || !reachable(it.x, it.z, W)) return
-    const m = new THREE.Matrix4().compose(ta.set(it.x, it.y, it.z), new THREE.Quaternion().setFromEuler(new THREE.Euler(it.rx ?? 0, it.ry ?? 0, it.rz ?? 0)), tb.set(sx, sy, sz))
+  // lava and granite boulders that stand 0.8 m or more over the ground round them (either side of the drawn split at
+  // 1.3; lower ones are steps): boxes in the rock's own frame (turned and scaled with it), centred on it, in tiers
+  // topped 0.78 m (so the lowest can't be stepped onto), 1.35 m and 1.95 m over the highest ground at its foot and
+  // never within 0.1 of its height of its top. Each is the largest that keeps its sides within 0.35 m outside the
+  // rock's surface points showing between its foot and 0.35 m under its top (the rock is lumpy: kept strictly inside,
+  // a box would stand a metre in from most of its faces); the lowest tier of a rock 1.5 m or more across adds the
+  // widest along each axis. Only points on its surface are read (its corners, edge middles and face middles, gathered
+  // once per shape), so this costs next to nothing at mount.
+  const surfacePoints = new Map<THREE.BufferGeometry, Float32Array>()
+  const pointsOf = (geo: THREE.BufferGeometry) => {
+    let pts = surfacePoints.get(geo)
+    if (pts) return pts
     const pos = geo.attributes.position, idx = geo.index
     const n = idx ? idx.count : pos.count
-    const tri = new Float32Array(n * 3) // the triangles' corners in world space
-    let top = -Infinity
-    for (let i = 0; i < n; i++) {
-      ta.fromBufferAttribute(pos, idx ? idx.getX(i) : i).applyMatrix4(m)
-      tri[i * 3] = ta.x
-      tri[i * 3 + 1] = ta.y
-      tri[i * 3 + 2] = ta.z
-      top = Math.max(top, ta.y)
-    }
-    if (top - groundHeight(it.x, it.z) < 0.5) return
-    // the distance along a ray to the rock (Infinity if it misses), level ones tested only against triangles that
-    // span their height
-    const cast = (ox: number, oy: number, oz: number, dx: number, dy: number, dz: number) => {
-      ray.origin.set(ox, oy, oz)
-      ray.direction.set(dx, dy, dz)
-      let D = Infinity
-      for (let i = 0; i < n * 3; i += 9) {
-        if (dy === 0 && ((tri[i + 1] < oy && tri[i + 4] < oy && tri[i + 7] < oy) || (tri[i + 1] > oy && tri[i + 4] > oy && tri[i + 7] > oy))) continue
-        if (ray.intersectTriangle(ta.set(tri[i], tri[i + 1], tri[i + 2]), tb.set(tri[i + 3], tri[i + 4], tri[i + 5]), tc.set(tri[i + 6], tri[i + 7], tri[i + 8]), false, hit)) D = Math.min(D, hit.distanceTo(ray.origin))
-      }
-      return D
-    }
-    // level rays (origin, direction, distance to the rock): from 12 sides with five lateral offsets, 0.4, 1 and 1.6 m
-    // over the ground where they start and at the rock's edge, and from 16 sides at 0.4 and 1 m over the ground under
-    // points round its foot (a foot on a slope)
-    const T0 = 1.6 * W + 1
-    const R: number[] = []
-    for (let k = 0; k < 12; k++) {
-      const dx = Math.cos((k * Math.PI) / 6), dz = Math.sin((k * Math.PI) / 6)
-      for (const f of [-0.6, -0.3, 0, 0.3, 0.6]) {
-        const ox = it.x - dx * T0 - dz * f * W, oz = it.z - dz * T0 + dx * f * W
-        for (const gy of [groundHeight(ox, oz), groundHeight(it.x - dx * 1.2 * W - dz * f * W, it.z - dz * 1.2 * W + dx * f * W)]) for (const h of [0.4, 1, 1.6]) R.push(ox, gy + h, oz, dx, dz, cast(ox, gy + h, oz, dx, 0, dz))
+    pts = new Float32Array((n / 3) * 7 * 3)
+    const v = [new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3()]
+    for (let t = 0, o = 0; t < n; t += 3) {
+      for (let k = 0; k < 3; k++) v[k].fromBufferAttribute(pos, idx ? idx.getX(t + k) : t + k)
+      const [a, b, c] = v
+      for (const [p, q, r] of [[1, 0, 0], [0, 1, 0], [0, 0, 1], [0.5, 0.5, 0], [0, 0.5, 0.5], [0.5, 0, 0.5], [1 / 3, 1 / 3, 1 / 3]]) {
+        pts[o++] = a.x * p + b.x * q + c.x * r
+        pts[o++] = a.y * p + b.y * q + c.y * r
+        pts[o++] = a.z * p + b.z * q + c.z * r
       }
     }
-    for (let k = 0; k < 16; k++) {
-      const dx = Math.cos((k * Math.PI) / 8), dz = Math.sin((k * Math.PI) / 8)
-      for (const f of [0.6, 0.8, 1, 1.2, 1.4]) for (const h of [0.4, 1]) {
-        const y = groundHeight(it.x - dx * f * W, it.z - dz * f * W) + h
-        R.push(it.x - dx * T0, y, it.z - dz * T0, dx, dz, cast(it.x - dx * T0, y, it.z - dz * T0, dx, 0, dz))
-      }
-    }
-    // the ground round it, which no ball may come out of
+    surfacePoints.set(geo, pts)
+    return pts
+  }
+  const rockBoxes = (geo: THREE.BufferGeometry, it: Item) => {
+    const s = it.s ?? 1, sx = it.sx ?? s, sy = it.sy ?? s, sz = it.sz ?? s, W = Math.max(sx, sz)
+    if (!reachable(it.x, it.z, W)) return
+    const ry = it.ry ?? 0, c = Math.cos(ry), sn = Math.sin(ry)
+    // the ground under it, interpolated over a 3 by 3 grid of samples a width apart
     const G: number[] = []
-    for (const f of [1.3, 1.7]) for (let k = 0; k < 16; k++) {
-      const gx = it.x + f * W * Math.cos((k * Math.PI) / 8), gz = it.z + f * W * Math.sin((k * Math.PI) / 8)
-      G.push(gx, groundHeight(gx, gz) + 0.1, gz)
+    for (let i = -1; i <= 1; i++) for (let j = -1; j <= 1; j++) G.push(groundHeight(it.x + i * W, it.z + j * W))
+    const ground = (x: number, z: number) => {
+      const u = Math.min(1, Math.max(-1, (x - it.x) / W)) + 1, v = Math.min(1, Math.max(-1, (z - it.z) / W)) + 1
+      const i = Math.min(1, Math.floor(u)), j = Math.min(1, Math.floor(v)), fu = u - i, fv = v - j
+      const a = G[i * 3 + j], b = G[(i + 1) * 3 + j], c0 = G[i * 3 + j + 1], d = G[(i + 1) * 3 + j + 1]
+      return (a * (1 - fu) + b * fu) * (1 - fv) + (c0 * (1 - fu) + d * fu) * fv
     }
-    // what a ray scores with a ball first met at t: 1 if it meets ball and rock within 0.4 m of each other or misses
-    // both, 0 if it meets the rock 0.4 m before any ball, and no ball may be met 0.2 m before the rock or without it
-    const score = (D: number, t: number) => (t === Infinity ? (D === Infinity ? 1 : 0) : D === Infinity ? -1e4 : t - D > 0.4 ? 0 : t - D < -0.2 ? -1e4 : 1)
-    const nR = R.length / 6, cur = new Float64Array(nR).fill(Infinity), tNew = new Float64Array(nR)
-    // a ball on the axis and then, along a long axis (local x) of 2 m or more, one halfway to each end, each set by
-    // trial: the most it adds to the rays' score, its top 0.1 m under the drawn top above it and too steep at its foot
-    // to walk up on
-    const c = Math.cos(it.ry ?? 0), sn = Math.sin(it.ry ?? 0)
-    for (const e of [0, 0.5, -0.5]) {
-      if (e && sx < 2) continue
-      const bx = it.x + e * sx * c, bz = it.z - e * sx * sn
-      const S = top + 1 - cast(bx, top + 1, bz, 0, -1, 0), gb = groundHeight(bx, bz)
-      if (!(S - gb >= 0.5)) continue
-      let best: { kind: 'ball'; x: number; y: number; z: number; r: number } | null = null, gain = 0
-      for (let a = 0; a <= 24; a++) {
-        const yc = S - 0.1 - (a / 24) * 4 * W
-        for (let b = 1; b <= 24; b++) {
-          const r = (S - 0.1 - yc) * (b / 24)
-          if (gb - yc > 0.6 * r) continue
-          let out = false
-          for (let i = 0; i < G.length && !out; i += 3) out = (G[i] - bx) ** 2 + (G[i + 1] - yc) ** 2 + (G[i + 2] - bz) ** 2 < r * r
-          if (out) break
-          let g = 0
-          for (let i = 0, j = 0; j < nR; i += 6, j++) {
-            const ox = R[i] - bx, oy = R[i + 1] - yc, oz = R[i + 2] - bz, B = ox * R[i + 3] + oz * R[i + 4], q = ox * ox + oy * oy + oz * oz - r * r, disc = B * B - q
-            let t = disc < 0 ? Infinity : -B - Math.sqrt(disc)
-            if (t < 0) t = q < 0 ? 0 : Infinity
-            tNew[j] = t
-            if (t < cur[j]) g += score(R[i + 5], t) - score(R[i + 5], cur[j])
-          }
-          if (g > gain) (gain = g), (best = { kind: 'ball', x: bx, y: yc, z: bz, r })
-        }
+    // its surface points in its frame (scaled, not turned): |x|, world y, |z|, and how far they show over the ground
+    const pts = pointsOf(geo)
+    const V = new Float32Array((pts.length / 3) * 4)
+    let top = -Infinity, prot = -Infinity
+    for (let i = 0, o = 0; i < pts.length; i += 3, o += 4) {
+      const lx = pts[i] * sx, y = it.y + pts[i + 1] * sy, lz = pts[i + 2] * sz
+      const over = y - ground(it.x + lx * c + lz * sn, it.z - lx * sn + lz * c)
+      V[o] = Math.abs(lx)
+      V[o + 1] = y
+      V[o + 2] = Math.abs(lz)
+      V[o + 3] = over
+      top = Math.max(top, y)
+      prot = Math.max(prot, over)
+    }
+    if (prot < 0.8) return
+    // the centred rectangles whose sides stand at most 0.35 m out past the points showing between y0 and y1: for each
+    // half width along x, the half depth along z it leaves (a staircase), shrunk 4% and 3 cm
+    const rects = (y0: number, y1: number) => {
+      const P: [number, number][] = []
+      for (let o = 0; o < V.length; o += 4) if (V[o + 3] > 0.02 && V[o + 1] >= y0 && V[o + 1] <= y1) P.push([V[o] + 0.35, V[o + 2] + 0.35])
+      P.sort((a, b) => a[0] - b[0])
+      const out: [number, number][] = []
+      let hz = Infinity
+      for (const [ax, az] of P) {
+        if (hz < Infinity) out.push([ax * 0.96 - 0.03, hz * 0.96 - 0.03])
+        hz = Math.min(hz, az)
       }
-      if (!best || !reachable(best.x, best.z, best.r)) continue
-      shapes.push(best)
-      for (let i = 0, j = 0; j < nR; i += 6, j++) {
-        const ox = R[i] - best.x, oy = R[i + 1] - best.y, oz = R[i + 2] - best.z, B = ox * R[i + 3] + oz * R[i + 4], q = ox * ox + oy * oy + oz * oz - best.r * best.r, disc = B * B - q
-        let t = disc < 0 ? Infinity : -B - Math.sqrt(disc)
-        if (t < 0) t = q < 0 ? 0 : Infinity
-        cur[j] = Math.min(cur[j], t)
+      return out.filter(([a, b]) => a > 0.15 && b > 0.15)
+    }
+    const box = ([hx, hz]: [number, number], y0: number, y1: number): Shape => ({ kind: 'box', x: it.x, y: (y0 + y1) / 2, z: it.z, hx, hy: (y1 - y0) / 2, hz, ry })
+    let gHi = -Infinity, gLo = Infinity
+    for (let k = 0; k < 8; k++) {
+      const g = ground(it.x + Math.cos((k * Math.PI) / 4) * 0.8 * W, it.z + Math.sin((k * Math.PI) / 4) * 0.8 * W)
+      gHi = Math.max(gHi, g)
+      gLo = Math.min(gLo, g)
+    }
+    const cap = top - 0.1 * sy
+    let y0 = gLo - 0.5
+    for (const [k, rise] of [0.78, 1.35, 1.95].entries()) {
+      const t = Math.min(gHi + rise, cap)
+      if (k && t - y0 < 0.4) break
+      const R = rects(k ? y0 : -Infinity, t - 0.35)
+      if (!R.length) break
+      const a = R.reduce((b, r) => (r[0] * r[1] > b[0] * b[1] ? r : b))
+      shapes.push(box(a, y0, t))
+      if (k === 0 && W >= 1.5) {
+        // the widest along each axis that is at least 40% as deep as the largest
+        const wx = R.filter((r) => r[1] >= 0.4 * a[1]).reduce((b, r) => (r[0] > b[0] ? r : b), a)
+        const wz = R.filter((r) => r[0] >= 0.4 * a[0]).reduce((b, r) => (r[1] > b[1] ? r : b), a)
+        if (wx[0] > a[0] + 0.25) shapes.push(box(wx, y0, t))
+        if (wz[1] > a[1] + 0.25) shapes.push(box(wz, y0, t))
       }
+      if (t >= cap) break
+      y0 = t - 0.1
     }
   }
-  for (const r of L.lava) rockBalls(lavaGeo(), r)
-  for (const g of L.granite) rockBalls(graniteGeo(), g)
+  for (const r of L.lava) rockBoxes(lavaGeo(), r)
+  for (const g of L.granite) rockBoxes(graniteGeo(), g)
   // obsidian clusters whose tallest shard stands 0.8 m or more (1.17 s): a ball in the middle shard, the biggest
   // that keeps inside it (it leans, so no post fits); the jizo and the cairns from scale 1: the widest posts on their
   // axes that keep inside them, to 0.86 s (the hat) and to 0.45 s (the fourth stone of the stack)
