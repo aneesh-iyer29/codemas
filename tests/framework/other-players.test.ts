@@ -2,12 +2,14 @@
  * Seeing other players is switched by one setting, SHOW_OTHER_PLAYERS in src/lib/config.ts. These checks keep it the
  * only way in: only Players.tsx joins the world, its Multiplayer mounts only behind the setting, and demo players
  * need the setting too. They pin where the switch sits, not which way it is set. Scans every source file under src/.
+ * The last check ties the privacy policy to the setting: it describes live sharing exactly while the setting is on.
  */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
 import { join, relative } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { SHOW_OTHER_PLAYERS } from '../../src/lib/config.ts'
 
 const ROOT = fileURLToPath(new URL('../../', import.meta.url))
 
@@ -59,4 +61,15 @@ test('demo players need SHOW_OTHER_PLAYERS too', () => {
   assert.ok(start >= 0, 'injectRemote is gone, so this check is out of date')
   const body = src.slice(start, src.indexOf('\n}', start))
   assert.match(body, /if \(!SHOW_OTHER_PLAYERS \|\| !demoPlayers\(\)\) return/)
+})
+
+test('the privacy policy describes live sharing exactly while other players are on', () => {
+  const policy = readFileSync(join(ROOT, 'public', 'privacy.html'), 'utf8')
+  assert.equal(
+    /<h3>Other signed-in players<\/h3>/.test(policy),
+    SHOW_OTHER_PLAYERS,
+    SHOW_OTHER_PLAYERS
+      ? 'other players are on: put back the privacy policy\'s "Other signed-in players" section'
+      : 'other players are off, but the privacy policy still describes live sharing',
+  )
 })

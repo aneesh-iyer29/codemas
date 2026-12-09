@@ -125,8 +125,11 @@ export const REFERENCE_PDF = '/codebusters-reference.pdf'
 /**
  * Master switch for seeing other players in the world: off for everyone while this is false. Off, nobody joins the
  * Supabase `world` channel (so no Realtime socket opens), nothing about you is sent, nobody else is drawn and the Menu
- * has no Online row. The leaderboard and the board in the world are separate and stay. Flip it to true to bring it
- * back, after checking it with two accounts in two browsers.
+ * has no Online row. The leaderboard and the board in the world are separate and stay.
+ * To bring it back: flip this to true, check it with two accounts in two browsers, and in the same deploy put back the
+ * copy that came out with it, from the commits "Drop live player sharing from the privacy policy" (the "Other
+ * signed-in players" section and the lines that went with it; then update the policy's date) and "Stop promising
+ * other players in the about line, intro and username hint". tests/framework/other-players.test.ts checks the policy.
  */
 export const SHOW_OTHER_PLAYERS = false
 

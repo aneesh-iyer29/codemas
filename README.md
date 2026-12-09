@@ -156,7 +156,8 @@ Checked as you type with the `obscenity` library, and enforced in the database b
 Switched off: players don't see each other in the world (`SHOW_OTHER_PLAYERS` in `src/lib/config.ts`). The code
 stays. Switched on, players see each other over a private Supabase Realtime channel (`world`), at most 5 position
 updates a second while moving and a heartbeat every 2 s, slowed down to keep the whole project under
-`PRESENCE_BUDGET`. Before switching it back on, check it with two accounts in two browsers.
+`PRESENCE_BUDGET`. To switch it back on, follow the note at `SHOW_OTHER_PLAYERS`: check it with two accounts in
+two browsers, and put back the privacy policy's live-sharing section and the other copy that came out with it.
 
 ## Deploy
 
