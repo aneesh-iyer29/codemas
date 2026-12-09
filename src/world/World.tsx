@@ -26,7 +26,7 @@ import { Spawn } from './Spawn'
 import { HiddenGifts } from './HiddenGifts'
 import { ChristmasTree } from './Tree'
 import { Details } from './Details'
-import { Sectors } from './sectors'
+import { loadSectors, Sectors } from './sectors'
 import { Center } from './Center'
 import { Safe } from './Safe'
 import { GradeEffect } from './GradeEffect'
@@ -332,6 +332,8 @@ const REMEMBER_AFTER_MS = 20_000
 const monitorBounds = (refreshRate: number): [number, number] => (refreshRate > 100 ? [55, Infinity] : [45, Infinity])
 
 export function World() {
+  // every sector's chunk at once, before the scene first renders (sectors/index.tsx)
+  loadSectors()
   useEffect(() => startWorldClock(backend.mode === 'supabase' ? () => backend.serverTime() : undefined), [])
   const lowAtLoad = loadQuality() === 'low'
   const [tier, setTier] = useState<Quality>(quality)
