@@ -325,7 +325,7 @@ function build() {
   const caps: Item[] = []
   /** One collider per causeway pillar: x, z, radius, ground, top. */
   const outcropShapes: { x: number; z: number; r: number; y0: number; y1: number }[] = []
-  /** The outcrops' colliders: a drum in each column of 0.8 m or more. */
+  /** The outcrops' colliders: boxes along runs of columns of 0.8 m or more, drums in the lone ones and the shafts. */
   const outcropDrums: Shape[] = []
   {
     // causeway: a hex grid over the biome's dome; each column's top is the ground quantised to 0.3 m steps,
@@ -421,14 +421,48 @@ function build() {
           basalt.push({ x, y: g - 0.8, z, sx: Rc, sz: Rc, sy: h + 0.8, ry: 0.2, color: r2() < 0.5 ? '#e8eaee' : '#c9ccd4' })
           if (h < 0.55 && r2() < 0.3) caps.push({ x, y: g + h, z, sx: Rc, sz: Rc, ry: 0.2 })
           cells.set(key(i, j), { x, z, g, top: g + h, tall: h >= 0.8 })
-          // its collider, from the 1.05 m tier up (the lower ones are steps): a drum inside the hexagon (0.9 of its
-          // inner radius) up to its top. One per column, as neighbouring tops differ by half a metre at the median and
-          // by up to 2 m: a box over several would stand under most of them or over some.
-          if (h >= 0.8 && Math.hypot(x, z) < 594 && !railBlocked(x, z, 0.66)) outcropDrums.push({ kind: 'cyl', x, y: g + (h - 0.8) / 2, z, r: 0.66, hh: (h + 0.8) / 2 })
         }
-      // shafts: holes and low columns walled in by drums more than 2.2 m over their ground all round would trap a
+      // the colliders of the columns from the 1.05 m tier up (the lower ones are steps): boxes along the longest runs
+      // of neighbours first, in the grid's three directions, whose tops lie within three tiers (1.06 m) of each other,
+      // each topped at its lowest column, 0.5 m to either side of the line of centres and 0.48 m past its end columns'
+      // (inside the hexagons but for the notches between them); a column with no such neighbour left gets a drum
+      // inside its hexagon (0.9 of its inner radius). A drum per column would take three times as many (neighbouring
+      // tops differ by half a metre at the median), past the sector's collider budget; this way no column stands more
+      // than 1.06 m over its collider, but about one in three stands more than 0.5 m over it.
+      const ctop = new Map<number, number>() // each such column's collider top, for the shafts below
+      const left = new Set([...cells].filter(([, c]) => c && c.tall && Math.hypot(c.x, c.z) < 594 && !railBlocked(c.x, c.z, 0.66)).map(([k]) => k))
+      const next = (k: number, d: number) => {
+        const i = Math.floor(k / 32) - 10, j = (k % 32) - 10, odd = j % 2 !== 0
+        return d === 0 ? key(i + 1, j) : d === 1 ? key(odd ? i + 1 : i, j + 1) : key(odd ? i : i - 1, j + 1)
+      }
+      while (left.size) {
+        let run: number[] = []
+        for (const k0 of left)
+          for (let d = 0; d < 3; d++) {
+            const r = [k0]
+            let lo = cells.get(k0)!.top, hi = lo
+            for (let k = next(k0, d); left.has(k); k = next(k, d)) {
+              const t = cells.get(k)!.top
+              if (Math.max(hi, t) - Math.min(lo, t) > 1.06) break
+              lo = Math.min(lo, t)
+              hi = Math.max(hi, t)
+              r.push(k)
+            }
+            if (r.length > run.length) run = r
+          }
+        const cs = run.map((k) => cells.get(k)!), a = cs[0], b = cs[cs.length - 1]
+        let top = Infinity, g = Infinity
+        for (const c of cs) (top = Math.min(top, c.top)), (g = Math.min(g, c.g))
+        for (const k of run) left.delete(k), ctop.set(k, top)
+        if (cs.length === 1) outcropDrums.push({ kind: 'cyl', x: a.x, y: (g - 0.8 + top) / 2, z: a.z, r: 0.66, hh: (top - g + 0.8) / 2 })
+        else {
+          const len = Math.hypot(b.x - a.x, b.z - a.z)
+          outcropDrums.push({ kind: 'box', x: (a.x + b.x) / 2, y: (g - 0.8 + top) / 2, z: (a.z + b.z) / 2, hx: len / 2 + 0.48, hy: (top - g + 0.8) / 2, hz: 0.5, ry: Math.atan2(-(b.z - a.z), b.x - a.x) })
+        }
+      }
+      // shafts: holes and low columns walled in by colliders more than 2.2 m over their ground all round would trap a
       // player who dropped in (a jump, 1.56 m, and a step, 0.7 m, clear about that), so a drum fills each to a tier
-      // under its lowest wall
+      // under its lowest wall (a tall neighbour left without a collider leaves it open)
       const seen = new Set<number>()
       for (const [k0, c0] of cells) {
         if (!c0 || c0.tall || seen.has(k0)) continue
@@ -440,8 +474,9 @@ function build() {
           const odd = j % 2 !== 0
           for (const [di, dj] of [[-1, 0], [1, 0], [odd ? 0 : -1, -1], [odd ? 1 : 0, -1], [odd ? 0 : -1, 1], [odd ? 1 : 0, 1]]) {
             const k = key(i + di, j + dj), nc = cells.get(k)
-            if (!nc) open = true
-            else if (nc.tall) (exit = Math.min(exit, nc.top - c.g)), (wall = Math.min(wall, nc.top))
+            const t = ctop.get(k)
+            if (!nc || (nc.tall && t === undefined)) open = true
+            else if (t !== undefined) (exit = Math.min(exit, t - c.g)), (wall = Math.min(wall, t))
             else if (!seen.has(k)) seen.add(k), shaft.push(k)
           }
         }
