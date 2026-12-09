@@ -314,14 +314,12 @@ function roughCyl(rt: number, rb: number, h: number, rings: number, seed: number
 }
 
 /**
- * A weathered granite needle, unit size (base radius ~1, height 1): one tall column that tapers and leans as it
- * rises, fluted by vertical joints and pinched by erosion bands, with a couple of snowy ledges. `kind`: 'point'
- * ends in a jagged tip, 'broken' is snapped off on a slant at 0.95 of its height (a perch for the eagle's nest),
- * 'chunky' is a thick blocky tower. Scale it per instance (about w × h × w).
+ * A spire's column (see spire), unit size: the fluted, eroded, leaning 20-sided cylinder of 16 rings the prop is built
+ * round, welded and indexed, and what the prop's ledges and tip go on with (its random stream and its shape).
+ * The layout fits the spire's colliders inside it.
  */
-export function spire(seed: number, kind: 'point' | 'broken' | 'chunky' = 'point') {
+export function spireColumn(seed: number, kind: 'point' | 'broken' | 'chunky' = 'point') {
   const r = rand(seed)
-  const a = new Asm()
   const seg = 20, rings = 16
   const base = new THREE.CylinderGeometry(1, 1, 1, seg, rings)
   base.deleteAttribute('normal')
@@ -357,6 +355,18 @@ export function spire(seed: number, kind: 'point' | 'broken' | 'chunky' = 'point
   }
   // no smoothed normals: Asm.add facets it
   g.deleteAttribute('normal')
+  return { g, r, topR, bow, H, leanX, leanZ }
+}
+
+/**
+ * A weathered granite needle, unit size (base radius ~1, height 1): one tall column that tapers and leans as it
+ * rises, fluted by vertical joints and pinched by erosion bands, with a couple of snowy ledges. `kind`: 'point'
+ * ends in a jagged tip, 'broken' is snapped off on a slant at 0.95 of its height (a perch for the eagle's nest),
+ * 'chunky' is a thick blocky tower. Scale it per instance (about w × h × w).
+ */
+export function spire(seed: number, kind: 'point' | 'broken' | 'chunky' = 'point') {
+  const { g, r, topR, bow, H, leanX, leanZ } = spireColumn(seed, kind)
+  const a = new Asm()
   const lo = C('#5d514b'), mid = C('#9c877b'), hi = C('#bea795'), band = C('#7c6a61')
   const col: ColorFn = (q, n, out) => {
     mixInto(out, lo, mid, q.y * 2.6)

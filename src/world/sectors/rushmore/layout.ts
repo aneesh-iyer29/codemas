@@ -19,7 +19,7 @@ import { noise, ridged, smoothstep } from '../biomes/util'
 import { Asm } from './asm'
 import type { LShape } from './landmarks'
 import { inPoi } from './poi'
-import { spire as spireProp } from './props'
+import { spireColumn } from './props'
 import { railBlocked } from '../../rail/route'
 import { meshY } from '../castle/util'
 
@@ -153,9 +153,11 @@ const it = (x: number, z: number, s: number, ry: number, sink = 0.1, extra: Part
  * The column of each spire prop (props.spire; kind 0 'point', 1 'broken', 2 'chunky'), to fit colliders inside it:
  * the heights of its rings (unit) and its triangles (unit x y z per corner) between each ring and the next. The
  * column is the prop's first part, a 20-sided, 16-ring cylinder (680 triangles); the snowy ledges and tip follow it.
+ * It is built alone (not the whole prop) and placed as the prop's assembler places it: unindexed, through an
+ * identity transform (which turns a -0 into 0), so its corners are the prop's to the bit.
  */
 const SPIRE_FEET = ([[21, 'point'], [22, 'broken'], [19, 'chunky']] as const).map(([seed, kind]) => {
-  const p = spireProp(seed, kind).prop.solid!.attributes.position
+  const p = spireColumn(seed, kind).g.toNonIndexed().applyMatrix4(new THREE.Matrix4()).attributes.position
   const n = Math.min(p.count, 680 * 3)
   const rings = [...new Set(Array.from({ length: n }, (_, i) => +p.getY(i).toFixed(4)))].sort((a, b) => a - b)
   const tris: number[][] = rings.map(() => [])
