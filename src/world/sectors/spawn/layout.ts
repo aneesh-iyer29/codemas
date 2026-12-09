@@ -11,6 +11,7 @@
 import * as THREE from 'three'
 import { railBlocked, trackCoords } from '../../rail/route'
 import { groundHeight, rng } from '../../shape'
+import { meshHeight } from '../bakery/ribbon'
 import type { Item, Shape } from '../scatter'
 import {
   BACK_HOUSES,
@@ -1964,13 +1965,17 @@ export function buildLayout(): Layout {
   }
 
   // =========================================================================================================
-  // COLLIDERS for whatever stands taller than a knee and hasn't got one yet, nearest the lanes first, as far as the
-  // sector's budget goes (the slalom pennants on the hill and the fliers stay ghosts)
+  // COLLIDERS for whatever stands 0.8 m or taller and hasn't got one yet, as far as the sector's budget goes: first
+  // everything from 1.25 m up, then the clutter below it (benches, hay bales, barrels, crates, carts, small snowmen),
+  // each nearest the lanes first. The hedges and pickets have theirs above; the bushes, candy canes, lanterns, ground
+  // lights, gumdrops, sleds, gift piles, the slalom pennants on the hill and the fliers stay ghosts, and so do the
+  // Advent wreath and the chopping blocks (their bulk is under 0.7 m: only the candles and the axe reach higher),
+  // anything toppled over, and anything in the rail's way.
 
   {
     // (the budget counts every shape: 446, plus the 79 the gates, porches and field runs and the 277 the hedges and
-    // picket fences above added)
-    const CAP = 802
+    // picket fences above added, and 306 here past the 61 it used to reach: 89 more from 1.25 m up, 217 below)
+    const CAP = 1108
     const covered = (x: number, z: number, rad: number) => {
       for (const s of shapes) {
         if (s.kind !== 'box') {
@@ -1983,34 +1988,79 @@ export function buildLayout(): Layout {
       return false
     }
     const TRUNK: Partial<Record<Fam, number>> = { 'snow-firs': 0.35, firs: 0.4, 'farm-firs': 0.3, birches: 0.2, 'small-trees': 0.3 }
-    const cand: [number, Fam, Item][] = []
+    // figures whose arms or sweet reach well out past a round body or a stick get a cylinder round that alone (its
+    // radius at scale 1: the snowmen's bottom ball and the scarecrow's coat a little inside the drawn ones)
+    const BODY: Partial<Record<Fam, number>> = {
+      'snowmen-big': 0.48, 'snowmen-mid': 0.41, 'snowmen-small': 0.24,
+      scarecrows: 0.2, lollipops: 0.05, 'lollipops-b': 0.05,
+    }
+    // and the square ones a box, not the round cylinder the rest get when they're about as deep as they're wide
+    const BOXY = new Set<Fam>(['hay-bales', 'crates', 'gingerbread'])
+    const GHOSTS = new Set<Fam>([
+      'pennants', 'hedges', 'pickets', 'holly-bushes', 'red-bushes', 'candy-canes', 'snow-lanterns', 'ground-lights',
+      'gumdrops', 'sleds', 'gift-piles', 'advent-wreaths', 'chopping-blocks',
+    ])
+    // (how far up an item's own up stays: the y of its rotated up axis in three.js's XYZ order; toppled props lie flat)
+    const upright = (it: Item) => {
+      const rx = it.rx ?? 0, ry = it.ry ?? 0, rz = it.rz ?? 0
+      return Math.cos(rx) * Math.cos(rz) - Math.sin(rx) * Math.sin(rz) * Math.sin(ry) > 0.95
+    }
+    const cand: [number, number, Fam, Item][] = []
     for (const [f, list] of Object.entries(items) as [Fam, Item[]][]) {
-      if (f.startsWith('air') || f === 'pennants') continue
+      if (f.startsWith('air') || GHOSTS.has(f)) continue
       const top = famBox(f).max.y
       for (const it of list) {
-        const u = it.z, v = -it.x
-        if (top * (it.sy ?? it.s ?? 1) < 1.25 || Math.hypot(u, v) > 556 || inPlaza(u, v) || onLane(u, v) || covered(it.x, it.z, 0.3)) continue
-        cand.push([nearLane(u, v)[1], f, it])
+        // (clutter at a lane's edge or backed against a fence still gets one: it is skipped only well into a lane, or
+        // where a collider already stands under it)
+        const u = it.z, v = -it.x, h = top * (it.sy ?? it.s ?? 1), low = h < 1.25
+        if (h < 0.8 || (!TRUNK[f] && !upright(it)) || Math.hypot(u, v) > 556 || inPlaza(u, v)) continue
+        if (onLane(u, v, low ? -0.5 : 0) || covered(it.x, it.z, low ? 0 : 0.3)) continue
+        cand.push([low ? 1 : 0, nearLane(u, v)[1], f, it])
       }
     }
-    cand.sort((a, b) => a[0] - b[0])
-    for (const [, f, it] of cand) {
+    cand.sort((a, b) => a[0] - b[0] || a[1] - b[1])
+    // (a collider stands from the item's base to its drawn top, or higher where the ground round it rises: 0.84 m over
+    // the highest ground a walker could stand on against it, as the fences do, so that low clutter on a slope can't be
+    // stepped onto from its uphill side; the walker stands on the drawn ground's 4 m triangles, which ride over the
+    // true ground's hollows, so that counts the mesh's height too; never more than 0.3 m over the drawn top)
+    const topOver = (y0: number, h: number, x: number, z: number, hx: number, hz: number, ry: number) => {
+      const c = Math.cos(ry), sn = Math.sin(ry)
+      let g = -Infinity
+      for (const a of [-1, 0, 1])
+        for (const b of [-1, 0, 1]) {
+          const lx = a * (hx + 0.38), lz = b * (hz + 0.38), px = x + lx * c + lz * sn, pz = z - lx * sn + lz * c
+          g = Math.max(g, groundHeight(px, pz), meshHeight(px, pz))
+        }
+      return Math.max(y0 + h, Math.min(g + 0.84, y0 + h + 0.3))
+    }
+    for (const [, , f, it] of cand) {
       if (shapes.length >= CAP) break
       if (covered(it.x, it.z, 0.1)) continue
       const bb = famBox(f)
       const sx = it.sx ?? it.s ?? 1, sy = it.sy ?? it.s ?? 1, sz = it.sz ?? it.s ?? 1
       const hh = Math.min(bb.max.y * sy, 2.4) / 2
-      const tr = TRUNK[f]
+      const tr = TRUNK[f], body = BODY[f]
       if (tr) {
-        shapes.push({ kind: 'cyl', x: it.x, y: it.y + hh, z: it.z, r: tr * (it.s ?? 1) + 0.08, hh })
+        const r = tr * (it.s ?? 1) + 0.08
+        if (!nearRail(it.x, it.z, r)) shapes.push({ kind: 'cyl', x: it.x, y: it.y + hh, z: it.z, r, hh })
+        continue
+      }
+      if (body) {
+        const r = body * (it.s ?? 1), h = (topOver(it.y, 2 * hh, it.x, it.z, r, r, 0) - it.y) / 2
+        if (!nearRail(it.x, it.z, r)) shapes.push({ kind: 'cyl', x: it.x, y: it.y + h, z: it.z, r, hh: h })
         continue
       }
       const hx = Math.max(0.12, ((bb.max.x - bb.min.x) / 2) * sx * 0.85), hz = Math.max(0.12, ((bb.max.z - bb.min.z) / 2) * sz * 0.85)
       const cx = ((bb.max.x + bb.min.x) / 2) * sx, cz = ((bb.max.z + bb.min.z) / 2) * sz
       const ry = it.ry ?? 0, c = Math.cos(ry), sn = Math.sin(ry)
       const x = it.x + cx * c + cz * sn, z = it.z - cx * sn + cz * c
-      if (Math.max(hx, hz) < 1.5 * Math.min(hx, hz)) shapes.push({ kind: 'cyl', x, y: it.y + hh, z, r: Math.max(hx, hz), hh })
-      else shapes.push({ kind: 'box', x, y: it.y + hh, z, hx, hy: hh, hz, ry })
+      if (!BOXY.has(f) && Math.max(hx, hz) < 1.5 * Math.min(hx, hz)) {
+        const r = Math.max(hx, hz), h = (topOver(it.y, 2 * hh, x, z, r, r, 0) - it.y) / 2
+        if (!nearRail(x, z, r)) shapes.push({ kind: 'cyl', x, y: it.y + h, z, r, hh: h })
+      } else if (!nearRail(x, z, Math.hypot(hx, hz))) {
+        const h = (topOver(it.y, 2 * hh, x, z, hx, hz, ry) - it.y) / 2
+        shapes.push({ kind: 'box', x, y: it.y + h, z, hx, hy: h, hz, ry })
+      }
     }
   }
 
