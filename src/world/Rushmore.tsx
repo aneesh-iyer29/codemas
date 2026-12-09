@@ -201,10 +201,11 @@ function Shelf({ name, geometry, items }: { name: string; geometry: THREE.Buffer
   return <instancedMesh ref={ref} name={name} args={[geometry, propMaterial(), items.length]} castShadow receiveShadow />
 }
 
-/** A monument collider as collider props: a box's rotation is the Euler [rx, ry, 0] (order XYZ). */
+/** A monument collider as collider props: a box's rotation is the Euler [rx, ry, 0] (order XYZ); a mesh is a trimesh in the monument's frame, with its flags. */
 function colDef(c: MCol): ColliderDef {
   if (c.kind === 'box') return { shape: 'cuboid', args: [c.hx, c.hy, c.hz], position: [c.x, c.y, c.z], rotation: [c.rx ?? 0, c.ry ?? 0, 0] }
-  return { shape: 'cylinder', args: [c.hh, c.r], position: [c.x, c.y, c.z] }
+  if (c.kind === 'cyl') return { shape: 'cylinder', args: [c.hh, c.r], position: [c.x, c.y, c.z] }
+  return { shape: 'trimesh', args: [c.vertices, c.indices, c.flags] }
 }
 
 function Lettering({ position, yaw = 0, tilt = 0, children }: { position: [number, number, number]; yaw?: number; tilt?: number; children: ReactNode }) {

@@ -15,7 +15,17 @@ import * as P from './props'
 import { SITE_PINES, SITE_STONES } from './poi'
 
 export type Frame = { x: number; y: number; z: number; yaw: number }
-export type MCol = { kind: 'box'; x: number; y: number; z: number; hx: number; hy: number; hz: number; rx?: number; ry?: number } | { kind: 'cyl'; x: number; y: number; z: number; r: number; hh: number }
+export type MCol =
+  | { kind: 'box'; x: number; y: number; z: number; hx: number; hy: number; hz: number; rx?: number; ry?: number }
+  | { kind: 'cyl'; x: number; y: number; z: number; r: number; hh: number }
+  /** a trimesh in the monument's frame, with Rapier trimesh flags */
+  | { kind: 'mesh'; vertices: Float32Array; indices: Uint32Array; flags: number }
+
+/**
+ * Rapier's FIX_INTERNAL_EDGES (with MERGE_DUPLICATE_VERTICES): no bumps where a walker crosses from one triangle to
+ * the next, and the faces collide one-sided, from the side their winding faces.
+ */
+const TRIMESH_FIX_INTERNAL_EDGES = 144
 
 const sstep = (a: number, b: number, x: number) => {
   const t = Math.min(1, Math.max(0, (x - a) / (b - a)))
@@ -165,6 +175,65 @@ let _shelfGeos: { pine: THREE.BufferGeometry; juniper: THREE.BufferGeometry; roc
 /** The props the shelves are dressed with (one geometry each, instanced). */
 export const shelfGeometries = () => (_shelfGeos ??= { pine: P.ponderosa(777).prop.solid!, juniper: P.juniper(778).prop.solid!, rock: P.boulder(779).prop.solid! })
 
+/**
+ * The scree fan's colliders, from the drawn fan (a 50 × 12 m box on a 25 × 9 grid, its top displaced, set at
+ * (−1, 0, 6.2)). Feet stand on the drawn top itself: a trimesh of the fan's top face. Under it a core of boxes fills
+ * the fan, each on whole cells of the grid with its top 5 cm under the lowest vertex it covers (the top is flat
+ * between vertices, so no box is ever above it) and close enough under it that no hollow a player fits in opens
+ * beneath. Behind the crest a filler closes the gap between the fan and the cliff up to the crest: without it a
+ * player walking up the fan dropped into that gap and couldn't jump out.
+ */
+function fanColliders(fan: THREE.BufferGeometry, cols: MCol[]) {
+  const top = fan.groups.find((g) => g.materialIndex === 2)! // BoxGeometry's +y face
+  const index = fan.index!.array, fp = fan.attributes.position
+  const verts: number[] = [], tris: number[] = [], at = new Map<number, number>()
+  const H = Array.from({ length: 10 }, () => new Array<number>(26).fill(0)) // top height at grid vertex [row z][column x]
+  for (let k = top.start; k < top.start + top.count; k++) {
+    const v = index[k]
+    let j = at.get(v)
+    if (j === undefined) {
+      at.set(v, (j = verts.length / 3))
+      verts.push(fp.getX(v) - 1, fp.getY(v), fp.getZ(v) + 6.2)
+      H[Math.round(((fp.getZ(v) + 6) * 9) / 12)][Math.round((fp.getX(v) + 25) / 2)] = fp.getY(v)
+    }
+    tris.push(j)
+  }
+  cols.push({ kind: 'mesh', vertices: new Float32Array(verts), indices: new Uint32Array(tris), flags: TRIMESH_FIX_INTERNAL_EDGES })
+  const gx = (i: number) => -26 + 2 * i, gz = (j: number) => 0.2 + (12 / 9) * j
+  /**
+   * Boxes from z0 to z1 under grid rows j0..j1: a column of cells whose lowest and highest vertices pass `keep` gets
+   * one, its top 5 cm under the lowest vertex, and neighbours whose tops lie within 0.35 m of each other share a box.
+   */
+  const boxes = (j0: number, j1: number, z0: number, z1: number, keep: (lo: number, hi: number) => boolean) => {
+    const runs: { i0: number; i1: number; lo: number; hi: number }[] = []
+    let open = false
+    for (let i = 0; i < 25; i++) {
+      let lo = Infinity, hi = -Infinity
+      for (let j = j0; j <= j1; j++) {
+        for (const c of [i, i + 1]) {
+          lo = Math.min(lo, H[j][c])
+          hi = Math.max(hi, H[j][c])
+        }
+      }
+      const t = lo - 0.05, run = runs[runs.length - 1]
+      if (!keep(lo, hi)) open = false
+      else if (open && Math.max(run.hi, t) - Math.min(run.lo, t) <= 0.35) {
+        run.i1 = i + 1
+        run.lo = Math.min(run.lo, t)
+        run.hi = Math.max(run.hi, t)
+      } else {
+        runs.push({ i0: i, i1: i + 1, lo: t, hi: t })
+        open = true
+      }
+    }
+    for (const r of runs) cols.push({ kind: 'box', x: (gx(r.i0) + gx(r.i1)) / 2, y: r.lo / 2, z: (z0 + z1) / 2, hx: (gx(r.i1) - gx(r.i0)) / 2, hy: r.lo / 2, hz: (z1 - z0) / 2 })
+  }
+  // the core wherever the top rises 1.9 m (1.4 m over the ground: lower, no player fits under it anyway)
+  for (const [j0, j1] of [[0, 1], [1, 2], [2, 3], [3, 4], [4, 6]]) boxes(j0, j1, gz(j0), gz(j1), (_lo, hi) => hi >= 1.9)
+  // the filler behind the crest, back into the cliff's collider, wherever the crest is more than a step up from the ground
+  boxes(0, 0, -1.6, gz(0), (lo) => lo >= 1.2)
+}
+
 export function buildMonument(f: Frame): Monument {
   const cos = Math.cos(f.yaw), sin = Math.sin(f.yaw)
   const gy = (lx: number, lz: number) => groundHeight(f.x + lx * cos + lz * sin, f.z - lx * sin + lz * cos) - f.y
@@ -250,12 +319,9 @@ export function buildMonument(f: Frame): Monument {
     fan.computeVertexNormals()
   }
   a.add(fan, graniteFn(9, 0.25), { pos: [-1, 0, 6.2] })
-  // its collider: a tilted slab whose top is the walking surface, 3 m thick so no hollow opens under its crest, and
-  // behind the crest a wall up to the panel's collider, where the drawn scree meets the cliff (without it a player
-  // walking up the fan dropped into the gap in front of the cliff's collider, inside the rock, and couldn't jump out).
-  // The wall stands out further where the cliff's lumps bulge at eye height, so the camera never ends up in them
-  const fanTilt = 0.265
-  cols.push({ kind: 'box', x: -1, y: 1.62 - Math.cos(fanTilt), z: 6.2 - Math.sin(fanTilt), hx: 20, hy: 1.5, hz: 6.2, rx: fanTilt })
+  fanColliders(fan, cols)
+  // behind the crest a wall up to the panel's collider, where the drawn scree meets the cliff. The wall stands out
+  // further where the cliff's lumps bulge at eye height, so the camera never ends up in them
   for (const [x0, x1, front] of [[-21, 19, 0.65], [-21, -19.25, 1.85], [-7.25, -2.25, 1.4]]) {
     cols.push({ kind: 'box', x: (x0 + x1) / 2, y: 3.6, z: (front - 1.2) / 2, hx: (x1 - x0) / 2, hy: 3.6, hz: (front + 1.2) / 2 })
   }
