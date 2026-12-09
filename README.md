@@ -75,7 +75,9 @@ painted on canvases at startup (`src/world/textures.ts`), and all sound is synth
 A rehearsal site can run the whole calendar early: set `VITE_SCHEDULE_SHIFT_DAYS` (the beta uses `-8`) on that site's
 Vercel project only, and move its test database's `questions.release_at` by the same number of days. The client's
 countdowns follow the variable; every server gate follows `release_at`, so the two must agree. Never set it on the
-public site or copy a shifted `release_at` into the production project.
+public site or copy a shifted `release_at` into the production project. Point the test project's site URL
+(Authentication → URL configuration) at the rehearsal site too: an expired or reused Google sign-in comes back to the
+site URL, not the page it started from, and only a Supabase-mode site can say what went wrong.
 
 ### How a day plays
 
