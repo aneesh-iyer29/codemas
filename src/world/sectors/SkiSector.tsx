@@ -11,10 +11,10 @@ import { useMemo } from 'react'
 import { Text } from '@react-three/drei'
 import * as THREE from 'three'
 import { FONT_DISPLAY } from '../places/kit'
-import { glowMaterial, InstancedProps, type Item, type Prop, PropInstances, PropMesh } from './scatter'
+import { glowMaterial, InstancedProps, type Item, type Prop, PropInstances, PropMesh, StaticColliders } from './scatter'
 import { Animator } from './ski/anim'
 import { SkiColliders } from './ski/colliders'
-import { itemColliders } from './ski/solid'
+import { itemColliders, rideColliders } from './ski/solid'
 import { mergeBags } from './ski/bag'
 import { bake } from './ski/bake'
 import { P } from './ski/layout'
@@ -159,8 +159,8 @@ const DISTRICTS: [string, number, number, number, boolean][] = [
   ['bleachers', 356, -51, 9, true],
   ['snowmen', 276, 22, 5, false],
 ]
-/** Colliders the sector may hold (the budget is 450; a little is kept spare). */
-const COLLIDER_BUDGET = 444
+/** Colliders the sector may hold, rideable ones included (sector caps are 1,100; the ski sector is planned at about 800). */
+const COLLIDER_BUDGET = 800
 /** Prop types that stay instanced everywhere (fields of many identical things). */
 const NEVER_BAKE = new Set(['mogul', 'marker', 'hydrant', 'berm'])
 
@@ -172,8 +172,10 @@ function useSectorData() {
     const bag = mergeBags(layers.map((l) => l.bag))
     const nature = natureData()
     const colliders = [...nature.colliders, ...liftColliders(), ...layers.flatMap((l) => l.colliders), ...fill.colliders, ...itemColliders([bag, fill.bag])]
+    // the park rails, in a body of their own tagged 'rideable'
+    const rails = rideColliders([bag, fill.bag])
     // fir trunks fill what is left of the collider budget, most-walked ground first
-    colliders.push(...nature.firColliders.slice(0, Math.max(0, COLLIDER_BUDGET - colliders.length)))
+    colliders.push(...nature.firColliders.slice(0, Math.max(0, COLLIDER_BUDGET - colliders.length - rails.length)))
     // ski tracks are drawn by their own draped mesh, never as props
     const tracks = [...(bag.get('tracks') ?? []), ...(fill.bag.get('tracks') ?? [])]
     const centres = DISTRICTS.map(([name, r, lat, rad, shadow]) => ({ name, rad, shadow, ...P(r, lat), entries: [] as { prop: Prop; item: Item }[] }))
@@ -218,7 +220,7 @@ function useSectorData() {
     const lg = liftGlow()
     if (lg) glow.push(lg)
     const glowGeo = bake(glow, 0, 0, 0).glow
-    return { rest, solid, districts, colliders, glowGeo, trails: paths.trails, tracks }
+    return { rest, solid, districts, colliders, rails, glowGeo, trails: paths.trails, tracks }
   }, [])
 }
 
@@ -247,6 +249,7 @@ export function SkiSector() {
         <Signs />
         <Alive />
         <SkiColliders shapes={data.colliders} />
+        <StaticColliders shapes={data.rails} tag="rideable" />
       </group>
     </Animator>
   )

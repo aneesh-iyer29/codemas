@@ -7,6 +7,7 @@
 import { groundHeight } from '../../shape'
 import { buildProp, type Item, type Part, PropInstances, scatterWedge } from '../scatter'
 import { fenceWall, type SkiShape } from './colliders'
+import { tilted } from './solid'
 import { blocked } from '../frame'
 import { firDensity, groomAt, JUMP, jumpMask, LIFT, PEAKS, rockAt, runDist, SUMMIT } from '../biomes/ski'
 import { ball, C, cyl } from './parts'
@@ -52,6 +53,17 @@ export const natureData = lazy(() => {
   const slabs: Item[] = []
   const hedge: Item[] = []
   const shrubs: Item[] = []
+  // a crag stops you where its drawn top stands 0.8 m or more over the snow beside it (the lowest of its middle
+  // and the ends of its rock, on a slope): a ball in each end of its rock, sized to the rock's height and depth
+  // so neither stands above it
+  const crag = (c: { x: number; y: number; z: number; sx: number; sy: number; sz: number; ry: number }) => {
+    crags.push(c)
+    const cos = Math.cos(c.ry), sin = Math.sin(c.ry), ex = 1.25 * c.sx, ez = 0.95 * c.sz
+    const snow = Math.min(...[[0, 0], [ex, 0], [-ex, 0], [0, ez], [0, -ez]].map(([lx, lz]) => groundHeight(c.x + lx * cos + lz * sin, c.z - lx * sin + lz * cos)))
+    if (Math.hypot(c.x, c.z) >= 596 || c.y + 1.58 * c.sy - snow < 0.8) return
+    const r = 0.9 * Math.min(1.05 * c.sy, 0.95 * c.sz), d = 0.45 * (ex - r)
+    for (const k of [-1, 1]) colliders.push({ kind: 'ball', x: c.x + k * d * cos, y: c.y + 0.55 * c.sy, z: c.z - k * d * sin, r })
+  }
 
   // alpine firs in the play area: glades between runs, clumps on knolls, thickening toward the woods
   const fir = scatterWedge(3, 3101, 420, {
@@ -103,8 +115,7 @@ export const natureData = lazy(() => {
   })
   for (const s of ridge) {
     const k = 0.9 + 1.4 * s.t
-    crags.push({ x: s.x, y: s.y - 0.35 * k, z: s.z, sx: k * (0.9 + 0.3 * s.u), sy: k * (0.7 + 0.5 * s.t), sz: k, ry: s.u * 6.28 })
-    if (k > 1.3) colliders.push({ kind: 'ball', x: s.x, y: s.y + 0.1 * k, z: s.z, r: 0.95 * k })
+    crag({ x: s.x, y: s.y - 0.35 * k, z: s.z, sx: k * (0.9 + 0.3 * s.u), sy: k * (0.7 + 0.5 * s.t), sz: k, ry: s.u * 6.28 })
   }
   // the summit's rocky rim (behind and beside the shelf)
   const rim = rand(3119)
@@ -116,8 +127,7 @@ export const natureData = lazy(() => {
     if (Math.hypot(x - 568, z + 14) < 14) continue
     const k = 1.6 + rim.range(0, 1.6)
     const y = groundHeight(x, z)
-    crags.push({ x, y: y - 0.4 * k, z, sx: k * 1.1, sy: k * rim.range(0.7, 1.2), sz: k, ry: rim.range(0, 6.28) })
-    if (Math.hypot(x, z) < 596) colliders.push({ kind: 'ball', x, y: y + 0.1 * k, z, r: 0.95 * k })
+    crag({ x, y: y - 0.4 * k, z, sx: k * 1.1, sy: k * rim.range(0.7, 1.2), sz: k, ry: rim.range(0, 6.28) })
   }
   // layered slabs: rock bands on glade ridges and the jump's flank
   const slab = scatterWedge(3, 3121, 46, {
@@ -136,7 +146,11 @@ export const natureData = lazy(() => {
   for (const s of slab) {
     const k = 0.9 + 1.2 * s.t
     const rot = onSlope(s.x, s.z, s.u * 6.28, 0.8, 2)
-    slabs.push({ x: s.x, y: s.y - 0.2 * k, z: s.z, s: k, ...rot })
+    const it = { x: s.x, y: s.y - 0.2 * k, z: s.z, s: k, ...rot }
+    slabs.push(it)
+    // its drawn top stands about 0.8 m or more over the snow beside it (more on the downhill side): its two rock
+    // boxes, just inside them
+    colliders.push(tilted(it, k, [0, 0.25, 0], [0.95, 0.38, 0.66]), tilted(it, k, [0.4, 0.7, 0.1], [0.66, 0.28, 0.52], [0, 0.4, 0.05]))
   }
 
   // the far peaks: a few big rock towers on their ridgelines (the highest of a ring of candidate spots)
@@ -227,8 +241,7 @@ export const natureData = lazy(() => {
     [478.5, -119.5, 0.9],
   ] as [number, number, number][]) {
     const y = groundHeight(x, z)
-    crags.push({ x, y: y - 0.35 * k, z, sx: k * 1.15, sy: k * 0.8, sz: k, ry: x })
-    if (k > 1.3) colliders.push({ kind: 'ball', x, y: y + 0.1 * k, z, r: 0.95 * k })
+    crag({ x, y: y - 0.35 * k, z, sx: k * 1.15, sy: k * 0.8, sz: k, ry: x })
   }
   shrubs.push({ x: 491, y: groundHeight(491, -121.5) - 0.08, z: -121.5, s: 1.1, ry: 2 })
 
