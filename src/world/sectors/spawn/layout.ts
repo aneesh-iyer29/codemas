@@ -551,9 +551,11 @@ export function buildLayout(): Layout {
     for (let u = 105; u <= 286; u += 4) if (!nearCross(u, 1.1)) put('ground-lights', u, side * 3.4, 0, { free: true, sink: 0.02 })
     // candy-cane bollards with their hooks toward the path
     for (let u = 108 + (side > 0 ? 0 : 4); u <= 284; u += 8) if (!nearCross(u, 1.5)) put('candy-canes', u, side * 4.4, side > 0 ? 0 : Math.PI, { free: true, sink: 0.02 })
-    // low holly hedges lining it (a collider per stretch between the crossings)
+    // low holly hedges lining it, open at the crossings and where the rink's path (laid below) comes in, with a
+    // collider per stretch between them
+    const gaps = side > 0 ? [...crossLanes, RINK.u - RINK.r - 4.0] : crossLanes
     const hedge: RunPt[] = []
-    for (let u = 113; u <= 283; u += 2.1) hedge.push(!nearCross(u, 2.6) && put('hedges', u, side * 6.3, -Math.PI / 2, { free: true, sink: 0.04 }) ? lastOf('hedges') : null)
+    for (let u = 113; u <= 283; u += 2.1) hedge.push(!gaps.some((c) => Math.abs(u - c) < 2.6) && put('hedges', u, side * 6.3, -Math.PI / 2, { free: true, sink: 0.04 }) ? lastOf('hedges') : null)
     runCols(hedge, -Math.PI / 2, 1, 0.32, 0.83, 0.15)
     // snow lanterns just outside the hedges
     for (let u = 112 + (side > 0 ? 0 : 5); u <= 285; u += 10) if (!nearCross(u, 3)) put('snow-lanterns', u, side * 7.7, R() * 6, { free: true })
