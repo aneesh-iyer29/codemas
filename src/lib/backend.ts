@@ -713,7 +713,8 @@ function localBackend(): Backend {
   // production does
   const asof = import.meta.env.DEV ? query?.get('asof') : null
   if (asof) setNow(new Date(asof))
-  else if (DEMO && (import.meta.env.DEV || DEMO_BUILD)) setNow(new Date('2026-12-16T18:00:00Z'))
+  // an hour after Day 3 opens, read from the schedule, so a stray VITE_SCHEDULE_SHIFT_DAYS can't move the demo off Day 3
+  else if (DEMO && (import.meta.env.DEV || DEMO_BUILD)) setNow(new Date(releaseAt(3).getTime() + 3_600_000))
 
   const read = <T,>(k: string, d: T): T => kv.read<T>(k, d)
   const write = (k: string, v: unknown) => kv.write(k, v)
