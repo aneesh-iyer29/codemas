@@ -469,7 +469,10 @@ function supabaseBackend(sb: SupabaseClient): Backend {
     },
     async signOut() {
       await prepareSignOut()
-      await sb.auth.signOut()
+      // the server ends this account's sessions everywhere; if it can't be reached, this device still signs out
+      // ('local' drops the stored session before it calls the server)
+      const { error } = await sb.auth.signOut()
+      if (error) await sb.auth.signOut({ scope: 'local' })
     },
     async getProfile() {
       const { data: s } = await sb.auth.getSession()
