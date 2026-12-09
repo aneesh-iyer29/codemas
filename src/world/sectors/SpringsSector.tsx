@@ -208,16 +208,17 @@ function build() {
   // the rest only where a player can reach: inside the play radius and out of the rail's keep-out
   const reachable = (x: number, z: number, r: number) => Math.hypot(x, z) < 594 && !railBlocked(x, z, r)
   // lava and granite boulders that stand 0.8 m or more over the ground round them (either side of the drawn split at
-  // 1.3; lower ones are steps): boxes in the rock's own frame (turned and scaled with it), centred on it, in tiers
-  // topped 0.95 m over the highest ground at its foot (past the player's climb, about 0.9 m: its 0.7 m step, the
-  // controller's 0.05 m gap and the rim of its round foot riding up an edge, so the lowest can't be climbed onto) and
-  // then every 0.6 m up to 0.1 of its height under its top. Each is the largest that keeps its sides within `slack` outside the rock's surface
-  // points showing between its foot and 0.35 m under its top (the rock is lumpy: kept strictly inside, a box would
-  // stand a metre in from most of its faces): 0.35 m round the lava, 0.6 m round the granite, whose rounder, smoother
-  // sides would otherwise stand more than 0.4 m out past a box's sides over a quarter of their faces. The lowest tier of
-  // a rock 1.5 m or more across adds the largest box turned 45 degrees, for its round corners. Only points on its
-  // surface are read (its corners, edge middles and face middles, gathered once per shape), so this costs next to
-  // nothing at mount.
+  // 1.3; lower ones are steps): boxes in the rock's own frame (turned and scaled with it), in tiers topped 0.95 m over
+  // the highest ground at its foot and just past the lowest box's sides (past the player's climb, about 0.9 m: its
+  // 0.7 m step, the controller's 0.05 m gap and the rim of its round foot riding up an edge, so the lowest can't be
+  // climbed onto) and then every 0.6 m up to 0.1 of its height under its top. Each is the largest, of those centred on
+  // nine points 0.15 of its width apart round its middle (the rocks are lopsided, and a box centred on one stops short
+  // of its long side), that keeps its sides within `slack` outside the rock's surface points showing between its foot
+  // and 0.35 m under its top (the rock is lumpy: kept strictly inside, a box would stand a metre in from most of its
+  // faces): 0.35 m round the lava, 0.6 m round the granite, whose rounder, smoother sides would otherwise stand more than
+  // 0.4 m out past a box's sides over a quarter of their faces. The lowest tier of a rock 1.5 m or more across adds the
+  // largest box turned 45 degrees, for its round corners. Only points on its surface are read (its corners, edge middles
+  // and face middles, gathered once per shape), so this costs little at mount.
   const surfacePoints = new Map<THREE.BufferGeometry, Float32Array>()
   const pointsOf = (geo: THREE.BufferGeometry) => {
     let pts = surfacePoints.get(geo)
@@ -251,29 +252,30 @@ function build() {
       const a = G[i * 3 + j], b = G[(i + 1) * 3 + j], c0 = G[i * 3 + j + 1], d = G[(i + 1) * 3 + j + 1]
       return (a * (1 - fu) + b * fu) * (1 - fv) + (c0 * (1 - fu) + d * fu) * fv
     }
-    // its surface points in its frame (scaled, not turned), and in that frame turned 45 degrees: |x|, world y, |z|, and
-    // how far they show over the ground
+    // its surface points in its frame (scaled, not turned), and in that frame turned 45 degrees: x, world y, z, and how
+    // far they show over the ground
     const pts = pointsOf(geo)
     const V = new Float32Array((pts.length / 3) * 4), V45 = new Float32Array(V.length)
     let top = -Infinity, prot = -Infinity
     for (let i = 0, o = 0; i < pts.length; i += 3, o += 4) {
       const lx = pts[i] * sx, y = it.y + pts[i + 1] * sy, lz = pts[i + 2] * sz
       const over = y - ground(it.x + lx * c + lz * sn, it.z - lx * sn + lz * c)
-      V[o] = Math.abs(lx)
-      V[o + 2] = Math.abs(lz)
-      V45[o] = Math.abs(lx - lz) * Math.SQRT1_2
-      V45[o + 2] = Math.abs(lx + lz) * Math.SQRT1_2
+      V[o] = lx
+      V[o + 2] = lz
+      V45[o] = (lx - lz) * Math.SQRT1_2
+      V45[o + 2] = (lx + lz) * Math.SQRT1_2
       V[o + 1] = V45[o + 1] = y
       V[o + 3] = V45[o + 3] = over
       top = Math.max(top, y)
       prot = Math.max(prot, over)
     }
     if (prot < 0.8) return
-    // the centred rectangles whose sides stand at most `slack` past the points showing between y0 and y1: for each half
-    // width along x, the half depth along z it leaves (a staircase), shrunk 4% and 3 cm
-    const rects = (y0: number, y1: number, VV = V) => {
+    // the rectangles centred on (cx, cz) whose sides stand at most `slack` past the points showing between y0 and y1:
+    // for each half width along x, the half depth along z it leaves (a staircase), shrunk 4% and 3 cm
+    const rects = (y0: number, y1: number, VV: Float32Array, cx: number, cz: number) => {
       const P: [number, number][] = []
-      for (let o = 0; o < VV.length; o += 4) if (VV[o + 3] > 0.02 && VV[o + 1] >= y0 && VV[o + 1] <= y1) P.push([VV[o] + slack, VV[o + 2] + slack])
+      for (let o = 0; o < VV.length; o += 4)
+        if (VV[o + 3] > 0.02 && VV[o + 1] >= y0 && VV[o + 1] <= y1) P.push([Math.abs(VV[o] - cx) + slack, Math.abs(VV[o + 2] - cz) + slack])
       P.sort((a, b) => a[0] - b[0])
       const out: [number, number][] = []
       let hz = Infinity
@@ -283,8 +285,21 @@ function build() {
       }
       return out.filter(([a, b]) => a > 0.15 && b > 0.15)
     }
-    const largest = (R: [number, number][]) => R.reduce((b, r) => (r[0] * r[1] > b[0] * b[1] ? r : b))
-    const box = ([hx, hz]: [number, number], y0: number, y1: number, turn = 0): Shape => ({ kind: 'box', x: it.x, y: (y0 + y1) / 2, z: it.z, hx, hy: (y1 - y0) / 2, hz, ry: ry + turn })
+    // the largest of those over nine centres 0.15 of its width apart round its middle: half width, half depth, centre
+    const best = (y0: number, y1: number, VV = V) => {
+      let b: [number, number, number, number] | null = null
+      for (let i = -1; i <= 1; i++)
+        for (let j = -1; j <= 1; j++) {
+          const cx = 0.15 * W * i, cz = 0.15 * W * j
+          for (const [hx, hz] of rects(y0, y1, VV, cx, cz)) if (!b || hx * hz > b[0] * b[1]) b = [hx, hz, cx, cz]
+        }
+      return b
+    }
+    // a box from one of those, in the rock's frame or in that frame turned 45 degrees
+    const box = ([hx, hz, cx, cz]: [number, number, number, number], y0: number, y1: number, turn = 0): Shape => {
+      const lx = turn ? (cx + cz) * Math.SQRT1_2 : cx, lz = turn ? (cz - cx) * Math.SQRT1_2 : cz
+      return { kind: 'box', x: it.x + lx * c + lz * sn, y: (y0 + y1) / 2, z: it.z - lx * sn + lz * c, hx, hy: (y1 - y0) / 2, hz, ry: ry + turn }
+    }
     let gHi = -Infinity, gLo = Infinity
     for (let k = 0; k < 8; k++) {
       const g = ground(it.x + Math.cos((k * Math.PI) / 4) * 0.8 * W, it.z + Math.sin((k * Math.PI) / 4) * 0.8 * W)
@@ -292,16 +307,26 @@ function build() {
       gLo = Math.min(gLo, g)
     }
     const cap = top - 0.1 * sy
-    let y0 = gLo - 0.5
+    let y0 = gLo - 0.5, base = gHi + 0.95
     for (let k = 0; ; k++) {
-      const t = Math.min(gHi + 0.95 + 0.6 * k, cap)
+      let t = Math.min(base + 0.6 * k, cap)
       if (k && t - y0 < 0.4) break
-      const R = rects(k ? y0 : -Infinity, t - 0.35)
-      if (!R.length) break
-      shapes.push(box(largest(R), y0, t))
+      let R = best(k ? y0 : -Infinity, t - 0.35)
+      if (!R) break
+      if (k === 0 && base < cap) {
+        // a lowest box reaching past the ring the ground was read on stands 0.95 m over the ground just past its sides
+        let ge = -Infinity
+        for (const [a, b] of [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [1, -1], [-1, 1], [-1, -1]] as [number, number][]) {
+          const lx = R[2] + a * (R[0] + 0.45), lz = R[3] + b * (R[1] + 0.45)
+          ge = Math.max(ge, groundHeight(it.x + lx * c + lz * sn, it.z - lx * sn + lz * c))
+        }
+        const R2 = ge + 0.95 > base + 0.02 ? best(-Infinity, Math.min(ge + 0.95, cap) - 0.35) : null
+        if (R2) (R = R2), (base = ge + 0.95), (t = Math.min(base, cap))
+      }
+      shapes.push(box(R, y0, t))
       if (k === 0 && W >= 1.5) {
-        const R45 = rects(-Infinity, t - 0.35, V45)
-        if (R45.length) shapes.push(box(largest(R45), y0, t, Math.PI / 4))
+        const R45 = best(-Infinity, t - 0.35, V45)
+        if (R45) shapes.push(box(R45, y0, t, Math.PI / 4))
       }
       if (t >= cap) break
       y0 = t - 0.1
