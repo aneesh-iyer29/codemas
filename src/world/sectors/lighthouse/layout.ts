@@ -90,9 +90,10 @@ function build(): Layout {
     'clutter-a': { top: 1.82, pad: 1.25, cyl: [[0.36, 0.06, 0.27, 0.87, 1.72]], box: [[0.35, 0.05, 0.49, 0.24, -0.14, 0, 0.87], [-0.95, 0.16, 0.27, 0.22, -0.21, 0, 0.97]] },
     // the row of crates and the one on top
     'clutter-b': { top: 1.2, pad: 1.25, box: [[0.43, 0.01, 0.79, 0.25, 0, 0, 0.55], [0.4, 0.02, 0.37, 0.27, -0.14, 0, 1.17]] },
-    // the upturned hull, from its gunwales up (the trestles leave it open lower down) in steps under its curve, so
-    // it is walked over where it is drawn: across the beam, from the transom to where the bow narrows, along the keel
-    dories: { top: 1.35, pad: 1.95, box: [[0, 0, 0.6, 0.9, 0, 0.6, 0.84], [0, -0.2, 0.35, 1.7, 0, 0.6, 0.87], [0, -0.2, 0.3, 1.2, 0, 0.6, 1.02]] },
+    // the upturned hull: one box under its crown, from under the gunwales (the trestles leave it open lower down) to
+    // just under the hull's top there, so it stands 0.9 m or more over the ground beside it and is not stepped onto
+    // across the beam or along the keel (a wider box would have to be lower, under the hull's fall to the gunwales)
+    dories: { top: 1.35, pad: 1.95, box: [[0, -0.2, 0.3, 1.2, 0, 0.45, 1.02]] },
     // the board (the post under it is slimmer than a player)
     liferings: { top: 1.78, pad: 0.43, box: [[0, 0.07, 0.42, 0.035, 0, 0.82, 1.68]] },
   }
