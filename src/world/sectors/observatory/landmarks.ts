@@ -417,10 +417,12 @@ export function towerRuin() {
   for (let i = 0; i < N; i++) {
     for (let c = 0; c < tops[i]; c++) {
       if (opening(i, c)) continue
-      const a = ((i + (c % 2) * 0.5) / N) * Math.PI * 2
+      // the odd courses run half a stone round, so the one that would reach into the door is halved, flush with its jamb
+      const cut = i === N - 1 && c < 4 && c % 2 === 1
+      const a = ((i + (c % 2) * 0.5 - (cut ? 0.25 : 0)) / N) * Math.PI * 2
       const x = Math.sin(a) * RAD, z = Math.cos(a) * RAD
       const last = c === tops[i] - 1
-      parts.push(...f.put([P(BOX, COL.granite[Math.floor(R() * 5)], [0, 0, 0], [chord * (last ? 0.7 + R() * 0.3 : 1), CH * (0.94 + R() * 0.08), T * (0.92 + R() * 0.12)], [0, 0, last ? (R() - 0.5) * 0.25 : 0])], x, c * CH + CH / 2, z, a))
+      parts.push(...f.put([P(BOX, COL.granite[Math.floor(R() * 5)], [0, 0, 0], [chord * (last ? 0.7 + R() * 0.3 : 1) * (cut ? 0.5 : 1), CH * (0.94 + R() * 0.08), T * (0.92 + R() * 0.12)], [0, 0, last ? (R() - 0.5) * 0.25 : 0])], x, c * CH + CH / 2, z, a))
     }
   }
   // lintels over the openings

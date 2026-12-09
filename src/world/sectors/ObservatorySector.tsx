@@ -118,7 +118,8 @@ function make() {
   cyl(arm.center[0], arm.f.base + 1.4, arm.center[1], 1.95, 1.4)
   for (const h of dishes.heads) {
     const ph = LM.DISH_PEDESTAL_H * (h.R / 9)
-    cyl(h.x, h.y - LM.dishAxisY(h.R) + ph / 2, h.z, 0.28 * h.R + 0.2, ph / 2)
+    // the column is an eight-sided taper whose flats stand 0.26 R out at its foot
+    cyl(h.x, h.y - LM.dishAxisY(h.R) + ph / 2, h.z, 0.25 * h.R, ph / 2)
   }
   {
     const f = dishes.hut
@@ -133,9 +134,11 @@ function make() {
     const f = tower.f
     for (let i = 1; i < tower.N; i++) {
       const a = (i / tower.N) * Math.PI * 2
-      const [x, z] = f.xz(Math.sin(a) * tower.RAD, Math.cos(a) * tower.RAD)
+      // the door's two jambs stop 0.2 m short of it, so the doorway has room for the player's shoulders
+      const trim = i === 1 ? 0.2 : i === tower.N - 1 ? -0.2 : 0
+      const [x, z] = f.xz(Math.sin(a) * tower.RAD + (Math.cos(a) * trim) / 2, Math.cos(a) * tower.RAD - (Math.sin(a) * trim) / 2)
       const h = tower.tops[i] * 0.78
-      box(x, f.base + h / 2, z, tower.chord / 2, h / 2, 0.5, f.yaw + a)
+      box(x, f.base + h / 2, z, (tower.chord - Math.abs(trim)) / 2, h / 2, 0.5, f.yaw + a)
     }
     const [nx, nz] = f.xz(0, 0)
     cyl(nx, f.base + 2.2, nz, 0.4, 2.2)

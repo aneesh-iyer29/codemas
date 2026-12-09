@@ -10,6 +10,7 @@
  *    lens and the roped-off meteorite on the trail out, tors on knolls, snow fences, the lone chair;
  *  - backdrop 552–860: craggy tors along the ridge line, a second smaller dish array up the slope, skyline cairns.
  */
+import { railBlocked } from '../../rail/route'
 import { groundHeight, pathMask, rng } from '../../shape'
 import { blocked, polar, SECTOR_INNER, SECTOR_OUTER, sectorAngle } from '../frame'
 import type { Item, Shape } from '../scatter'
@@ -188,11 +189,37 @@ export function buildLayout() {
     if (best.drop > 2.0) s *= 2.0 / best.drop
     crags.push({ x: best.x, y: best.g - Math.min(2.3, Math.min(best.drop, 2.0) + 0.25), z: best.z, s, ry: R() * Math.PI * 2, kind })
   }
-  // tor colliders (play area only)
-  const TOR_R = [4.2, 5.2, 3.4], TOR_H = [6.5, 3.6, 8.6]
+  // tor colliders (play area only): a few shapes per kind fitted inside its stacks and slabs, in the tor's own frame
+  // (turned by ry, scaled by s; its ground is at local y 0.35): cylinders [x, z, r, bottom, top] (the tallest stacks
+  // step in where their upper blocks narrow) and boxes [x, z, half x, half z, bottom, top] (the low outcrop's middle,
+  // its spine and its two low ends). Each is padded 0.2 m out, inside the old cylinders: the slabs' square corners
+  // would otherwise stand 0.5 m or more past a round fit.
+  const TOR_R = [4.2, 5.2, 3.4], TOR_PAD = 0.2
+  const TOR_CYL: [number, number, number, number, number][][] = [
+    [[-2.4, 0.3, 1.35, -0.35, 3.0], [0.3, -0.4, 1.5, -0.35, 1.8], [0.3, -0.4, 1.2, 1.8, 5.45], [2.8, 0.5, 1.25, -0.35, 2.75], [0.9, 2.2, 1.05, -0.35, 1.95]],
+    [],
+    [[0, 0, 1.55, -0.35, 1.4], [0, 0, 1.15, 1.4, 7.0], [2.6, 0.8, 1.1, -0.35, 2.85]],
+  ]
+  const TOR_BOX: [number, number, number, number, number, number][][] = [
+    [],
+    [[-0.25, 0.13, 3.25, 1.13, -0.35, 2.64], [0.25, 0.63, 1.25, 0.88, -0.35, 3.57], [-2.6, 0.4, 2.4, 1.35, -0.35, 1.1], [2.75, -0.4, 2.25, 1.1, -0.35, 1.25]],
+    [],
+  ]
   for (const t of playTors) {
     if (Math.hypot(t.x, t.z) > 595) continue
-    colliders.push({ kind: 'cyl', x: t.x, y: t.y + (TOR_H[t.kind] * t.s) / 2, z: t.z, r: TOR_R[t.kind] * t.s * 0.8, hh: (TOR_H[t.kind] * t.s) / 2 })
+    const c = Math.cos(t.ry), sn = Math.sin(t.ry)
+    const at = (lx: number, lz: number) => [t.x + t.s * (lx * c + lz * sn), t.z + t.s * (lz * c - lx * sn)]
+    // shapes in the rail's keep-out are left out (the small outcrop by the crossing stands on the line: it has none)
+    for (const [lx, lz, r, y0, y1] of TOR_CYL[t.kind]) {
+      const [x, z] = at(lx, lz)
+      const rr = r * t.s + TOR_PAD
+      if (!railBlocked(x, z, rr)) colliders.push({ kind: 'cyl', x, y: t.y + (t.s * (y0 + y1)) / 2, z, r: rr, hh: (t.s * (y1 - y0)) / 2 })
+    }
+    for (const [lx, lz, hx, hz, y0, y1] of TOR_BOX[t.kind]) {
+      const [x, z] = at(lx, lz)
+      const bx = hx * t.s + TOR_PAD, bz = hz * t.s + TOR_PAD
+      if (!railBlocked(x, z, Math.hypot(bx, bz))) colliders.push({ kind: 'box', x, y: t.y + (t.s * (y0 + y1)) / 2, z, hx: bx, hy: (t.s * (y1 - y0)) / 2, hz: bz, ry: t.ry })
+    }
     keepAdds.push({ x: t.x, z: t.z, r: TOR_R[t.kind] * t.s + 1 })
   }
 
@@ -221,26 +248,50 @@ export function buildLayout() {
     const a = line(-0.77)
     fenceLines.push(a.some(([x, z]) => Math.abs(offOf(x, z)) > 13.6) ? line(0.77) : a)
   }
-  /** wall/fence runs along polylines; line `exempt` (the sheepfold) only keeps off the spoke path */
-  const runs = (lines: [number, number][][], step: number, seed: number, exempt = -1) => {
+  /**
+   * Wall/fence runs along polylines; line `exempt` (the sheepfold) only keeps off the spoke path. Each straight,
+   * unbroken run gets boxes fitted inside its sections (`fit`: the top over each section's base in section heights,
+   * the half depth and its offset toward the front), each box topped at the lowest section top along it. A box ends
+   * where the ground varies by more than 0.4 m, or where it climbs so far that the box would stand under 0.8 m
+   * (MIN_H, the player's step, plus 0.1) at its high end; a steep section is cut into pieces short enough for that.
+   * So the boxes never rise above the stones or slats, and stand 0.8 m or more over the sections' bases.
+   */
+  const MIN_H = 0.7
+  const runs = (lines: [number, number][][], step: number, seed: number, fit: { top: number; hz: number; dz: number }, exempt = -1) => {
     const out: Item[] = []
     lines.forEach((line, li) => {
-      let run: Item[] = []
+      // the run's pieces: centre, half length, lowest and highest base, lowest drawn top
+      let run: { x: number; z: number; h: number; lo: number; hi: number; top: number }[] = []
+      let ux = 1, uz = 0
       const flush = () => {
-        if (run.length >= 2) {
-          const a = run[0], b = run[run.length - 1]
-          const len = Math.hypot(b.x - a.x, b.z - a.z) + step
-          colliders.push({ kind: 'box', x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 + 0.6, z: (a.z + b.z) / 2, hx: len / 2, hy: 0.65, hz: 0.42, ry: Math.atan2(-(b.z - a.z), b.x - a.x) })
-        } else if (run.length === 1) {
-          colliders.push({ kind: 'box', x: run[0].x, y: run[0].y + 0.6, z: run[0].z, hx: step / 2, hy: 0.65, hz: 0.42, ry: run[0].ry })
+        for (let a = 0; a < run.length; ) {
+          let { lo, hi, top } = run[a], b = a
+          while (b + 1 < run.length) {
+            const n = run[b + 1]
+            const lo2 = Math.min(lo, n.lo), hi2 = Math.max(hi, n.hi), top2 = Math.min(top, n.top)
+            if (hi2 - lo2 > 0.4 || top2 - hi2 < MIN_H + 0.1) break
+            lo = lo2
+            hi = hi2
+            top = top2
+            b++
+          }
+          // the run's own ends stop 0.1 m inside the end stones; the boxes along a run meet
+          const e0 = run[a].h - (a === 0 ? 0.1 : 0), e1 = run[b].h - (b === run.length - 1 ? 0.1 : 0)
+          const x0 = run[a].x - ux * e0, z0 = run[a].z - uz * e0, x1 = run[b].x + ux * e1, z1 = run[b].z + uz * e1
+          const y0 = lo - 0.05, y1 = top
+          colliders.push({ kind: 'box', x: (x0 + x1) / 2 - uz * fit.dz, y: (y0 + y1) / 2, z: (z0 + z1) / 2 + ux * fit.dz, hx: Math.hypot(x1 - x0, z1 - z0) / 2, hy: (y1 - y0) / 2, hz: fit.hz, ry: Math.atan2(-uz, ux) })
+          a = b + 1
         }
         run = []
       }
       for (let i = 0; i < line.length - 1; i++) {
         const [ax, az] = line[i], [bx, bz] = line[i + 1]
-        const len = Math.hypot(bx - ax, bz - az)
-        const n = Math.max(1, Math.round(len / step))
+        const seg = Math.hypot(bx - ax, bz - az)
+        const n = Math.max(1, Math.round(seg / step))
         const ry = Math.atan2(-(bz - az), bx - ax)
+        const len = seg / n
+        ux = Math.cos(ry)
+        uz = -Math.sin(ry)
         for (let k = 0; k < n; k++) {
           const t = (k + 0.5) / n
           const x = ax + (bx - ax) * t, z = az + (bz - az) * t
@@ -252,9 +303,14 @@ export function buildLayout() {
           const g1 = groundHeight(x + Math.cos(ry) * step * 0.5, z - Math.sin(ry) * step * 0.5)
           const roll = Math.atan2(g1 - g0, step)
           const o = orient(ry, 0, roll)
-          const it: Item = { x, y: (g0 + g1) / 2 - 0.1, z, sx: len / n / 3, sy: 0.92 + ((k * 7 + li * 3 + seed) % 5) * 0.03, sz: 1, ...o }
-          out.push(it)
-          run.push(it)
+          const sy = 0.92 + ((k * 7 + li * 3 + seed) % 5) * 0.03
+          out.push({ x, y: (g0 + g1) / 2 - 0.1, z, sx: len / 3, sy, sz: 1, ...o })
+          const m = Math.max(1, Math.ceil(Math.abs(g1 - g0) / (fit.top * sy - MIN_H - 0.1)))
+          for (let p = 0; p < m; p++) {
+            const b0 = g0 - 0.1 + ((g1 - g0) * p) / m, b1 = g0 - 0.1 + ((g1 - g0) * (p + 1)) / m
+            const c = ((p + 0.5) / m - 0.5) * len
+            run.push({ x: x + ux * c, z: z + uz * c, h: len / m / 2, lo: Math.min(b0, b1), hi: Math.max(b0, b1), top: Math.min(b0, b1) + fit.top * sy })
+          }
           keepAdds.push({ x, z, r: 1.6 })
         }
         flush()
@@ -262,8 +318,10 @@ export function buildLayout() {
     })
     return out
   }
-  const walls = runs(wallLines, 3, 1, 2)
-  const fences = runs(fenceLines, 3, 5)
+  // walls: the coping stones stand 1.25 m over the base and the courses are 0.52–0.72 m deep; snow fences: slats to
+  // 1.3 m, 0.16 m from the posts' backs to the slats' fronts
+  const walls = runs(wallLines, 3, 1, { top: 1.25, hz: 0.25, dz: 0 }, 2)
+  const fences = runs(fenceLines, 3, 5, { top: 1.25, hz: 0.07, dz: 0.03 })
 
   // ---- trail cairns, path lamps, waymarks ------------------------------------------------------------------
   const cairns: Item[] = []
@@ -668,6 +726,15 @@ export function buildLayout() {
   }
   const yard = equipmentYard(YARD[0], YARD[1], YARD_YAW)
   colliders.push(...yard.col)
+  // the boulders from scale 0.8 up stand about 0.8 m over the snow, and some smaller ones do over the snow on their
+  // downhill side (the lowest ground at the rock's edge): a ball inside each rock
+  for (const b of boulders) {
+    const s = b.s ?? 1
+    if (Math.hypot(b.x, b.z) >= 594 || railBlocked(b.x, b.z, 0.9 * s)) continue
+    let low = Infinity
+    for (let k = 0; k < 8; k++) low = Math.min(low, groundHeight(b.x + s * Math.cos((k * Math.PI) / 4), b.z + s * Math.sin((k * Math.PI) / 4)))
+    if (s >= 0.8 || b.y + 1.09 * s - low >= 0.8) colliders.push({ kind: 'ball', x: b.x, y: b.y + 0.1 * s, z: b.z, r: 0.9 * s })
+  }
 
   const owlTors = playTors.filter((t) => t.kind !== 1 && Math.hypot(t.x, t.z) < 560).slice(0, 6)
 
