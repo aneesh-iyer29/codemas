@@ -496,10 +496,11 @@ function build(): Layout {
   for (const [r, od, s, ry] of [[214, 8.8, 2.0, 0.3], [146, 10.5, 1.5, 1.4], [240, -12, 1.7, 2.6], [300, 12.6, 1.6, 0.9], [474, -12.6, 2.1, 1.8], [458, 13.2, 1.8, 2.9], [528, -12.2, 2.4, 0.7], [118, -9.5, 1.2, 3.3]] as const) {
     const p = at(r, od)
     add('tors', { x: p.x, y: p.y - 0.3, z: p.z, s, ry })
-    // a box inside each slab of the stack (the bottom slab, the blocks either side of it, the three slabs above), from
-    // under the ground to just below that slab's top, so the steps can be climbed where they are drawn.
-    // [x, z, hx, hz, turn, top, drawn top]
-    for (const [lx, lz, hx, hz, turn, top, drawn] of [[0.072, 0.005, 1.43, 1.17, 0.052, 1.18, 1.3], [2.1, 0.62, 0.76, 0.68, 0.043, 1.4, 1.7], [-1.88, -0.74, 0.55, 0.46, -0.348, 0.78, 0.85], [0.17, 0, 1.22, 1.05, 0.35, 2.3, 2.48], [-0.33, -0.21, 0.8, 0.73, -0.25, 3.3, 3.48], [0.04, 0.13, 0.51, 0.43, 0.448, 3.85, 4.15]]) {
+    // a box in the bottom slab, the block on its right, the outer part of the low block on its left (none of its top is
+    // left standable under the bottom slab) and the slab on top of the bottom one, from under the ground to just below
+    // that slab's top: each reaches to within the roughened faces' bumps (0.4 m), so the faces stop a player where
+    // they are drawn. The two small slabs higher up are out of reach. [x, z, hx, hz, turn, top, drawn top]
+    for (const [lx, lz, hx, hz, turn, top, drawn] of [[0.072, 0.005, 1.6, 1.31, 0.052, 1.16, 1.3], [2.1, 0.62, 0.9, 0.8, 0.043, 1.38, 1.7], [-2.186, -0.851, 0.29, 0.515, -0.348, 0.76, 0.85], [0.17, 0, 1.29, 1.11, 0.35, 2.28, 2.48]]) {
       const c = loc(p.x, p.z, ry, lx * s, lz * s)
       if (p.y - 0.3 + drawn * s - gy(c.x, c.z) < 0.8 || railBlocked(c.x, c.z, Math.hypot(hx, hz) * s)) continue
       colBox(c.x, p.y - 0.3 + ((top - 0.5) / 2) * s, c.z, hx * s, ((top + 0.5) / 2) * s, hz * s, ry + turn)
