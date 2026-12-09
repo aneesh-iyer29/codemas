@@ -6,6 +6,7 @@
 import { ANCHOR, BIG_ERRATICS, CAMPS, CREEK, creekDist, eskerOff, FAR_ERRATICS, ICEFALL, type Lake, lakeById, lakeDist, lakeNear, lakePoint, lastLake, moraineOff, pineDensity, terminalR } from '../biomes/lake'
 import { fbm, noise, smoothstep } from '../biomes/util'
 import { groundHeight, rng } from '../../shape'
+import { railBlocked } from '../../rail/route'
 import { blocked } from '../frame'
 import type { Item, Shape } from '../scatter'
 import { along, at, cluster, DEG, groundMin, polarOf, scatter, type Spot, type V3 } from './kit'
@@ -41,6 +42,82 @@ export const FOX_TRAILS: { lake: string; out: number; speed: number }[] = [
 ]
 const POI_X = Math.sin(Math.PI / 6) * 330, POI_Z = -Math.cos(Math.PI / 6) * 330
 
+/**
+ * Balls in the two bulges of the erratic boulder mesh (local x, height over its base, z, radius, at unit scale),
+ * fitted around its centre ball with the mesh stretched along x by 0.9, 1.0, 1.1, 1.2 and 1.3: a big erratic takes
+ * the set for its own stretch (sx/s) rounded down, its x spread to match.
+ */
+const ERRATIC_BULGES: [number, number, number, number][][] = [
+  [[-0.46, 0.54, -0.33, 0.42], [-0.22, 0.54, 0.45, 0.45]],
+  [[-0.56, 0.54, -0.27, 0.43], [-0.2, 0.48, 0.33, 0.58]],
+  [[-0.67, 0.54, -0.21, 0.43], [-0.31, 0.48, 0.33, 0.55]],
+  [[-0.78, 0.54, -0.21, 0.42], [-0.36, 0.48, 0.33, 0.56]],
+  [[-0.71, 0.48, -0.21, 0.51], [-0.41, 0.48, 0.33, 0.56]],
+]
+
+/** Balls filling the big erratic boulder mesh (local x, height over its base, z, radius, at unit scale): a centre ball and its lumps. */
+const BIG_ERRATIC_BALLS: [number, number, number, number][] = [
+  [0, 0.15, 0, 0.8], [-0.05, 0.42, 0.44, 0.53], [0.05, 0.42, -0.46, 0.51], [0.5, 0.47, -0.21, 0.42],
+  [-0.5, 0.47, 0.19, 0.42], [0.25, 0.47, 0.19, 0.52], [-0.25, 0.47, -0.21, 0.52], [-0.45, 0.63, -0.01, 0.38],
+]
+
+/**
+ * Colliders for a tilted ice slab (the unit slab: base at y, scaled sx, sy, sz, turned by Euler XYZ rx, ry, rz):
+ * upright boxes in bands up the slab (up its height, or up its width when it lies so far over that the width
+ * rises more), more bands the more it leans, each the largest that stays inside it. Its broad faces may stand
+ * `proud` m out; its buried low end has no limit.
+ */
+function slabBoxes(out: Shape[], x: number, y: number, z: number, sx: number, sy: number, sz: number, rx: number, ry: number, rz: number, proud = 0.08, top = 0.9, per = 0.4, maxN = 4) {
+  const a = Math.cos(rx), b = Math.sin(rx), c = Math.cos(ry), d = Math.sin(ry), e = Math.cos(rz), f = Math.sin(rz)
+  // rows of the rotation (three's Euler XYZ): world = R * local
+  const R = [
+    [c * e, -c * f, d],
+    [a * f + b * e * d, a * e - b * f * d, -b * c],
+    [b * f - a * e * d, b * e + a * f * d, a * c],
+  ]
+  const S = [sx, sy, sz]
+  const ba = Math.abs(R[1][0]) * sx > R[1][1] * sy ? 0 : 1 // the band axis (local x or y), and the other one across
+  const wa = 1 - ba
+  const sg = ba === 1 ? 1 : Math.sign(R[1][0]) // which way along it is up
+  const lo = [-0.5 - proud / sx, 0, -0.5 - proud / sz], hi = [0.5 + proud / sx, 1, 0.5 + proud / sz]
+  if (sg > 0) lo[ba] = -1e9
+  else hi[ba] = 1e9
+  const low = ba === 1 ? 0 : -0.5 * sg // the buried end, in local units along the band axis
+  const toLocal = (wx: number, wy: number, wz: number) => [0, 1, 2].map((j) => (R[0][j] * wx + R[1][j] * wy + R[2][j] * wz) / S[j])
+  const up = R[1][ba] * S[ba] * sg // height gained per unit along the band axis
+  if (up <= 0.05) return
+  const n = Math.min(maxN, Math.max(1, Math.ceil((Math.hypot(R[0][ba], R[2][ba]) * S[ba] * top) / per)))
+  const psi = Math.atan2(-R[2][wa], R[0][wa]) // yaw of the slab's other axis
+  const ux = Math.cos(psi), uz = -Math.sin(psi), vx = Math.sin(psi), vz = Math.cos(psi)
+  const a0 = 0.5 * S[wa], b0 = 0.5 * sz
+  for (let k = 0; k < n; k++) {
+    const l = [0, 0.5, 0]
+    l[ba] = low + sg * ((k + 0.5) / n) * top
+    const hy = ((top / n) * up) / 2
+    const cx = R[0][0] * sx * l[0] + R[0][1] * sy * l[1], cy = R[1][0] * sx * l[0] + R[1][1] * sy * l[1], cz = R[2][0] * sx * l[0] + R[2][1] * sy * l[1]
+    // how far the box may grow across (aFix given) or along (bFix given) the slab with the other half-size fixed
+    const fit = (aFix: number | null, bFix: number | null) => {
+      let m = Infinity
+      for (const sy2 of [-1, 1])
+        for (const su of [-1, 1])
+          for (const sv of [-1, 1]) {
+            const oa = (aFix ?? 0) * su, ob = (bFix ?? 0) * sv
+            const base = toLocal(cx + oa * ux + ob * vx, cy + sy2 * hy, cz + oa * uz + ob * vz)
+            const dir = aFix === null ? toLocal(su * ux, 0, su * uz) : toLocal(sv * vx, 0, sv * vz)
+            for (let j = 0; j < 3; j++) {
+              if (base[j] < lo[j] - 1e-9 || base[j] > hi[j] + 1e-9) return 0
+              if (dir[j] > 1e-9) m = Math.min(m, (hi[j] - base[j]) / dir[j])
+              else if (dir[j] < -1e-9) m = Math.min(m, (lo[j] - base[j]) / dir[j])
+            }
+          }
+      return m
+    }
+    const hz = 0.85 * Math.min(b0 + proud, fit(0.1 * a0, null))
+    const hx = hz > 0 ? 0.95 * Math.min(a0 + 0.05, fit(null, hz)) : 0
+    if (hx >= 0.15 && hz >= 0.05) out.push({ kind: 'box', x: x + cx, y: y + cy, z: z + cz, hx, hy, hz, ry: psi })
+  }
+}
+
 export function buildLayout(): Layout {
   const items: Record<string, Item[]> = {}
   const add = (name: string, it: Item) => (items[name] ??= []).push(it)
@@ -55,8 +132,33 @@ export function buildLayout(): Layout {
   const rr = (a: number, b: number) => a + (b - a) * R()
   const cyl = (x: number, y: number, z: number, r: number, hh: number) => colliders.push({ kind: 'cyl', x, y: y + hh, z, r, hh })
   const boxC = (x: number, y: number, z: number, hx: number, hy: number, hz: number, ry: number) => colliders.push({ kind: 'box', x, y: y + hy, z, hx, hy, hz, ry })
+  /** clear of the rail corridor, reach m around (x, z) included (new rocks, ice and posts stay out of it) */
+  const offRail = (x: number, z: number, reach: number) => !railBlocked(x, z, reach)
+  /** a round rock's collider: a ball (centre y) inside the boulder, its top just under the rock's */
+  const rockBall = (x: number, y: number, z: number, r: number) => {
+    if (offRail(x, z, r)) colliders.push({ kind: 'ball', x, y, z, r })
+  }
   /** rotate a local (x, z) offset by yaw and add to a base */
   const rot = (bx: number, bz: number, lx: number, lz: number, ry: number): [number, number] => [bx + lx * Math.cos(ry) + lz * Math.sin(ry), bz - lx * Math.sin(ry) + lz * Math.cos(ry)]
+  /**
+   * an erratic (base y, scale s, long axis sx, turned ry): a ball inside it; a big one also gets a ball in each of
+   * the boulder's two bulges (ERRATIC_BULGES), a long small one a ball inside each end
+   */
+  const erratic = (x: number, y: number, z: number, s: number, sx: number, ry: number) => {
+    rockBall(x, y + 0.14 * s, z, 0.95 * s)
+    if (s >= 1.4) {
+      const i = Math.min(4, Math.max(0, Math.floor((sx / s - 0.9) * 10 + 1e-6)))
+      const k = sx / s / (0.9 + 0.1 * i)
+      for (const [bx, by, bz, br] of ERRATIC_BULGES[i]) {
+        const [px, pz] = rot(x, z, bx * k * s, bz * s, ry)
+        rockBall(px, y + by * s, pz, br * s)
+      }
+      return
+    }
+    if (0.93 * sx - 0.9 * s <= 0.4) return
+    const d = 0.93 * sx - 0.75 * s
+    for (const k of [-1, 1]) rockBall(x + k * d * Math.cos(ry), y + 0.19 * s, z - k * d * Math.sin(ry), 0.75 * s)
+  }
   const yawTo = (x: number, z: number, tx: number, tz: number) => Math.atan2(tx - x, tz - z)
   const lat = (x: number, z: number) => {
     const p = polarOf(x, z)
@@ -183,8 +285,9 @@ export function buildLayout(): Layout {
       const w = Math.min(rr(1.3, 2.6), 2 * (gapD(v) - 2.3))
       if (w < 0.8) continue
       const ry = lyaw + rr(-0.45, 0.45)
-      add('ice-slabs', { x, y, z, sx: w, sy: h, sz: rr(0.28, 0.5), ry, rx: rr(-0.6, 0.6), rz: rr(-0.2, 0.2), color: cols[Math.floor(R() * 5)] })
-      if (h > 1.4) boxC(x, y, z, w * 0.45, Math.min(h, 2.5) * 0.45, 0.42, ry)
+      const sz = rr(0.28, 0.5), rx = rr(-0.6, 0.6), rz = rr(-0.2, 0.2)
+      add('ice-slabs', { x, y, z, sx: w, sy: h, sz, ry, rx, rz, color: cols[Math.floor(R() * 5)] })
+      if (h > 0.8 && offRail(x, z, Math.max(w, h))) slabBoxes(colliders, x, y, z, w, h, sz, rx, ry, rz)
       if (R() < 0.65) {
         const [jx, jz] = lakeUV(long, u + rr(-1.6, 1.6), v + rr(-0.5, 0.5))
         add('ice-jumble', { x: jx, y: surface(jx, jz) - 0.1, z: jz, s: rr(0.7, 1.2), ry: R() * 6 })
@@ -283,8 +386,9 @@ export function buildLayout(): Layout {
       const [ex, ez] = at(r + rr(-1, 1), off + (side * rr(1.6, 3.2)) / r / DEG)
       const sc = rr(1.1, 1.9)
       const ey = groundMin(ex, ez, sc) - sc * 0.24
-      add('erratics', { x: ex, y: ey, z: ez, s: sc, sx: sc * rr(0.95, 1.35), ry: R() * 6, color: ['#ffffff', '#efe9e0', '#e1e4ee'][i % 3] })
-      cyl(ex, ey + sc * 0.15, ez, 0.9 * sc, 0.5 * sc)
+      const sx = sc * rr(0.95, 1.35), ry = R() * 6
+      add('erratics', { x: ex, y: ey, z: ez, s: sc, sx, ry, color: ['#ffffff', '#efe9e0', '#e1e4ee'][i % 3] })
+      erratic(ex, ey, ez, sc, sx, ry)
       keep.push({ x: ex, z: ez, r: sc + 1 })
     }
   }
@@ -306,13 +410,15 @@ export function buildLayout(): Layout {
         const base = onIce ? iceY(L) : groundHeight(x, z)
         const h = onIce ? rr(0.5, 1.6) : rr(1.4, 2.2)
         add('pier-posts', { x, y: base - 0.4, z, sx: 1, sy: h + 0.4, sz: 1, rx: rr(-0.12, 0.12), rz: rr(-0.12, 0.12), ry: R() * 6 })
-        if (h > 1) cyl(x, base, z, 0.16, h / 2)
+        // solid where it stands 0.8 m over the floor (on the ice the floor is just under it)
+        if (base + h - groundHeight(x, z) >= 0.8 && (h > 1 || offRail(x, z, 0.16))) cyl(x, base, z, 0.16, h / 2)
         keep.push({ x, z, r: 1.2 })
       }
     }
     const [bx, bz] = lakeUV(twinA, 1.5, 4.2)
     marks.rowboat = { x: bx, y: iceY(twinA), z: bz, ry: 1.1 }
-    cyl(bx, iceY(twinA), bz, 1.3, 0.4)
+    // a low box inside the hull, under its rim: you step up onto the boat rather than wade through it
+    boxC(bx, iceY(twinA), bz, 0.55, 0.15, 1.3, 1.1)
     keep.push({ x: bx, z: bz, r: 3 })
     const [hx, hz] = lakeUV(twinB, -1.8, -2.4)
     add('holes', { x: hx, y: iceY(twinB), z: hz, ry: 0.4 })
@@ -363,7 +469,23 @@ export function buildLayout(): Layout {
     const [vx, vz] = at(350, 0)
     marks.erratic = { x, y: gy, z, ry: Math.atan2(-(vz - z), vx - x) }
     keep.push({ x, z, r: 11 })
-    cyl(x, gy - 1.5, z, 7.2, 4.6)
+    // the rock: balls inside its lumpy flanks at body height, a core column up to the cap, and the cap; the fallen
+    // slab and two split blocks at its foot as balls too. Fitted offline to the seeded rock of makeGiantErratic
+    // (landmarks.tsx), as local x, height over the ground, local z, radius: refit if that rock changes.
+    const GIANT: [number, number, number, number][] = [
+      [7.94, 0.67, 1.48, 2.27], [-7.11, 1.02, 1.13, 2.36], [6.19, 1.37, -0.97, 2.81], [0.59, 2.07, 0.78, 3.52], [-6.41, 0.67, -2.37, 2.24],
+      [-2.56, 0.32, -6.22, 1.93], [1.99, 0.67, -4.47, 2.21], [-3.26, 1.72, 0.78, 3.15], [4.09, 1.37, 1.48, 2.72], [-0.11, 0.32, -6.57, 1.87],
+      [-8.16, 0.32, -0.27, 1.82], [-4.31, 0.67, -4.47, 2.23], [7.94, 1.02, 0.08, 2.25], [4.44, 1.02, -2.37, 2.08], [6.19, 0.67, 1.83, 2.18],
+      [-5.77, 0.82, 2.73, 1.09], [-7.12, 0.52, 3.78, 0.99], [-5.77, 0.67, 4.08, 0.9], [3.32, 0.28, 6.09, 0.73], [3.17, 0.13, 6.54, 0.71], [-2.67, 0.19, -6.56, 0.43],
+    ]
+    const eRy = marks.erratic.ry
+    const local = (lx: number, lz: number): [number, number] => [x + lx * Math.cos(eRy) + lz * Math.sin(eRy), z - lx * Math.sin(eRy) + lz * Math.cos(eRy)]
+    for (const [lx, ly, lz, r] of GIANT) {
+      const [bx, bz] = local(lx, lz)
+      colliders.push({ kind: 'ball', x: bx, y: gy + ly, z: bz, r })
+    }
+    const [cx, cz] = local(-1, -1)
+    cyl(cx, gy - 1.7, cz, 4.98, 4.65)
     cyl(x, gy + 7.6, z, 5.4, 1.05)
     const trail: [number, number, number][] = []
     for (let k = 0; k < 14; k++) {
@@ -653,7 +775,7 @@ export function buildLayout(): Layout {
     if (sc > 0.9 && !pineFree(s.x, s.z, 0.95 * sc + 0.5)) sc = 0.55 + s.u * 0.35
     const y = groundMin(s.x, s.z, sc) - sc * 0.22
     add('erratics', { x: s.x, y, z: s.z, s: sc, sx: sc * (0.9 + s.u * 0.5), ry: s.u * 6, color: ['#ffffff', '#efe9e0', '#e1e4ee', '#f4ece2'][Math.floor(s.u * 4)] })
-    if (sc > 1.08) cyl(s.x, y + sc * 0.15, s.z, 0.9 * sc, 0.5 * sc)
+    if (sc >= 0.75) erratic(s.x, y, s.z, sc, sc * (0.9 + s.u * 0.5), s.u * 6)
   })
   scatter(9206, 50, {
     r0: 140, r1: 548, off0: -14.2, off1: -8.5, spacing: 6,
@@ -664,7 +786,12 @@ export function buildLayout(): Layout {
     if (!pineFree(s.x, s.z, 1.15 * sc + 0.5)) sc = 0.5 + s.u * 0.3
     const y = groundMin(s.x, s.z, sc * 1.2) - sc * 0.25
     add('granite', { x: s.x, y, z: s.z, s: sc, ry: s.u * 6 })
-    if (sc > 0.92) cyl(s.x, y + sc * 0.2, s.z, 1.1 * sc, 0.5 * sc)
+    if (sc >= 0.75) rockBall(s.x, y + 0.2 * sc, s.z, 0.95 * sc)
+    // and a big one a second ball in the boulder's long side
+    if (sc >= 1.4) {
+      const [px, pz] = rot(s.x, s.z, -0.41 * sc, -0.04 * sc, s.u * 6)
+      rockBall(px, y + 0.48 * sc, pz, 0.67 * sc)
+    }
   })
   // big erratics on the ridges and out on the hills and glacier (backdrop: no colliders past 552)
   for (const [r, off, sc] of BIG_ERRATICS) {
@@ -675,7 +802,15 @@ export function buildLayout(): Layout {
     cyl(x, y + sc * 0.1, z, 0.95 * sc, 0.55 * sc)
     keep.push({ x, z, r: sc + 1 })
   }
-  FAR_ERRATICS.forEach(([x, z, sc], k) => add('erratics-big', { x, y: groundHeight(x, z) - sc * 0.3, z, s: sc, ry: k * 2.39, color: ['#ffffff', '#e6e2da'][k % 2] }))
+  FAR_ERRATICS.forEach(([x, z, sc], k) => {
+    const y = groundHeight(x, z) - sc * 0.3
+    add('erratics-big', { x, y, z, s: sc, ry: k * 2.39, color: ['#ffffff', '#e6e2da'][k % 2] })
+    // the few inside the sector's wall can be walked up to: balls filling each (the rest are backdrop)
+    if (Math.hypot(x, z) < 596) for (const [bx, by, bz, br] of BIG_ERRATIC_BALLS) {
+      const [px, pz] = rot(x, z, bx * sc, bz * sc, k * 2.39)
+      rockBall(px, y + by * sc, pz, br * sc)
+    }
+  })
 
   // shore stones, cairns on the ridges, drifts on the open ground, fallen birch logs, dry grass
   scatter(9207, 240, {
@@ -744,7 +879,10 @@ export function buildLayout(): Layout {
     const off = ICEFALL.off / DEG - 4 + R() * 8
     const [x, z] = at(ICEFALL.r0 - 22 - R() * 14, off)
     if (kept(x, z, 1)) continue
-    add('ice-slabs', { x, y: surface(x, z) - 0.2, z, sx: rr(1.2, 2.2), sy: rr(0.8, 2.4), sz: rr(0.8, 1.6), ry: R() * 6, rx: rr(-0.5, 0.5), rz: rr(-1.2, 1.2), color: ['#bfe6f2', '#9fd4e6', '#d8f0f7'][k % 3] })
+    const y = surface(x, z) - 0.2
+    const sx = rr(1.2, 2.2), sy = rr(0.8, 2.4), sz = rr(0.8, 1.6), ry = R() * 6, rx = rr(-0.5, 0.5), rz = rr(-1.2, 1.2)
+    add('ice-slabs', { x, y, z, sx, sy, sz, ry, rx, rz, color: ['#bfe6f2', '#9fd4e6', '#d8f0f7'][k % 3] })
+    if (offRail(x, z, Math.max(sx, sy))) slabBoxes(colliders, x, y, z, sx, sy, sz, rx, ry, rz)
   }
 
   // marks on every lake's ice: cracks, trapped bubbles, wind-blown snow wisps
