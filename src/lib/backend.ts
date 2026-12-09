@@ -572,7 +572,11 @@ function supabaseBackend(sb: SupabaseClient): Backend {
       /** Subscribed: sends go over the socket. Before that (and after a drop) they're skipped, never sent over REST. */
       let joined = false
       let left = false
-      /** The wait before the next fresh channel: doubles per failure up to a minute, back to 2 s once a join holds 30 s. */
+      /**
+       * The wait before the next fresh channel: doubles per failure up to 32 s, back to 2 s once a join holds 30 s. The
+       * cap keeps every wait (jitter included, at most 40 s) under realtime-js's idle disconnect, 50 s after the last
+       * channel goes: a join that lands while that socket is closing would sit unsent for good.
+       */
       let retryMs = 2000
       /** When the current channel joined (0 if it hasn't), so a server that closes every join can't loop us at 2 s. */
       let upAt = 0
@@ -583,7 +587,7 @@ function supabaseBackend(sb: SupabaseClient): Backend {
         if (upAt && performance.now() - upAt > 30_000) retryMs = 2000
         upAt = 0
         const wait = retryMs * (0.75 + Math.random() / 2)
-        retryMs = Math.min(retryMs * 2, 60_000)
+        retryMs = Math.min(retryMs * 2, 32_000)
         setTimeout(() => {
           if (!left) void leaving.then(open, open)
         }, wait)
@@ -642,7 +646,8 @@ function supabaseBackend(sb: SupabaseClient): Backend {
                 }, 1000)
             })
           } else if (status === 'CHANNEL_ERROR' && /unauthori[sz]ed|permission/i.test(err?.message ?? '')) {
-            // refused (an expired or anonymous token, no profile yet, or 0002 isn't applied)
+            // refused (an anonymous token, no profile yet, or 0002 isn't applied). An expired token is an InvalidJWTToken
+            // error instead, which Phoenix retries by itself with the token the heartbeat refreshes.
             console.warn('[codemas] presence: the world channel refused this player, so other players stay hidden for now:', err?.message)
             reopen(c)
           } else if (status === 'CLOSED') reopen(c)
