@@ -4,10 +4,9 @@ import { Component, Suspense, useLayoutEffect, useMemo, useRef, type ReactNode }
 import { Text, useGLTF } from '@react-three/drei'
 import { useFrame } from '@react-three/fiber'
 import * as THREE from 'three'
-import { CuboidCollider, CylinderCollider, RigidBody } from '@react-three/rapier'
-import { glowMaterial, propMaterial, propMaterialBare } from './sectors/scatter'
+import { type ColliderDef, FixedColliders, glowMaterial, propMaterial, propMaterialBare } from './sectors/scatter'
 import { makeSnowyMaterial } from './materials'
-import { FACE_LAYOUT, PLAQUE_AT, graniteFn, headGeometry, monumentAt, shelfGeometries, type Inst, type Monument } from './sectors/rushmore/monument'
+import { FACE_LAYOUT, PLAQUE_AT, graniteFn, headGeometry, monumentAt, shelfGeometries, type Inst, type MCol, type Monument } from './sectors/rushmore/monument'
 
 /**
  * The carved faces. Drop each scanned head into public/models/rushmore/ (GLB, facing +Z, about 1 unit tall)
@@ -202,6 +201,12 @@ function Shelf({ name, geometry, items }: { name: string; geometry: THREE.Buffer
   return <instancedMesh ref={ref} name={name} args={[geometry, propMaterial(), items.length]} castShadow receiveShadow />
 }
 
+/** A monument collider as collider props: a box's rotation is the Euler [rx, ry, 0] (order XYZ). */
+function colDef(c: MCol): ColliderDef {
+  if (c.kind === 'box') return { shape: 'cuboid', args: [c.hx, c.hy, c.hz], position: [c.x, c.y, c.z], rotation: [c.rx ?? 0, c.ry ?? 0, 0] }
+  return { shape: 'cylinder', args: [c.hh, c.r], position: [c.x, c.y, c.z] }
+}
+
 function Lettering({ position, yaw = 0, tilt = 0, children }: { position: [number, number, number]; yaw?: number; tilt?: number; children: ReactNode }) {
   return (
     <group position={position} rotation={[tilt, yaw, 0]}>
@@ -212,6 +217,7 @@ function Lettering({ position, yaw = 0, tilt = 0, children }: { position: [numbe
 
 export function Rushmore({ position, yaw }: { position: [number, number, number]; yaw: number }) {
   const m = monumentAt({ x: position[0], y: position[1], z: position[2], yaw })
+  const cols = useMemo(() => m.cols.map(colDef), [m.cols])
   const cream = '#f1dca8', ink = '#2a1a0e'
   return (
     <group position={position} rotation={[0, yaw, 0]}>
@@ -259,15 +265,7 @@ export function Rushmore({ position, yaw }: { position: [number, number, number]
           </Text>
         </Lettering>
       </group>
-      <RigidBody type="fixed" colliders={false}>
-        {m.cols.map((c, i) =>
-          c.kind === 'box' ? (
-            <CuboidCollider key={i} args={[c.hx, c.hy, c.hz]} position={[c.x, c.y, c.z]} rotation={[c.rx ?? 0, c.ry ?? 0, 0]} />
-          ) : (
-            <CylinderCollider key={i} args={[c.hh, c.r]} position={[c.x, c.y, c.z]} />
-          ),
-        )}
-      </RigidBody>
+      <FixedColliders colliders={cols} />
     </group>
   )
 }
