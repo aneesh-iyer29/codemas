@@ -957,7 +957,11 @@ function localBackend(): Backend {
 export const IS_LOCALHOST =
   typeof location !== 'undefined' && /^(localhost|127\.0\.0\.1|\[::1\]|.+\.localhost)$/.test(location.hostname)
 const useSupabase = !!(SUPABASE_URL && SUPABASE_ANON_KEY) && (!IS_LOCALHOST || import.meta.env.VITE_LOCAL_SUPABASE === '1')
-const client: SupabaseClient | null = useSupabase ? createClient(SUPABASE_URL!, SUPABASE_ANON_KEY!) : null
+// PKCE: Google sends back a one-time ?code= that only this browser can exchange (it holds the verifier), so tokens
+// never sit in the address bar or the history, and a crafted link can't sign someone into another account.
+const client: SupabaseClient | null = useSupabase
+  ? createClient(SUPABASE_URL!, SUPABASE_ANON_KEY!, { auth: { flowType: 'pkce' } })
+  : null
 
 export const backend: Backend = client ? supabaseBackend(client) : localBackend()
 
