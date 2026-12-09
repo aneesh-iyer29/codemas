@@ -1983,7 +1983,10 @@ export function buildLayout(): Layout {
       scarecrows: 0.2, lollipops: 0.05, 'lollipops-b': 0.05,
     }
     // and the square ones a box, not the round cylinder the rest get when they're about as deep as they're wide
-    const BOXY = new Set<Fam>(['hay-bales', 'crates', 'gingerbread'])
+    const BOXY = new Set<Fam>(['hay-bales', 'crates', 'gingerbread', 'hand-carts'])
+    // (a hand cart's box spans its body alone, local z -0.8 to 0.8, not the two thin handle rods reaching 0.9 m on
+    // behind it)
+    const DEPTH: Partial<Record<Fam, [number, number]>> = { 'hand-carts': [-0.8, 0.8] }
     const GHOSTS = new Set<Fam>([
       'pennants', 'hedges', 'pickets', 'holly-bushes', 'red-bushes', 'candy-canes', 'snow-lanterns', 'ground-lights',
       'gumdrops', 'sleds', 'gift-piles', 'advent-wreaths', 'chopping-blocks',
@@ -2025,8 +2028,9 @@ export function buildLayout(): Layout {
         if (!nearRail(it.x, it.z, r)) shapes.push({ kind: 'cyl', x: it.x, y: it.y + hh, z: it.z, r, hh })
         continue
       }
-      const hx = Math.max(0.12, ((bb.max.x - bb.min.x) / 2) * sx * 0.85), hz = Math.max(0.12, ((bb.max.z - bb.min.z) / 2) * sz * 0.85)
-      const cx = ((bb.max.x + bb.min.x) / 2) * sx, cz = ((bb.max.z + bb.min.z) / 2) * sz
+      const [z0, z1] = DEPTH[f] ?? [bb.min.z, bb.max.z]
+      const hx = Math.max(0.12, ((bb.max.x - bb.min.x) / 2) * sx * 0.85), hz = Math.max(0.12, ((z1 - z0) / 2) * sz * 0.85)
+      const cx = ((bb.max.x + bb.min.x) / 2) * sx, cz = ((z1 + z0) / 2) * sz
       const ry = it.ry ?? 0, c = Math.cos(ry), sn = Math.sin(ry)
       const x = it.x + cx * c + cz * sn, z = it.z - cx * sn + cz * c
       if (!BOXY.has(f) && Math.max(hx, hz) < 1.5 * Math.min(hx, hz)) {
