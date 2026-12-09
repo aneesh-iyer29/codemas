@@ -9,6 +9,7 @@ import { useGame } from './lib/store'
 import { interactables, player } from './lib/runtime'
 import { startAudio } from './lib/audio'
 import { DEFAULT_AVATAR } from './lib/types'
+import { CloseGlyph } from './ui/icons'
 import { HUD, PLAY, SHOT } from './lib/devflags'
 import { activeDef, noteLock, setInterrupt } from './activity/store'
 import { escapeActivity } from './activity/driver'
@@ -24,6 +25,30 @@ const wideEnough = () => window.innerWidth >= 900
 /** Who gets in: a mouse in a wide enough window, or, while the `touch` feature is on, a phone or tablet (the touch
     layer, at any width). With `touch` off (production until a real phone is checked) only the first. */
 const canPlay = () => (finePointer() && wideEnough()) || touchLayerOn()
+
+/**
+ * "A new version is ready", over every screen: a deploy replaced a chunk this page needs (`noteNewVersion`). Reload
+ * gets the new build; the × puts it away (it comes back at most once a minute).
+ */
+function NewVersion() {
+  const show = useGame((s) => s.newVersion)
+  if (!show) return null
+  return (
+    <div className="toasts new-version">
+      <div className="toast lg lg-thick lg-sheen lg-lens lg-capsule plain" role="alert">
+        <span className="toast-text">
+          <strong>A new version is ready</strong>
+        </span>
+        <button type="button" className="btn primary" onClick={() => window.location.reload()}>
+          Reload
+        </button>
+        <button type="button" className="close-btn" aria-label="Not now" onClick={() => useGame.setState({ newVersion: false })}>
+          <CloseGlyph size={14} />
+        </button>
+      </div>
+    </div>
+  )
+}
 
 /** When the mouse was last freed, so the Escape that freed it doesn't also open the menu (or end an activity). */
 let unlockedAt = 0
@@ -187,9 +212,16 @@ export default function App() {
       <>
         <World />
         {HUD && phase === 'ready' && <Hud />}
+        {HUD && <NewVersion />}
       </>
     )
-  if (!desktop) return <DesktopOnly tooNarrow={finePointer()} />
+  if (!desktop)
+    return (
+      <>
+        <DesktopOnly tooNarrow={finePointer()} />
+        <NewVersion />
+      </>
+    )
 
   return (
     <>
@@ -199,6 +231,7 @@ export default function App() {
       {phase === 'onboarding' && <Onboarding />}
       <Modals />
       <Loading />
+      <NewVersion />
     </>
   )
 }
