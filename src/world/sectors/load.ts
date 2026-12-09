@@ -19,22 +19,33 @@ const PARTS: { hour: number; name: string; load: () => Promise<Record<string, un
 /** The sectors this page renders (a dev `?focus=` can leave some out), in hour order. */
 export const SHOWN = PARTS.filter((s) => shows(s.hour))
 
-let chunks: Map<number, Promise<{ default: ComponentType }>> | undefined
+/** A sector's chunk once it has loaded: its component, or why it failed. */
+export type Loaded = { C: ComponentType } | { error: unknown }
+
+type Loading = { loaded: Map<number, Loaded>; all: Promise<void>; done: boolean }
+let loading: Loading | undefined
+
 /**
- * Asks for every shown sector's chunk at once (the first call; later calls return the same requests). World calls it
- * before the scene first renders. React.lazy alone would ask for a chunk only when render reached its sector, and render
- * stops at the first sector still loading: the chunks came one after another, and the loading Suspense rendered the
- * world again from scratch for each of them.
+ * Asks for every shown sector's chunk at once (the first call; later calls return the same requests), each its own
+ * chunk that loads (and, if broken, fails) on its own. World calls it before the scene first renders. React.lazy would
+ * ask for a chunk only when render reached its sector, and render stops at the first sector still loading: the chunks
+ * came one after another, and the loading Suspense rendered the world again from scratch for each of them.
  */
-export function loadSectors() {
-  if (!chunks) {
-    chunks = new Map()
-    for (const { hour, name, load } of SHOWN) {
-      const chunk = load().then((m) => ({ default: m[name] as ComponentType }))
-      // a chunk that fails is reported where its sector renders (Safe), not first as an unhandled rejection
-      chunk.catch(() => {})
-      chunks.set(hour, chunk)
-    }
+export function loadSectors(): Loading {
+  if (!loading) {
+    const loaded = new Map<number, Loaded>()
+    const l: Loading = { loaded, all: Promise.resolve(), done: false }
+    l.all = Promise.all(
+      SHOWN.map(({ hour, name, load }) =>
+        load().then(
+          (m) => void loaded.set(hour, { C: m[name] as ComponentType }),
+          (error: unknown) => void loaded.set(hour, { error }),
+        ),
+      ),
+    ).then(() => {
+      l.done = true
+    })
+    loading = l
   }
-  return chunks
+  return loading
 }

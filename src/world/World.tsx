@@ -199,6 +199,8 @@ function ReadySignal() {
  * with, which the shadow map and multisampling keep until a reload (FEATURES.md §2.10).
  */
 function Scene({ tier, lowAtLoad }: { tier: Quality; lowAtLoad: boolean }) {
+  // read first, before anything below renders: Sectors renders only in a pass that began with every chunk in
+  const sectorsReady = loadSectors().done
   const date = useClock(30)
   const hemi = useRef<THREE.HemisphereLight>(null)
   const overworld = useRef<THREE.Group>(null)
@@ -286,7 +288,7 @@ function Scene({ tier, lowAtLoad }: { tier: Quality; lowAtLoad: boolean }) {
               </Safe>
             </group>
           )}
-          <Sectors />
+          <Sectors ready={sectorsReady} />
           <Pois />
           {railMask && <primitive object={railMask} />}
           {/* last, so the terrain's collider (its box covers the whole world) is made after the rest of the overworld's:
