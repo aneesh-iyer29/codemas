@@ -9,6 +9,7 @@ import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js
 import { FAR_BANDS, GIANTS, hollowDepth, OX, OZ, PATH_LANTERN, POND, PX, PZ, RAVINE, ravineU, site, SITES, TRAILS, trailDist, uOf, vOf, vistaHalf, wX, wZ } from '../biomes/library'
 import { groundHeight, rng } from '../../shape'
 import { blocked } from '../frame'
+import { railBlocked } from '../../rail/route'
 import { groundDisc, groundStrip, type Item, scatterDisc, scatterWedge, type Shape, slopeAt } from '../scatter'
 import type { LShape, Landmark } from './landmarks'
 import type { V3 } from './asm'
@@ -281,10 +282,10 @@ export function makeLayout(lm: { great: Landmark; ridge: Landmark; gate: Landmar
 
   // ---- lantern posts ---------------------------------------------------------------------------------------
   const posts: Item[] = []
-  // posts by a path or trail get a slim collider so nobody walks through them
-  const post = (x: number, z: number, towardX: number, towardZ: number, solid = true) => {
+  // every post gets a collider at the shaft's girth, nearly its full height (none inside the rail's keep-out)
+  const post = (x: number, z: number, towardX: number, towardZ: number) => {
     posts.push({ x, y: g(x, z) - 0.05, z, ry: armYaw(towardX - x, towardZ - z) })
-    if (solid) cols.push({ kind: 'cyl', x, y: g(x, z) + 1.5, z, r: 0.15, hh: 1.5 })
+    if (!railBlocked(x, z, 0.06)) cols.push({ kind: 'cyl', x, y: g(x, z) + 1.4, z, r: 0.06, hh: 1.45 })
     occ.add(x, z, 0.4)
   }
   for (let u = PATH_LANTERN.u0, k = 0; u <= PATH_LANTERN.u1; u += PATH_LANTERN.step, k++) {
@@ -310,17 +311,17 @@ export function makeLayout(lm: { great: Landmark; ridge: Landmark; gate: Landmar
     }
   }
   // lanterns at the gate's feet, round the glade, the Great Tree and both ends of the bridge
-  for (const s of [-1, 1]) post(wX(S.gate.u + 2.6, s * 4.4), wZ(S.gate.u + 2.6, s * 4.4), wX(S.gate.u + 2.6, 0), wZ(S.gate.u + 2.6, 0), false)
+  for (const s of [-1, 1]) post(wX(S.gate.u + 2.6, s * 4.4), wZ(S.gate.u + 2.6, s * 4.4), wX(S.gate.u + 2.6, 0), wZ(S.gate.u + 2.6, 0))
   for (let i = 0; i < 4; i++) {
     const ang = (i / 4) * TAU + 0.4
     const pu = S.glade.u + Math.cos(ang) * 10.5, pv = S.glade.v + Math.sin(ang) * 10.5
-    post(wX(pu, pv), wZ(pu, pv), S.glade.x, S.glade.z, false)
+    post(wX(pu, pv), wZ(pu, pv), S.glade.x, S.glade.z)
   }
   for (let i = 0; i < 7; i++) {
     const ang = (i / 7) * TAU + Math.PI / 7
     const pu = S.great.u + Math.cos(ang) * 23, pv = S.great.v + Math.sin(ang) * 23
     if (trailDist(pu, pv) < 3) continue
-    post(wX(pu, pv), wZ(pu, pv), S.great.x, S.great.z, false)
+    post(wX(pu, pv), wZ(pu, pv), S.great.x, S.great.z)
   }
   for (const k of [-span / 2 - 3.2, span / 2 + 3.2]) for (const s of [-1, 1]) post(wX(bridgeC.u + k, 8 + s * 2.6), wZ(bridgeC.u + k, 8 + s * 2.6), wX(bridgeC.u + k, 8), wZ(bridgeC.u + k, 8))
 
@@ -459,14 +460,13 @@ export function makeLayout(lm: { great: Landmark; ridge: Landmark; gate: Landmar
   stack(480, -95, 0)
 
   // ---- signs, boxes, pillars, waystones, fence ---------------------------------------------------------------
-  // posts this close to the path or a trail get a slim collider (players brush past them)
-  const walkDist = (u: number, v: number) => Math.min(trailDist(u, v), u < 336 ? Math.abs(v) : Infinity)
+  // owl boxes: a collider on the post (the box itself is overhead)
   const owlBoxes: Item[] = []
   for (const [u, v] of [[160, -22], [200, 26], [246, 30], [228, -44], [300, -40], [366, -36], [366, 50], [440, -58], [482, 30], [508, -12], [425, 95]] as [number, number][]) {
     const x = wX(u, v), z = wZ(u, v)
     if (occ.hit(x, z, 1)) continue
     owlBoxes.push({ x, y: g(x, z) - 0.05, z, ry: yawOf(-x, -z) + (rand() - 0.5) })
-    if (walkDist(u, v) < 6) cols.push({ kind: 'cyl', x, y: g(x, z) + 1.2, z, r: 0.15, hh: 1.2 })
+    cols.push({ kind: 'cyl', x, y: g(x, z) + 1.075, z, r: 0.065, hh: 1.125 })
     occ.add(x, z, 0.5)
   }
   const signs: Item[] = []
@@ -488,8 +488,10 @@ export function makeLayout(lm: { great: Landmark; ridge: Landmark; gate: Landmar
   const freeLibs: Item[] = []
   for (const [u, v, fu, fv] of [[125, 7.5, 125, 0], [163, 34, 160, 25], [338, 61, 338, 64], [400, -2, 395, 3]] as [number, number, number, number][]) {
     const x = wX(u, v), z = wZ(u, v)
-    freeLibs.push({ x, y: g(x, z) - 0.05, z, ry: yawOf(wX(fu, fv) - x, wZ(fu, fv) - z) })
-    if (walkDist(u, v) < 6) cols.push({ kind: 'cyl', x, y: g(x, z) + 0.95, z, r: 0.35, hh: 0.95 })
+    const y = g(x, z) - 0.05, ry = yawOf(wX(fu, fv) - x, wZ(fu, fv) - z)
+    freeLibs.push({ x, y, z, ry })
+    // the post, and the cabinet on it at head height
+    cols.push({ kind: 'cyl', x, y: y + 0.57, z, r: 0.065, hh: 0.57 }, { kind: 'box', x, y: y + 1.465, z, hx: 0.31, hy: 0.315, hz: 0.21, ry })
     occ.add(x, z, 0.5)
   }
   const pillars: Item[] = []
@@ -516,39 +518,25 @@ export function makeLayout(lm: { great: Landmark; ridge: Landmark; gate: Landmar
   }
   for (const [u, v] of [[150, -9], [190, 9.5], [224, -10], [256, 9], [300, 9.5], [S.cipher.u + 5, S.cipher.v - 14], [S.well.u - 5, S.well.v - 5], [350, -60], [356, 70], [395, -78], [420, -30], [438, 40], [492, -30], [520, 20], [470, -70], [446, 62]] as [number, number][]) way(u, v)
 
-  // the old split-rail fence where the woods thin toward the railway (one collider per run of up to six
-  // rail sections, tall enough to cover the run's rise and fall)
+  // the old split-rail fence where the woods thin toward the railway. The line bends a little, so each 6.4 m
+  // section lies along the chord between its own ends (the runs meet end to end) and has its own collider inside
+  // its top rail: a bar about 1 m up stops a player as surely as a wall, and leaves the gaps under it open to see
+  // through (the rails stand level, so on the slopes here the bar sits 0.7 to 1.5 m over the ground)
   const fence: Item[] = []
   {
-    let run: Item[] = []
-    const flush = () => {
-      if (!run.length) return
-      const a = run[0], b = run[run.length - 1]
-      let lo = Infinity, hi = -Infinity
-      for (const it of run) {
-        const h = g(it.x, it.z)
-        lo = Math.min(lo, h)
-        hi = Math.max(hi, h)
-      }
-      const x = (a.x + b.x) / 2, z = (a.z + b.z) / 2
-      cols.push({ kind: 'box', x, y: (lo + hi + 1.4) / 2, z, hx: run.length * 3.2, hy: (hi - lo + 1.5) / 2, hz: 0.12, ry: run.length > 1 ? yawOf(b.z - a.z, a.x - b.x) : a.ry })
-      run = []
+    const line = (r: number) => {
+      const a = 120 * DEG + 13.7 * DEG + Math.sin(r * 0.05) * 0.25 * DEG
+      return { x: Math.sin(a) * r, z: -Math.cos(a) * r }
     }
     for (let r = 312; r < 546; r += 6.4) {
-      if (Math.sin(r * 0.37) > 0.72) {
-        flush()
-        continue
-      }
-      const off = 13.7 * DEG + Math.sin(r * 0.05) * 0.25 * DEG
-      const x = Math.sin(120 * DEG + off) * r, z = -Math.cos(120 * DEG + off) * r
-      const ry = yawOf(OX, OZ) + Math.PI / 2 + off
+      if (Math.sin(r * 0.37) > 0.72) continue
+      const { x, z } = line(r), a = line(r - 3.2), b = line(r + 3.2)
+      const ry = armYaw(a.x - b.x, a.z - b.z)
       const it: Item = { x, y: g(x, z) - 0.06, z, ry, rz: 0 }
       fence.push(it)
       occ.add(x, z, 1)
-      run.push(it)
-      if (run.length === 6) flush()
+      if (!railBlocked(x, z, 3.2)) cols.push({ kind: 'box', x, y: it.y + 1.11, z, hx: 3.2, hy: 0.045, hz: 0.05, ry })
     }
-    flush()
   }
 
   // ---- trees: young broadleaf, bare winter trees, birch scrub ---------------------------------------------
@@ -629,19 +617,24 @@ export function makeLayout(lm: { great: Landmark; ridge: Landmark; gate: Landmar
     const ry = p.t * TAU
     logs.push({ x: p.x, y: p.y - 0.1, z: p.z, ry })
     const L = 5
-    // deep in the woods, far from every path and trail, a log is scenery: its collider goes to the posts
-    if (walkDist(uOf(p.x, p.z), vOf(p.x, p.z)) < 35) cols.push({ kind: 'box', x: p.x, y: p.y + 0.4, z: p.z, hx: L / 2, hy: 0.42, hz: 0.48, ry })
+    // a box inside the log (it bends a little either side of its axis), under its top: players step onto it
+    if (!railBlocked(p.x, p.z, L / 2)) cols.push({ kind: 'box', x: p.x, y: p.y + 0.28, z: p.z, hx: L / 2 - 0.2, hy: 0.28, hz: 0.2, ry })
     occ.add(p.x, p.z, L / 2)
     if (i % 7 === 3 && squirrels.length < 7) squirrels.push({ x: p.x + Math.cos(ry) * 0.6, y: p.y + 0.72, z: p.z - Math.sin(ry) * 0.6, ry: ry + Math.PI / 2 })
   })
   const stumps: Item[] = []
+  // a stump whose cap stands 0.8 m or more (s >= 1.06) is solid: a drum inside the bole, from below the ground to the cap
+  const stump = (x: number, y: number, z: number, s: number, ry: number) => {
+    stumps.push({ x, y, z, s, ry })
+    if (s >= 1.06 && !railBlocked(x, z, 0.55 * s)) cols.push({ kind: 'cyl', x, y: y + 0.3 * s, z, r: 0.55 * s, hh: 0.5 * s })
+  }
   scatterWedge(HOUR, 4421, 46, {
     r0: 116,
     r1: 548,
     spacing: 11,
     filter: (x, z) => freeGround(x, z, 1.5) && !occ.hit(x, z, 1.5),
   }).forEach((p) => {
-    stumps.push({ x: p.x, y: p.y - 0.08, z: p.z, s: 0.8 + p.t * 0.5, ry: p.u * TAU })
+    stump(p.x, p.y - 0.08, p.z, 0.8 + p.t * 0.5, p.u * TAU)
     occ.add(p.x, p.z, 1.1)
   })
   const boulders: Item[] = []
@@ -656,7 +649,8 @@ export function makeLayout(lm: { great: Landmark; ridge: Landmark; gate: Landmar
     // a big boulder keeps its whole bulk off the spoke path
     if (uOf(p.x, p.z) < 322 && Math.abs(vOf(p.x, p.z)) < 2.6 + 1.1 * s) return
     boulders.push({ x: p.x, y: p.y - 0.25 * s, z: p.z, s, ry: p.u * TAU })
-    if (s >= 1.5) cols.push({ kind: 'ball', x: p.x, y: p.y - 0.1, z: p.z, r: 1.05 * s })
+    // every boulder is solid: a ball inside its main lump, centred at ground level where the lump is widest
+    if (!railBlocked(p.x, p.z, 0.92 * s)) cols.push({ kind: 'ball', x: p.x, y: p.y, z: p.z, r: 0.92 * s })
     occ.add(p.x, p.z, 1.4 * s)
   })
 
@@ -778,7 +772,7 @@ export function makeLayout(lm: { great: Landmark; ridge: Landmark; gate: Landmar
       ;(i % 3 === 0 ? mushGlow : i % 3 === 1 ? mushRed : leafPiles).push({ x: p.x, y: p.y - 0.03, z: p.z, s: 0.85 + p.t * 0.6, ry: p.u * TAU })
     })
     scatterDisc(pc.x, pc.z, 67, 4464, 6, { ignoreBlocked: true, spacing: 12, filter: (x, z) => band(x, z, 49) }).forEach((p) => {
-      stumps.push({ x: p.x, y: p.y - 0.08, z: p.z, s: 0.8 + p.t * 0.4, ry: p.u * TAU })
+      stump(p.x, p.y - 0.08, p.z, 0.8 + p.t * 0.4, p.u * TAU)
       occ.add(p.x, p.z, 1.1)
     })
   }
