@@ -9,10 +9,9 @@
 import { useMemo, useRef } from 'react'
 import { useFrame } from '@react-three/fiber'
 import { Text } from '@react-three/drei'
-import { CuboidCollider, CylinderCollider, RigidBody } from '@react-three/rapier'
 import * as THREE from 'three'
 import { Detail, FONT_BODY, FONT_DISPLAY, type HidingSpot } from './kit'
-import { glowMaterial, propMaterial, propMaterialBare } from '../sectors/scatter'
+import { type ColliderDef, FixedColliders, glowMaterial, propMaterial, propMaterialBare } from '../sectors/scatter'
 import type { Built } from '../sectors/mill/asm'
 import { buildPoi, type PShape } from '../sectors/mill/poi'
 import { HOUSE, HOUSE_SPOTS } from '../sectors/mill/house'
@@ -42,19 +41,16 @@ function Group({ name, b, shadow, bare }: { name: string; b: Built; shadow: bool
   )
 }
 
+/** A POI shape as collider props: a box turns about Y, then tilts about its own X (Euler order YXZ). */
+function poiDef(s: PShape): ColliderDef {
+  if (s.kind === 'box') return { shape: 'cuboid', args: [s.hx, s.hy, s.hz], position: [s.x, s.y, s.z], rotation: [s.rx ?? 0, s.ry ?? 0, 0, 'YXZ'] }
+  return { shape: 'cylinder', args: [s.hh, s.r], position: [s.x, s.y, s.z] }
+}
+
 /** All the POI's colliders in one fixed body (boxes may tilt about their own X, for the footbridge's ramp). */
 function Colliders({ shapes }: { shapes: PShape[] }) {
-  return (
-    <RigidBody type="fixed" colliders={false}>
-      {shapes.map((s, i) =>
-        s.kind === 'box' ? (
-          <CuboidCollider key={i} args={[s.hx, s.hy, s.hz]} position={[s.x, s.y, s.z]} rotation={[s.rx ?? 0, s.ry ?? 0, 0, 'YXZ']} />
-        ) : (
-          <CylinderCollider key={i} args={[s.hh, s.r]} position={[s.x, s.y, s.z]} />
-        ),
-      )}
-    </RigidBody>
-  )
+  const defs = useMemo(() => shapes.map(poiDef), [shapes])
+  return <FixedColliders colliders={defs} />
 }
 
 export function Mill() {

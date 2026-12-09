@@ -9,9 +9,8 @@ import { useMemo, useRef } from 'react'
 import { useFrame } from '@react-three/fiber'
 import { Text } from '@react-three/drei'
 import * as THREE from 'three'
-import { CuboidCollider, CylinderCollider, RigidBody } from '@react-three/rapier'
 import { Detail, FONT_BODY, FONT_DISPLAY, type HidingSpot } from './kit'
-import { glowMaterial, propMaterial, propMaterialBare } from '../sectors/scatter'
+import { type ColliderDef, FixedColliders, glowMaterial, propMaterial, propMaterialBare } from '../sectors/scatter'
 import { canopyMaterial } from '../sectors/library/mats'
 import { lumpGeo } from '../sectors/library/asm'
 import { LIBRARY_SPOTS, libraryParts, type PCol } from '../sectors/library/poi'
@@ -41,18 +40,16 @@ const useLibMats = () => useMemo(() => (_mats ??= makeMats()), [])
 
 const _o = new THREE.Object3D()
 
+/** A POI shape as collider props: a box's rotation is the Euler [rx, ry, 0] (order XYZ). */
+function poiDef(s: PCol): ColliderDef {
+  if (s.kind === 'box') return { shape: 'cuboid', args: [s.hx, s.hy, s.hz], position: [s.x, s.y, s.z], rotation: [s.rx ?? 0, s.ry ?? 0, 0] }
+  return { shape: 'cylinder', args: [s.hh, s.r], position: [s.x, s.y, s.z] }
+}
+
+/** All the POI's colliders in one fixed body. */
 function Colliders({ shapes }: { shapes: PCol[] }) {
-  return (
-    <RigidBody type="fixed" colliders={false}>
-      {shapes.map((s, i) =>
-        s.kind === 'box' ? (
-          <CuboidCollider key={i} args={[s.hx, s.hy, s.hz]} position={[s.x, s.y, s.z]} rotation={[s.rx ?? 0, s.ry ?? 0, 0]} />
-        ) : (
-          <CylinderCollider key={i} args={[s.hh, s.r]} position={[s.x, s.y, s.z]} />
-        ),
-      )}
-    </RigidBody>
-  )
+  const defs = useMemo(() => shapes.map(poiDef), [shapes])
+  return <FixedColliders colliders={defs} />
 }
 
 export function Library() {
