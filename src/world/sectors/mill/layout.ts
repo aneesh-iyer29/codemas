@@ -5,7 +5,6 @@
  * + toward 3 o'clock) from the same layout the biome carves into the terrain.
  */
 import * as THREE from 'three'
-import { railBlocked, trackCoords } from '../../rail/route'
 import { groundHeight, rng } from '../../shape'
 import type { Item } from '../scatter'
 import {
@@ -317,18 +316,11 @@ export function buildLayout(): Layout {
    *  may be drawn 1 m or more over that ground (on a cross-slope a player would step onto the box from the high side,
    *  and over a prop drawn too tall to step over), each box tilted along the slope as the segments are. A stretch's
    *  ends carry on as far as the mesh does, except within 4 m of `gate` (world x, z), which keeps the gate's latch gap
-   *  open. By the railway a piece also ends before its box would come within 6 m of the track or into the corridor as
-   *  `rail.conflicts(6)` measures a collider (by its round extent), and a lone segment's box that would is left out. */
+   *  open. */
   const runBoxes = (fam: Family, segs: readonly (readonly [Item, number])[], gate?: readonly [number, number]) => {
     const rc = RUN_COL[fam]
     if (!rc) return
     const [T, H, lo, side, ext, drawn] = rc
-    // clear of the rail as conflicts(6) tests a collider of round extent e at (x, z)
-    const tc = { s: 0, d: 0 }
-    const clear = (x: number, z: number, e: number) => {
-      trackCoords(x, z, tc)
-      return abs(tc.d) - e >= 6 && !railBlocked(x, z, e)
-    }
     // each segment's ends on the ground plan and its drawn base there: placeSeg tilts it by rz about its middle
     const ends = segs.map(([it, hs]) => {
       const c = cos(it.ry ?? 0) * hs, s = sin(it.ry ?? 0) * hs, dh = Math.tan(it.rz ?? 0) * hs
@@ -363,8 +355,6 @@ export function buildLayout(): Layout {
       }
       if (rhi - rlo > H - lo) return null
       const b0 = mb - slope * mt + rlo
-      // its box (with room for a stretch's end carrying on) clear of the rail
-      if (k1 > k0 && !clear(xa + dx / 2, za + dz / 2, hypot(T / 2, hypot(len, slope * len) / 2 + ext + 0.3))) return null
       // the top over the highest drawn ground beside each face (a player's reach off it), at the joints and between
       const px = (-dz / len) * (T / 2 + 0.4), pz = (dx / len) * (T / 2 + 0.4)
       for (let k = k0; k <= k1; k++)
@@ -389,11 +379,10 @@ export function buildLayout(): Layout {
       if (len > 1 && min(hypot(xa, za), hypot(xb, zb)) < 594) {
         // local z runs up the slope; the centre sits (H − 0.2) / 2 up the box's own tilted y from its base line
         const th = atan2(bb - ba, len), mid = (H - 0.2) / 2
-        const box = {
+        shapes.push({
           kind: 'box', x: (xa + xb) / 2 - (dx / len) * sin(th) * mid, y: (ba + bb) / 2 + cos(th) * mid, z: (za + zb) / 2 - (dz / len) * sin(th) * mid,
           hx: T / 2, hy: (H + 0.2) / 2, hz: hypot(len, bb - ba) / 2, ry: atan2(dx, dz), rx: -th,
-        } as const
-        if (clear(box.x, box.z, hypot(box.hx, box.hz))) shapes.push(box)
+        })
       }
       k0 = k1 + 1
     }
