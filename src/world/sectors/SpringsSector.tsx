@@ -306,12 +306,13 @@ function build() {
   }
   for (const r of L.lava) rockBoxes(lavaGeo(), r)
   for (const g of L.granite) rockBoxes(graniteGeo(), g)
-  // obsidian clusters whose tallest shard stands 0.8 m or more (1.17 s): a ball in the middle shard, the biggest
-  // that keeps inside it (it leans, so no post fits); the jizo and the cairns from scale 1: the widest posts on their
-  // axes that keep inside them, to 0.86 s (the hat) and to 0.45 s (the fourth stone of the stack)
+  // obsidian clusters whose tallest shard stands 0.8 m or more (1.17 s): a post up the middle of the cluster, 0.2 s
+  // across the middle shard's foot, to 0.85 m (so it can't be stepped over) but 0.1 s under the shard's tip; the jizo
+  // and the cairns from scale 1: the widest posts on their axes that keep inside them, to 0.86 s (the hat) and to
+  // 0.45 s (the fourth stone of the stack)
   for (const o of L.obsidian) {
     const s = o.s ?? 1
-    if (s >= 0.74 && reachable(o.x, o.z, 0.12 * s)) shapes.push({ kind: 'ball', x: o.x, y: o.y + 0.383 * s, z: o.z, r: 0.12 * s })
+    if (1.17 * s >= 0.8 && reachable(o.x, o.z, 0.2 * s)) cylAt(o.x, o.y, o.z, 0.2 * s, Math.min(1.07 * s, Math.max(0.85, 0.85 * s)))
   }
   for (const j of L.jizo) {
     const s = j.s ?? 1
