@@ -44,6 +44,185 @@ const shrubProp = lazy(() =>
 /** Distance (m) from the lift line's cleared corridor (towers + cables), from the bottom wheel up. */
 const liftClear = (x: number, z: number) => (x > LIFT.x0 - 4 && x < LIFT.x1 + 14 ? Math.abs(z - LIFT.z) : 1e9)
 
+/** Squared distance from (px, py, pz) to the triangle whose corners start at offsets a, b and c of V (Ericson's closest point). */
+function triDist2(V: ArrayLike<number>, a: number, b: number, c: number, px: number, py: number, pz: number) {
+  const ax = V[a], ay = V[a + 1], az = V[a + 2]
+  const abx = V[b] - ax, aby = V[b + 1] - ay, abz = V[b + 2] - az, acx = V[c] - ax, acy = V[c + 1] - ay, acz = V[c + 2] - az
+  const apx = px - ax, apy = py - ay, apz = pz - az
+  const d1 = abx * apx + aby * apy + abz * apz, d2 = acx * apx + acy * apy + acz * apz
+  if (d1 <= 0 && d2 <= 0) return apx * apx + apy * apy + apz * apz
+  const bpx = px - V[b], bpy = py - V[b + 1], bpz = pz - V[b + 2]
+  const d3 = abx * bpx + aby * bpy + abz * bpz, d4 = acx * bpx + acy * bpy + acz * bpz
+  if (d3 >= 0 && d4 <= d3) return bpx * bpx + bpy * bpy + bpz * bpz
+  let qx: number, qy: number, qz: number
+  const vc = d1 * d4 - d3 * d2
+  if (vc <= 0 && d1 >= 0 && d3 <= 0) {
+    const v = d1 / (d1 - d3)
+    qx = apx - v * abx
+    qy = apy - v * aby
+    qz = apz - v * abz
+    return qx * qx + qy * qy + qz * qz
+  }
+  const cpx = px - V[c], cpy = py - V[c + 1], cpz = pz - V[c + 2]
+  const d5 = abx * cpx + aby * cpy + abz * cpz, d6 = acx * cpx + acy * cpy + acz * cpz
+  if (d6 >= 0 && d5 <= d6) return cpx * cpx + cpy * cpy + cpz * cpz
+  const vb = d5 * d2 - d1 * d6
+  if (vb <= 0 && d2 >= 0 && d6 <= 0) {
+    const w = d2 / (d2 - d6)
+    qx = apx - w * acx
+    qy = apy - w * acy
+    qz = apz - w * acz
+    return qx * qx + qy * qy + qz * qz
+  }
+  const va = d3 * d6 - d5 * d4
+  if (va <= 0 && d4 - d3 >= 0 && d5 - d6 >= 0) {
+    const w = (d4 - d3) / (d4 - d3 + (d5 - d6))
+    qx = bpx - w * (V[c] - V[b])
+    qy = bpy - w * (V[c + 1] - V[b + 1])
+    qz = bpz - w * (V[c + 2] - V[b + 2])
+    return qx * qx + qy * qy + qz * qz
+  }
+  const den = 1 / (va + vb + vc), v = vb * den, w = vc * den
+  qx = apx - abx * v - acx * w
+  qy = apy - aby * v - acy * w
+  qz = apz - abz * v - acz * w
+  return qx * qx + qy * qy + qz * qz
+}
+
+/**
+ * The unit crag (cragProp's rock) to fit colliders in: its vertices, the triangles of its outside as offsets of
+ * their corners (its three lumps overlap: a triangle counts when the point just off its face lies outside all of
+ * them, where the whole surface's winding number is under a half), and candidate ball centres inside it, on a
+ * grid along its length.
+ */
+const unitCrag = lazy(() => {
+  // the prop is a triangle soup: weld it, one vertex per position
+  const P = cragProp().solid!.attributes.position.array
+  const ids = new Map<string, number>(), V: number[] = [], I: number[] = []
+  for (let i = 0; i < P.length; i += 3) {
+    const key = `${P[i]},${P[i + 1]},${P[i + 2]}`
+    let id = ids.get(key)
+    if (id === undefined) {
+      id = V.length / 3
+      ids.set(key, id)
+      V.push(P[i], P[i + 1], P[i + 2])
+    }
+    I.push(id)
+  }
+  const winding = (px: number, py: number, pz: number) => {
+    let w = 0
+    for (let t = 0; t < I.length; t += 3) {
+      const a = 3 * I[t], b = 3 * I[t + 1], c = 3 * I[t + 2]
+      const ax = V[a] - px, ay = V[a + 1] - py, az = V[a + 2] - pz, bx = V[b] - px, by = V[b + 1] - py, bz = V[b + 2] - pz, cx = V[c] - px, cy = V[c + 1] - py, cz = V[c + 2] - pz
+      const la = Math.hypot(ax, ay, az), lb = Math.hypot(bx, by, bz), lc = Math.hypot(cx, cy, cz)
+      const det = ax * (by * cz - bz * cy) - ay * (bx * cz - bz * cx) + az * (bx * cy - by * cx)
+      w += Math.atan2(det, la * lb * lc + (ax * bx + ay * by + az * bz) * lc + (ax * cx + ay * cy + az * cz) * lb + (bx * cx + by * cy + bz * cz) * la)
+    }
+    return w / (2 * Math.PI)
+  }
+  const tris: number[] = []
+  for (let t = 0; t < I.length; t += 3) {
+    const a = 3 * I[t], b = 3 * I[t + 1], c = 3 * I[t + 2]
+    const ux = V[b] - V[a], uy = V[b + 1] - V[a + 1], uz = V[b + 2] - V[a + 2], vx = V[c] - V[a], vy = V[c + 1] - V[a + 1], vz = V[c + 2] - V[a + 2]
+    const n = [uy * vz - uz * vy, uz * vx - ux * vz, ux * vy - uy * vx], nl = Math.hypot(n[0], n[1], n[2]) || 1
+    const q = (k: number) => (V[a + k] + V[b + k] + V[c + k]) / 3 + (0.01 * n[k]) / nl
+    if (winding(q(0), q(1), q(2)) < 0.5) tris.push(a, b, c)
+  }
+  const cands: number[] = []
+  for (const y of [0.45, 0.65])
+    for (const x of [-1.1, -0.85, -0.6, -0.3, 0, 0.3, 0.6, 0.85, 1.1]) for (const z of [-0.55, -0.25, 0, 0.25, 0.55]) if (winding(x, y, z) > 0.5) cands.push(x, y, z)
+  return { V, tris, cands }
+})
+
+/**
+ * Balls for a crag (turned ry, scaled sx, sy, sz, its snow at `snow`) inside its drawn rock: candidate centres
+ * (unitCrag) grown to the rock's surface plus 0.2 m, picked one at a time for the most of the rock's outside they
+ * guard until a walker heading for the crag's middle is stopped before getting 0.4 m into it anywhere 0.7-1.7 m
+ * over the snow, six balls at most. The corners and centres of the outside's triangles stand for it; a ball guards
+ * one when a walker (r 0.38, body 0.38-1.38 m up) coming along the line from the middle out through it meets the
+ * ball before the walker's front gets there.
+ */
+function cragBalls(c: { x: number; y: number; z: number; sx: number; sy: number; sz: number; ry: number }, snow: number): SkiShape[] {
+  const { V, tris, cands } = unitCrag()
+  const cos = Math.cos(c.ry), sin = Math.sin(c.ry)
+  const W = new Float64Array(V.length)
+  for (let i = 0; i < V.length; i += 3) {
+    W[i] = c.x + V[i] * c.sx * cos + V[i + 2] * c.sz * sin
+    W[i + 1] = c.y + V[i + 1] * c.sy
+    W[i + 2] = c.z - V[i] * c.sx * sin + V[i + 2] * c.sz * cos
+  }
+  // the outside's triangles that rise out of the snow, each with its centre and the radius around it that holds it
+  const T: number[] = [], M: number[] = []
+  const corners = new Map<number, number>() // corner -> of how many of them
+  for (let t = 0; t < tris.length; t += 3) {
+    const k = [tris[t], tris[t + 1], tris[t + 2]]
+    if (Math.max(W[k[0] + 1], W[k[1] + 1], W[k[2] + 1]) <= snow + 0.05) continue
+    const mx = (W[k[0]] + W[k[1]] + W[k[2]]) / 3, my = (W[k[0] + 1] + W[k[1] + 1] + W[k[2] + 1]) / 3, mz = (W[k[0] + 2] + W[k[1] + 2] + W[k[2] + 2]) / 3
+    T.push(...k)
+    M.push(mx, my, mz, Math.sqrt(Math.max(...k.map((v) => (W[v] - mx) ** 2 + (W[v + 1] - my) ** 2 + (W[v + 2] - mz) ** 2))))
+    for (const v of k) corners.set(v, (corners.get(v) ?? 0) + 1)
+  }
+  // the points to guard, 0.7-1.7 m over the snow under them: ground, the way out from the middle (x, z), how far out, weight
+  const tg: number[] = []
+  const target = (x: number, y: number, z: number, n: number) => {
+    const g = groundHeight(x, z), rho = Math.hypot(x - c.x, z - c.z)
+    if (y > g + 0.7 && y < g + 1.7) tg.push(g, (x - c.x) / rho, (z - c.z) / rho, rho, n)
+  }
+  for (const [v, n] of corners) target(W[v], W[v + 1], W[v + 2], n)
+  for (let i = 0; i < M.length; i += 4) target(M[i], M[i + 1], M[i + 2], 1)
+  const balls: { x: number; y: number; z: number; r: number; guards: number[] }[] = []
+  for (let i = 0; i < cands.length; i += 3) {
+    const x = c.x + cands[i] * c.sx * cos + cands[i + 2] * c.sz * sin, y = c.y + cands[i + 1] * c.sy, z = c.z - cands[i] * c.sx * sin + cands[i + 2] * c.sz * cos
+    // the nearest triangle: start from the one with the nearest centre, skip those whose sphere lies farther
+    let near = 0, nd = Infinity
+    for (let k = 0; k < M.length; k += 4) {
+      const e = (M[k] - x) ** 2 + (M[k + 1] - y) ** 2 + (M[k + 2] - z) ** 2
+      if (e < nd) {
+        nd = e
+        near = (k / 4) * 3
+      }
+    }
+    let d2 = triDist2(W, T[near], T[near + 1], T[near + 2], x, y, z)
+    for (let k = 0, t = 0; k < M.length; k += 4, t += 3) {
+      const lb = Math.sqrt((M[k] - x) ** 2 + (M[k + 1] - y) ** 2 + (M[k + 2] - z) ** 2) - M[k + 3]
+      if (lb > 0 && lb * lb >= d2) continue
+      d2 = Math.min(d2, triDist2(W, T[t], T[t + 1], T[t + 2], x, y, z))
+    }
+    const r = Math.sqrt(d2) + 0.2
+    if (r <= 0.3) continue
+    const guards: number[] = []
+    for (let j = 0; j < tg.length; j += 5) {
+      const bx = x - c.x, bz = z - c.z, a = bx * tg[j + 1] + bz * tg[j + 2], w = Math.abs(bx * tg[j + 2] - bz * tg[j + 1])
+      const dv = Math.max(0, Math.abs(y - (tg[j] + 0.88)) - 0.5), rad = (r + 0.38) ** 2 - w * w - dv * dv
+      if (rad > 0 && a + Math.sqrt(rad) >= tg[j + 3] - 0.02) guards.push(j)
+    }
+    balls.push({ x, y, z, r, guards })
+  }
+  let left = 0
+  for (let j = 0; j < tg.length; j += 5) left += tg[j + 4]
+  const done = new Uint8Array(tg.length)
+  const out: SkiShape[] = []
+  while (out.length < 6 && left > 0) {
+    let best: (typeof balls)[number] | null = null, most = 0
+    for (const b of balls) {
+      let k = 0
+      for (const j of b.guards) if (!done[j]) k += tg[j + 4]
+      if (k > most) {
+        most = k
+        best = b
+      }
+    }
+    if (!best) break
+    for (const j of best.guards)
+      if (!done[j]) {
+        done[j] = 1
+        left -= tg[j + 4]
+      }
+    out.push({ kind: 'ball', x: best.x, y: best.y, z: best.z, r: best.r })
+  }
+  return out
+}
+
 export const natureData = lazy(() => {
   const colliders: SkiShape[] = []
   const firs: Item[] = []
@@ -54,15 +233,13 @@ export const natureData = lazy(() => {
   const hedge: Item[] = []
   const shrubs: Item[] = []
   // a crag stops you where its drawn top stands 0.8 m or more over the snow beside it (the lowest of its middle
-  // and the ends of its rock, on a slope): a ball in each end of its rock, sized to the rock's height and depth
-  // so neither stands above it
+  // and the ends of its rock, on a slope): balls fitted inside its drawn rock (cragBalls)
   const crag = (c: { x: number; y: number; z: number; sx: number; sy: number; sz: number; ry: number }) => {
     crags.push(c)
     const cos = Math.cos(c.ry), sin = Math.sin(c.ry), ex = 1.25 * c.sx, ez = 0.95 * c.sz
     const snow = Math.min(...[[0, 0], [ex, 0], [-ex, 0], [0, ez], [0, -ez]].map(([lx, lz]) => groundHeight(c.x + lx * cos + lz * sin, c.z - lx * sin + lz * cos)))
     if (Math.hypot(c.x, c.z) >= 596 || c.y + 1.58 * c.sy - snow < 0.8) return
-    const r = 0.9 * Math.min(1.05 * c.sy, 0.95 * c.sz), d = 0.45 * (ex - r)
-    for (const k of [-1, 1]) colliders.push({ kind: 'ball', x: c.x + k * d * cos, y: c.y + 0.55 * c.sy, z: c.z - k * d * sin, r })
+    colliders.push(...cragBalls(c, snow))
   }
 
   // alpine firs in the play area: glades between runs, clumps on knolls, thickening toward the woods

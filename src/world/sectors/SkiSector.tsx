@@ -159,8 +159,11 @@ const DISTRICTS: [string, number, number, number, boolean][] = [
   ['bleachers', 356, -51, 9, true],
   ['snowmen', 276, 22, 5, false],
 ]
-/** Colliders the sector may hold, rideable ones included (sector caps are 1,100; the ski sector is planned at about 800). */
-const COLLIDER_BUDGET = 800
+/**
+ * Colliders the sector may hold, rideable ones included (sector caps are 1,100; the ski sector was planned at about
+ * 800, and the crags' fitted balls take it to about 884 with every fir trunk kept).
+ */
+const COLLIDER_BUDGET = 890
 /** Prop types that stay instanced everywhere (fields of many identical things). */
 const NEVER_BAKE = new Set(['mogul', 'marker', 'hydrant', 'berm'])
 
