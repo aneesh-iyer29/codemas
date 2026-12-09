@@ -56,15 +56,17 @@ function lake(b: Bake): GateOut {
   }
   b.add('glow', G.ico(0), '#9ff4ff', [0, 7.55, 0], undefined, 0.2, 2.6)
   // the outer ice and deep prisms lean out past the post box. An upright box can't follow a lean, so each prism gets
-  // a stack of them, every box inside the drawn prism to within a few cm; the ccw ice prism also gets a thin box out
-  // into its foot's back corner, which its slabs can't reach from inside. The prisms turn the same way on both sides
-  // (not mirrored), so each side has its own boxes.
+  // a stack of them, every box inside the drawn prism to within a few cm; the ccw ice prism also gets two thin boxes up
+  // its back corner, which its slabs can't reach from inside. Where a low box would stand out past the one above far
+  // enough to leave a step a jumping player could land on, it's trimmed to within 7 cm of it. The prisms turn the same
+  // way on both sides (not mirrored), so each side has its own boxes.
   const prisms: LocalBox[] = [
-    // ccw ice, then its foot corner
-    { x: -4.92, y: 0.53, z: -0.73, hx: 0.27, hy: 0.47, hz: 0.22 },
+    // ccw ice, then its back corner
+    { x: -4.92, y: 0.53, z: -0.71, hx: 0.27, hy: 0.47, hz: 0.19 },
     { x: -4.98, y: 1.4, z: -0.6, hx: 0.27, hy: 0.4, hz: 0.23 },
     { x: -5.06, y: 2.4, z: -0.44, hx: 0.23, hy: 0.6, hz: 0.21 },
     { x: -4.86, y: 0.63, z: -0.68, hx: 0.05, hy: 0.57, hz: 0.35 },
+    { x: -4.9, y: 1.5, z: -0.65, hx: 0.03, hy: 0.3, hz: 0.31 },
     // ccw deep
     { x: -4.92, y: 0.48, z: 0.66, hx: 0.17, hy: 0.42, hz: 0.21 },
     { x: -5.06, y: 1.25, z: 0.61, hx: 0.17, hy: 0.35, hz: 0.23 },
@@ -73,7 +75,7 @@ function lake(b: Bake): GateOut {
     { x: 4.9, y: 0.53, z: -0.33, hx: 0.31, hy: 0.47, hz: 0.24 },
     { x: 5.04, y: 2.0, z: -0.36, hx: 0.24, hy: 1.0, hz: 0.24 },
     // cw deep
-    { x: 4.89, y: 0.53, z: 0.79, hx: 0.22, hy: 0.47, hz: 0.1 },
+    { x: 4.89, y: 0.53, z: 0.78, hx: 0.22, hy: 0.47, hz: 0.08 },
     { x: 5.01, y: 1.3, z: 0.59, hx: 0.25, hy: 0.3, hz: 0.21 },
     { x: 5.25, y: 2.1, z: 0.49, hx: 0.12, hy: 0.5, hz: 0.22 },
   ]
