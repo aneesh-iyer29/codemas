@@ -1,6 +1,6 @@
-import { useEffect, useRef } from 'react'
+import { useEffect, useRef, useSyncExternalStore } from 'react'
 import { create } from 'zustand'
-import { backend } from '../lib/backend'
+import { backend, onWorldJoined, worldJoined } from '../lib/backend'
 import { SOUND_ENABLED, startAudio } from '../lib/audio'
 import { formatCountdown, useClock } from '../lib/clock'
 import { currentDay, DAY_COUNT, nextRelease, REFERENCE_PDF } from '../lib/config'
@@ -124,6 +124,8 @@ function MenuStatus() {
   const date = useClock(1)
   const solves = useGame((s) => s.solves)
   const remoteCount = useGame((s) => s.remoteCount)
+  // false while the world channel isn't joined (connecting, rejoining or refused): then nobody else can be seen
+  const joined = useSyncExternalStore(onWorldJoined, worldJoined)
   const day = currentDay(date)
   const next = nextRelease(date)
   const total = Object.values(solves).reduce((a, s) => a + s.score, 0)
@@ -147,9 +149,10 @@ function MenuStatus() {
         </div>
         <div>
           <dt>Online</dt>
-          <dd>{remoteCount + 1}</dd>
+          <dd>{joined ? remoteCount + 1 : '–'}</dd>
         </div>
       </dl>
+      {!joined && <p className="menu-note">Other players are hidden for now.</p>}
     </div>
   )
 }

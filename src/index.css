@@ -266,6 +266,8 @@ kbd, .key {
 .menu-info > div { display: flex; justify-content: space-between; gap: 24px; padding: 2px 0; line-height: 1.45; }
 .menu-info dt { color: var(--text-2); }
 .menu-info dd { margin: 0; font-variant-numeric: tabular-nums; }
+/* why the Online row reads a dash: the world channel isn't joined, so other players can't be seen */
+.menu-note { margin: 6px 0 0; font-size: 12px; line-height: 1.4; color: var(--text-2); }
 .menu-list { outline: none; }
 .menu-sep { height: 1px; margin: 5px 10px; background: var(--separator); }
 .menu-item {
