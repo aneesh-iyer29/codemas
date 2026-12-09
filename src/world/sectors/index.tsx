@@ -8,12 +8,18 @@ function Failed({ error }: { error: unknown }): null {
 
 let rehearsed = false
 /**
- * Throws away the first pass that renders the sectors, once a page. Some sector materials are made the first time their
- * sector renders and kept after (module caches such as mill/mats.ts's iceMaterial); when each chunk arrived on a pass
- * of its own, a sector first rendered in a pass that was then thrown away, so those materials came before the ground's
+ * Throws away the first pass that renders the sectors and everything after them in the physics world, once a page.
+ * Some materials are made the first time their component renders and kept after (module caches such as mill/mats.ts's
+ * iceMaterial, the POIs' places/kit materials, Lighthouse's pond ice); when each chunk arrived on a pass of its own,
+ * those components first rendered in a pass that was then thrown away, so their materials came before the ground's
  * material in the pass that stays. This keeps it so, also when every chunk is in before the scene first renders.
+ *
+ * World renders it last inside <Physics>, and only in a pass that began with every chunk in, so the pass it throws away
+ * has rendered every sector and the POIs after them. At the end of Sectors it threw before the POIs rendered, and a
+ * throw outside a prerender skips the siblings after it. Outside <Physics> it could throw in the prerender React runs
+ * while Physics waits for Rapier, before anything inside Physics had rendered.
  */
-function Rehearsal(): null {
+export function Rehearsal(): null {
   if (!rehearsed) {
     rehearsed = true
     throw Promise.resolve()
@@ -36,17 +42,12 @@ function Rehearsal(): null {
 export function Sectors({ ready }: { ready: boolean }) {
   const { loaded, all } = loadSectors()
   if (!ready) throw all
-  return (
-    <>
-      {SHOWN.map(({ hour, name }) => {
-        const s = loaded.get(hour)!
-        return (
-          <group key={hour} name={`sector-${hour}`}>
-            <Safe name={name}>{'C' in s ? <s.C /> : <Failed error={s.error} />}</Safe>
-          </group>
-        )
-      })}
-      <Rehearsal />
-    </>
-  )
+  return SHOWN.map(({ hour, name }) => {
+    const s = loaded.get(hour)!
+    return (
+      <group key={hour} name={`sector-${hour}`}>
+        <Safe name={name}>{'C' in s ? <s.C /> : <Failed error={s.error} />}</Safe>
+      </group>
+    )
+  })
 }

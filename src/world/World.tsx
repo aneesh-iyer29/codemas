@@ -26,7 +26,7 @@ import { Spawn } from './Spawn'
 import { HiddenGifts } from './HiddenGifts'
 import { ChristmasTree } from './Tree'
 import { Details } from './Details'
-import { Sectors } from './sectors'
+import { Rehearsal, Sectors } from './sectors'
 import { loadSectors } from './sectors/load'
 import { Center } from './Center'
 import { Safe } from './Safe'
@@ -302,6 +302,8 @@ function Scene({ tier, lowAtLoad }: { tier: Quality; lowAtLoad: boolean }) {
         {/* features: outside the overworld group; each in its own Safe and Suspense, so none holds up the loader */}
         <FeatureWorlds />
         <DevPhysicsHandle />
+        {/* last inside Physics: throws away the first pass that renders the sectors and all after them (sectors/index.tsx) */}
+        {sectorsReady && <Rehearsal />}
       </Physics>
       {SHOW_OTHER_PLAYERS && phase === 'ready' && <Multiplayer />}
       {phase === 'ready' && <LocalAvatar />}
