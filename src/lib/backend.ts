@@ -682,7 +682,7 @@ const DEMO_QUESTIONS: Record<number, { title: string; clue: string; hide: HideSp
     title: 'Day 3: Bacon for Breakfast',
     clue: 'Not every present is under the tree. Walk around it and look between the boxes.',
     hide: { poi: 'tree', x: -7, y: 0, z: 11.5 },
-    prompt: 'Baconian, letters A and B:\n\nAABBB AABAA ABABA ABABA ABBBA',
+    prompt: 'Baconian, letters A and B:\n\nAABBB AABAA ABABA ABABA ABBAB',
     answer: 'HELLO',
   },
 }
