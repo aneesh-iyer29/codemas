@@ -426,8 +426,9 @@ function build() {
           // by up to 2 m: a box over several would stand under most of them or over some.
           if (h >= 0.8 && Math.hypot(x, z) < 594 && !railBlocked(x, z, 0.66)) outcropDrums.push({ kind: 'cyl', x, y: g + (h - 0.8) / 2, z, r: 0.66, hh: (h + 0.8) / 2 })
         }
-      // shafts: holes and low columns walled in by drums more than 1.2 m over their ground all round would trap a
-      // player who dropped in, so a drum fills each to a tier under its lowest wall
+      // shafts: holes and low columns walled in by drums more than 2.2 m over their ground all round would trap a
+      // player who dropped in (a jump, 1.56 m, and a step, 0.7 m, clear about that), so a drum fills each to a tier
+      // under its lowest wall
       const seen = new Set<number>()
       for (const [k0, c0] of cells) {
         if (!c0 || c0.tall || seen.has(k0)) continue
@@ -444,7 +445,7 @@ function build() {
             else if (!seen.has(k)) seen.add(k), shaft.push(k)
           }
         }
-        if (open || exit <= 1.2) continue
+        if (open || exit <= 2.2) continue
         for (const k of shaft) {
           const c = cells.get(k)!
           if (wall - 0.35 > c.top && Math.hypot(c.x, c.z) < 594 && !railBlocked(c.x, c.z, 0.66)) outcropDrums.push({ kind: 'cyl', x: c.x, y: (c.g - 0.8 + wall - 0.35) / 2, z: c.z, r: 0.66, hh: (wall - 0.35 - c.g + 0.8) / 2 })
