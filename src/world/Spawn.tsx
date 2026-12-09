@@ -13,6 +13,7 @@ import { groundHeight } from './shape'
 import { useGlowTexture } from './Sky'
 import { woodTexture } from './textures'
 import { FONT_BODY as BODY, FONT_DISPLAY as DISPLAY, FONT_MONO as MONO } from './fonts'
+import { type ColliderDef, FixedColliders } from './sectors/scatter'
 
 const GOLD = '#f4c56a'
 const CREAM = '#f3ead6'
@@ -389,9 +390,18 @@ function Fence({ locked }: { locked: boolean }) {
   })
   const gz = PLAZA.z - Math.sqrt(FENCE_R * FENCE_R - GATE_HALF * GATE_HALF)
   const gy = groundHeight(PLAZA.x, gz)
-  // the rail colliders' half-height and half-thickness: a 5 m wall while locked, the rails themselves after launch (up
-  // to their top, and only just outside their faces, so a player fits between the fence and the outer gate lamps)
-  const wall = locked ? { hh: 2.5, hz: 0.3 } : { hh: 0.66, hz: 0.06 }
+  // One body, rebuilt when the lock changes. Locked: a 5 m wall along the rails and the gate shut. After launch: the
+  // rails up to their top (1.32 m, so a jump clears them) and the open leaves. The arch posts always.
+  const colliders = useMemo(() => {
+    // the rail colliders' half-height and half-thickness: a 5 m wall while locked, the rails themselves after launch (up
+    // to their top, and only just outside their faces, so a player fits between the fence and the outer gate lamps)
+    const wall = locked ? { hh: 2.5, hz: 0.3 } : { hh: 0.66, hz: 0.06 }
+    const out: ColliderDef[] = segs.map((s) => ({ shape: 'cuboid', args: [s.len / 2 + 0.2, wall.hh, wall.hz], position: [s.mid.x, s.mid.y + wall.hh, s.mid.z], rotation: [0, s.yaw, 0] }))
+    for (const side of [-1, 1]) out.push({ shape: 'cylinder', args: [2.6, 0.26], position: [PLAZA.x + side * (GATE_HALF + 0.3), gy + 2.6, gz] })
+    if (locked) out.push({ shape: 'cuboid', args: [GATE_HALF + 0.5, 2.5, 0.3], position: [PLAZA.x, gy + 2.5, gz] })
+    else for (const side of [-1, 1]) out.push({ shape: 'cuboid', args: [2.45, 0.67, 0.08], position: [PLAZA.x + side * 4.75, gy + 0.67, gz - 2.49], rotation: [0, Math.PI / 2 + side * 0.1, 0] })
+    return out
+  }, [locked, segs, gy, gz])
   const leaf = (
     <group>
       {[0.65, 1.25].map((h) => (
@@ -443,23 +453,7 @@ function Fence({ locked }: { locked: boolean }) {
         <group ref={left} position={[-GATE_HALF, 0, 0]}>{leaf}</group>
         <group ref={right} position={[GATE_HALF, 0, 0]}>{leaf}</group>
       </group>
-      {/* One body, rebuilt when the lock changes. Locked: a 5 m wall along the rails and the gate shut. After launch:
-          the rails up to their top (1.32 m, so a jump clears them) and the open leaves. The arch posts always. */}
-      <RigidBody key={locked ? 'locked' : 'open'} type="fixed" colliders={false}>
-        {segs.map((s, i) => (
-          <CuboidCollider key={i} args={[s.len / 2 + 0.2, wall.hh, wall.hz]} position={[s.mid.x, s.mid.y + wall.hh, s.mid.z]} rotation={[0, s.yaw, 0]} />
-        ))}
-        {[-1, 1].map((side) => (
-          <CylinderCollider key={side} args={[2.6, 0.26]} position={[PLAZA.x + side * (GATE_HALF + 0.3), gy + 2.6, gz]} />
-        ))}
-        {locked ? (
-          <CuboidCollider args={[GATE_HALF + 0.5, 2.5, 0.3]} position={[PLAZA.x, gy + 2.5, gz]} />
-        ) : (
-          [-1, 1].map((side) => (
-            <CuboidCollider key={side} args={[2.45, 0.67, 0.08]} position={[PLAZA.x + side * 4.75, gy + 0.67, gz - 2.49]} rotation={[0, Math.PI / 2 + side * 0.1, 0]} />
-          ))
-        )}
-      </RigidBody>
+      <FixedColliders key={locked ? 'locked' : 'open'} colliders={colliders} />
     </group>
   )
 }
