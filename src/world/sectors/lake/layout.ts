@@ -62,19 +62,39 @@ const BIG_ERRATIC_BALLS: [number, number, number, number][] = [
 ]
 
 /**
+ * The five plates of the ice jumble mesh (props.ts makeIceJumble(29), the seed LakeSector draws it with), its draws
+ * replayed: width, height, thickness, centre x, y, z and Euler XYZ rx, ry, rz, at unit scale.
+ */
+const JUMBLE_PLATES: [number, number, number, number, number, number, number, number, number][] = [
+  [0.79, 0.88, 0.151, -0.203, 0.194, -0.216, -0.256, 1.012, -0.253],
+  [0.632, 1.479, 0.12, 0.432, 0.325, 0.65, -0.027, 2.186, -0.445],
+  [1.431, 1.712, 0.195, 0.131, 0.377, -0.561, -0.388, 0.269, -0.428],
+  [1.152, 1.006, 0.155, -0.336, 0.221, 0.175, -0.337, 2.769, 0.243],
+  [1.158, 1.094, 0.203, 0.569, 0.241, -0.585, -0.747, 2.453, -0.209],
+]
+
+/** rows of the rotation three's Euler XYZ (rx, ry, rz) makes: world = R * local */
+function eulerXYZ(rx: number, ry: number, rz: number) {
+  const a = Math.cos(rx), b = Math.sin(rx), c = Math.cos(ry), d = Math.sin(ry), e = Math.cos(rz), f = Math.sin(rz)
+  return [
+    [c * e, -c * f, d],
+    [a * f + b * e * d, a * e - b * f * d, -b * c],
+    [b * f - a * e * d, b * e + a * f * d, a * c],
+  ]
+}
+
+/**
  * Colliders for a tilted ice slab (the unit slab: base at y, scaled sx, sy, sz, turned by Euler XYZ rx, ry, rz):
  * upright boxes in bands up the slab (up its height, or up its width when it lies so far over that the width
  * rises more), more bands the more it leans, each the largest that stays inside it. Its broad faces may stand
  * `proud` m out; its buried low end has no limit.
  */
 function slabBoxes(out: Shape[], x: number, y: number, z: number, sx: number, sy: number, sz: number, rx: number, ry: number, rz: number, proud = 0.08, top = 0.9, per = 0.4, maxN = 4) {
-  const a = Math.cos(rx), b = Math.sin(rx), c = Math.cos(ry), d = Math.sin(ry), e = Math.cos(rz), f = Math.sin(rz)
-  // rows of the rotation (three's Euler XYZ): world = R * local
-  const R = [
-    [c * e, -c * f, d],
-    [a * f + b * e * d, a * e - b * f * d, -b * c],
-    [b * f - a * e * d, b * e + a * f * d, a * c],
-  ]
+  slabBoxesR(out, x, y, z, sx, sy, sz, eulerXYZ(rx, ry, rz), proud, top, per, maxN)
+}
+
+/** slabBoxes for a slab turned by the rotation R (rows, world = R * local), its bands starting where it rises past the height `floor` */
+function slabBoxesR(out: Shape[], x: number, y: number, z: number, sx: number, sy: number, sz: number, R: number[][], proud: number, top: number, per: number, maxN: number, floor = -Infinity) {
   const S = [sx, sy, sz]
   const ba = Math.abs(R[1][0]) * sx > R[1][1] * sy ? 0 : 1 // the band axis (local x or y), and the other one across
   const wa = 1 - ba
@@ -86,14 +106,18 @@ function slabBoxes(out: Shape[], x: number, y: number, z: number, sx: number, sy
   const toLocal = (wx: number, wy: number, wz: number) => [0, 1, 2].map((j) => (R[0][j] * wx + R[1][j] * wy + R[2][j] * wz) / S[j])
   const up = R[1][ba] * S[ba] * sg // height gained per unit along the band axis
   if (up <= 0.05) return
-  const n = Math.min(maxN, Math.max(1, Math.ceil((Math.hypot(R[0][ba], R[2][ba]) * S[ba] * top) / per)))
+  const l0 = [0, 0.5, 0]
+  l0[ba] = low
+  const from = Math.min(0.7, Math.max(0, (floor - y - R[1][0] * sx * l0[0] - R[1][1] * sy * l0[1]) / up)) // where the bands start
+  const span = top - from
+  const n = Math.min(maxN, Math.max(1, Math.ceil((Math.hypot(R[0][ba], R[2][ba]) * S[ba] * span) / per)))
   const psi = Math.atan2(-R[2][wa], R[0][wa]) // yaw of the slab's other axis
   const ux = Math.cos(psi), uz = -Math.sin(psi), vx = Math.sin(psi), vz = Math.cos(psi)
   const a0 = 0.5 * S[wa], b0 = 0.5 * sz
   for (let k = 0; k < n; k++) {
     const l = [0, 0.5, 0]
-    l[ba] = low + sg * ((k + 0.5) / n) * top
-    const hy = ((top / n) * up) / 2
+    l[ba] = low + sg * (from + ((k + 0.5) / n) * span)
+    const hy = ((span / n) * up) / 2
     const cx = R[0][0] * sx * l[0] + R[0][1] * sy * l[1], cy = R[1][0] * sx * l[0] + R[1][1] * sy * l[1], cz = R[2][0] * sx * l[0] + R[2][1] * sy * l[1]
     // how far the box may grow across (aFix given) or along (bFix given) the slab with the other half-size fixed
     const fit = (aFix: number | null, bFix: number | null) => {
@@ -161,6 +185,26 @@ export function buildLayout(): Layout {
     if (0.93 * sx - 0.9 * s <= 0.4) return
     const d = 0.93 * sx - 0.75 * s
     for (const k of [-1, 1]) rockBall(x + k * d * Math.cos(ry), y + 0.19 * s, z - k * d * Math.sin(ry), 0.75 * s)
+  }
+  /**
+   * an ice jumble (base y, the ice 0.1 m over it): slabBoxes up each of its plates (JUMBLE_PLATES) that stands
+   * 0.8 m or more over the ice, at most two bands to a plate, from 0.3 m over the ice (lower, the bands would
+   * have to be too thin to fit the leaning plate). Broad faces stand up to 0.15 m out: inside 0.12-0.2 m plates
+   * a box is otherwise too thin to stop anything.
+   */
+  const jumble = ({ x, y, z, s = 1, ry = 0 }: Item) => {
+    if (!offRail(x, z, 1.55 * s)) return
+    const Y = eulerXYZ(0, ry, 0), ice = y + 0.1
+    for (const [w, h, d, px, py, pz, prx, pry, prz] of JUMBLE_PLATES) {
+      const P = eulerXYZ(prx, pry, prz)
+      const M = Y.map((row) => [0, 1, 2].map((j) => row[0] * P[0][j] + row[1] * P[1][j] + row[2] * P[2][j]))
+      const cy = y + py * s
+      if (cy + ((Math.abs(M[1][0]) * w + Math.abs(M[1][1]) * h + Math.abs(M[1][2]) * d) * s) / 2 - ice < 0.8) continue
+      // the plate's base: its centre turned by ry, less half its height along its own up
+      const bx = x + (Y[0][0] * px + Y[0][2] * pz) * s - (M[0][1] * h * s) / 2
+      const bz = z + (Y[2][0] * px + Y[2][2] * pz) * s - (M[2][1] * h * s) / 2
+      slabBoxesR(colliders, bx, cy - (M[1][1] * h * s) / 2, bz, w * s, h * s, d * s, M, 0.15, 0.9, 0.4, 2, ice + 0.3)
+    }
   }
   const yawTo = (x: number, z: number, tx: number, tz: number) => Math.atan2(tx - x, tz - z)
   const lat = (x: number, z: number) => {
@@ -293,7 +337,9 @@ export function buildLayout(): Layout {
       if (h > 0.8 && offRail(x, z, Math.max(w, h))) slabBoxes(colliders, x, y, z, w, h, sz, rx, ry, rz)
       if (R() < 0.65) {
         const [jx, jz] = lakeUV(long, u + rr(-1.6, 1.6), v + rr(-0.5, 0.5))
-        add('ice-jumble', { x: jx, y: surface(jx, jz) - 0.1, z: jz, s: rr(0.7, 1.2), ry: R() * 6 })
+        const jumbled: Item = { x: jx, y: surface(jx, jz) - 0.1, z: jz, s: rr(0.7, 1.2), ry: R() * 6 }
+        add('ice-jumble', jumbled)
+        jumble(jumbled)
       }
       keep.push({ x, z, r: 2.4 })
     }
@@ -876,7 +922,9 @@ export function buildLayout(): Layout {
       return d < -0.6 && d > -4.5 && lastLake()?.id !== 'pool' && !kept(x, z, 1)
     },
   }).forEach((s) => {
-    add('ice-jumble', { x: s.x, y: surface(s.x, s.z) - 0.1, z: s.z, s: 0.6 + s.t * 0.7, ry: s.u * 6 })
+    const jumbled: Item = { x: s.x, y: surface(s.x, s.z) - 0.1, z: s.z, s: 0.6 + s.t * 0.7, ry: s.u * 6 }
+    add('ice-jumble', jumbled)
+    jumble(jumbled)
   })
   for (let k = 0; k < 12; k++) {
     const off = ICEFALL.off / DEG - 4 + R() * 8
