@@ -210,7 +210,9 @@ export function well(a: Asm): LShape[] {
   a.cyl(0.18, 0.18, 0.3, 8, '#7a7a76', { pos: [0, 1.0, 0] })
   a.cyl(0.01, 0.01, 0.65, 3, '#b39a6a', { pos: [0, 1.1, 0] })
   for (const s of [1, -1]) a.cbox(2.4, 0.1, 1.2, PAL.red, { pos: [0, 3.05, s * 0.45], rot: [s * 0.6, 0, 0] })
-  return [cyl(0, 0.5, 0, 1.15, 0.5)]
+  // T Mill 10: inside the rim and up past the windlass to 2.6 m (a running jump lands on 2.4 m), under the roof, so
+  // nobody stands on the drum over the shaft
+  return [cyl(0, 1.3, 0, 1.1, 1.3)]
 }
 
 /** A little old tractor: big rear wheels, red bonnet, a snowy seat. */

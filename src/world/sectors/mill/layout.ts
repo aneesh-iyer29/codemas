@@ -236,11 +236,25 @@ export function buildLayout(): Layout {
 
   const at = (u: number, v: number) => XZ(u, v)
   /** Put one instance of a family at sector point (u, v). */
-  /** Colliders `put` adds for the props taller than ~0.6 m: a box [hx, hz, height] in the prop's frame, or a
-   *  cylinder [r, height]. */
-  const PUT_COL: Partial<Record<Family, readonly ['box', number, number, number] | readonly ['cyl', number, number]>> = {
-    bale: ['cyl', 0.8, 1.5], baleDouble: ['cyl', 0.85, 2.6], trough: ['box', 1.1, 0.4, 0.7], feeder: ['box', 1.2, 0.62, 1.3],
+  /** Colliders `put` adds for the props taller than ~0.6 m, in the prop's frame: a box [hx, hz, top, then optionally its
+   *  centre's x and z, its base and a yaw of its own] or a cylinder [r, height, then optionally its centre's x and z];
+   *  a family may list several. */
+  type PutCol = readonly ['box', number, number, number, number?, number?, number?, number?] | readonly ['cyl', number, number, number?, number?]
+  const PUT_COL: Partial<Record<Family, PutCol | readonly PutCol[]>> = {
+    bale: ['cyl', 0.8, 1.5], baleDouble: ['cyl', 0.85, 2.6], trough: ['box', 1.1, 0.4, 0.7], feeder: ['box', 1.15, 0.55, 1.5],
     woodpile: ['box', 0.62, 1.3, 1.3], lamp: ['cyl', 0.14, 3], signpost: ['cyl', 0.12, 2.6], churns: ['box', 1.0, 0.5, 1.0], beehive: ['cyl', 0.45, 1.1],
+    // T Mill 3 and 6-8: the cart's sides (open underneath, like the drawn cart) and two tiers inside its load of hay; a
+    // hurdle's panel; the gate's leaf (drawn ajar 0.32 rad on its hinge, so the latch gap stays open) and its posts; the
+    // plough's beam and its handles; the log (a step); the pumpkin on top of the pile; the barrow's tray; the bottom
+    // sacks and the one on top
+    cart: [['box', 0.95, 1.62, 1.35, 0, 0, 0.75], ['box', 0.85, 1.3, 2.0, 0, 0.1, 1.3], ['box', 0.6, 0.95, 2.2, 0, 0.1, 1.95]],
+    hurdle: ['box', 0.95, 0.05, 0.92],
+    gate: [['box', 1.58, 0.06, 1.2, -0.153, 0.519, 0, -0.32], ['box', 0.12, 0.12, 1.4, -1.85, 0], ['box', 0.12, 0.12, 1.4, 1.85, 0]],
+    plough: [['box', 1.38, 0.1, 0.48, -0.24, 0], ['box', 0.24, 0.27, 0.95, 1.38, 0, 0.55]],
+    log: ['box', 1.95, 0.3, 0.6],
+    pumpkins: ['cyl', 0.34, 0.95, 0.15, 0.1],
+    barrow: ['box', 0.45, 0.32, 0.88],
+    sacks: [['box', 0.75, 0.48, 0.55, 0, 0.32], ['box', 0.25, 0.35, 1.2, 0.05, 0.2]],
   }
   const put = (fam: Family, u: number, v: number, yaw: number, o: Parameters<typeof item>[3] & { occ?: number } = {}) => {
     const [x, z] = at(u, v)
@@ -249,9 +263,16 @@ export function buildLayout(): Layout {
     if (o.occ) occupy(x, z, o.occ)
     const pc = PUT_COL[fam]
     if (pc) {
-      const k = o.s ?? 1, g = it.y ?? gh(x, z)
-      if (pc[0] === 'cyl') shapes.push({ kind: 'cyl', x, y: g + (pc[2] * k) / 2, z, r: pc[1] * k, hh: (pc[2] * k) / 2 })
-      else shapes.push({ kind: 'box', x, y: g + (pc[3] * k) / 2, z, hx: pc[1] * k, hy: (pc[3] * k) / 2, hz: pc[2] * k, ry: yaw })
+      const k = o.s ?? 1, g = it.y ?? gh(x, z), c = cos(yaw), s = sin(yaw)
+      for (const p of (typeof pc[0] === 'string' ? [pc] : pc) as readonly PutCol[]) {
+        if (p[0] === 'cyl') {
+          const [, r, h, ox = 0, oz = 0] = p
+          shapes.push({ kind: 'cyl', x: x + (ox * c + oz * s) * k, y: g + (h * k) / 2, z: z + (oz * c - ox * s) * k, r: r * k, hh: (h * k) / 2 })
+        } else {
+          const [, hx, hz, top, ox = 0, oz = 0, base = 0, dy = 0] = p
+          shapes.push({ kind: 'box', x: x + (ox * c + oz * s) * k, y: g + ((top + base) / 2) * k, z: z + (oz * c - ox * s) * k, hx: hx * k, hy: ((top - base) / 2) * k, hz: hz * k, ry: yaw + dy })
+        }
+      }
     }
   }
   const free = (u: number, v: number, r: number) => {
@@ -281,6 +302,78 @@ export function buildLayout(): Layout {
     const [x, z] = at(u, v)
     const g = y0 ?? gh(x, z)
     shapes.push({ kind: 'box', x, y: g + H / 2 - 0.2, z, hx: L / 2, hy: H / 2 + 0.2, hz: T / 2, ry: yawX(du, dv) })
+  }
+  /** T Mill 1-2: per family, a run box's thickness and the band its top keeps over the drawn base (highest and lowest:
+   *  under the drawn top, and 0.8 m or more over the ground beside it, which leaves walls and fences barely 0.1 m), how
+   *  far the run may stray sideways from the box before the box splits, and how far the mesh runs on past a stretch's
+   *  last segments (hedges' bushes overhang their ends). */
+  const RUN_COL: Partial<Record<Family, readonly [number, number, number, number, number]>> = {
+    hedge: [1.5, 1.55, 0.95, 0.3, 0.28], hedgeFar: [1.25, 1.6, 1.1, 0.3, 0.15], wall: [0.64, 1.04, 0.92, 0.12, 0], fence: [0.24, 1.04, 0.92, 0.12, 0],
+  }
+  /** Box colliders along one stretch of segments laid by placeSeg (each with its half-length along the run): one box per
+   *  piece of up to 30 m, the piece ending where the ground or the run bends out of the box's band, each box tilted along
+   *  the slope as the segments are. A stretch's ends carry on as far as the mesh does, except within 4 m of `gate` (world
+   *  x, z), which keeps the gate's latch gap open. */
+  const runBoxes = (fam: Family, segs: readonly (readonly [Item, number])[], gate?: readonly [number, number]) => {
+    const rc = RUN_COL[fam]
+    if (!rc) return
+    const [T, H, lo, side, ext] = rc
+    // each segment's ends on the ground plan and its drawn base there: placeSeg tilts it by rz about its middle
+    const ends = segs.map(([it, hs]) => {
+      const c = cos(it.ry ?? 0) * hs, s = sin(it.ry ?? 0) * hs, dh = Math.tan(it.rz ?? 0) * hs
+      return [it.x - c, it.z + s, it.y - dh, it.x + c, it.z - s, it.y + dh] as const
+    })
+    // the base line for segments k0..k1, as [start, end] heights, or null if the drawn bases don't fit its band
+    const line = (k0: number, k1: number) => {
+      const [xa, za] = ends[k0], dx = ends[k1][3] - xa, dz = ends[k1][4] - za, len = hypot(dx, dz)
+      if (len > 30) return null
+      // the drawn base at every joint (both sides), over distance t along the chord
+      const ts: number[] = [], bs: number[] = []
+      for (let k = k0; k <= k1; k++)
+        for (const [x, z, b] of [[ends[k][0], ends[k][1], ends[k][2]], [ends[k][3], ends[k][4], ends[k][5]]]) {
+          const t = ((x - xa) * dx + (z - za) * dz) / len
+          if (abs((z - za) * dx - (x - xa) * dz) / len > side) return null
+          ts.push(t)
+          bs.push(b)
+        }
+      // least squares, then as high as the band lets the box's top stand
+      const n = ts.length, mt = ts.reduce((p, t) => p + t, 0) / n, mb = bs.reduce((p, b) => p + b, 0) / n
+      let stt = 0, stb = 0
+      for (let i = 0; i < n; i++) {
+        stt += (ts[i] - mt) ** 2
+        stb += (ts[i] - mt) * (bs[i] - mb)
+      }
+      const slope = stt > 1e-9 ? stb / stt : 0
+      let rlo = Infinity, rhi = -Infinity
+      for (let i = 0; i < n; i++) {
+        const r = bs[i] - mb - slope * (ts[i] - mt)
+        rlo = min(rlo, r)
+        rhi = max(rhi, r)
+      }
+      if (rhi - rlo > H - lo) return null
+      const b0 = mb - slope * mt + rlo
+      return [b0, b0 + slope * len] as const
+    }
+    for (let k0 = 0; k0 < ends.length; ) {
+      let k1 = k0
+      while (k1 + 1 < ends.length && line(k0, k1 + 1)) k1++
+      let [ba, bb] = line(k0, k1) ?? [ends[k0][2], ends[k1][5]]
+      let [xa, za] = ends[k0], xb = ends[k1][3], zb = ends[k1][4]
+      const l0 = hypot(xb - xa, zb - za), ux = (xb - xa) / l0, uz = (zb - za) / l0, gr = (bb - ba) / l0
+      const open = (x: number, z: number) => !gate || hypot(x - gate[0], z - gate[1]) > 4
+      if (k0 === 0 && ext && open(xa, za)) [xa, za, ba] = [xa - ux * ext, za - uz * ext, ba - gr * ext]
+      if (k1 === ends.length - 1 && ext && open(xb, zb)) [xb, zb, bb] = [xb + ux * ext, zb + uz * ext, bb + gr * ext]
+      const dx = xb - xa, dz = zb - za, len = hypot(dx, dz)
+      if (len > 1 && hypot((xa + xb) / 2, (za + zb) / 2) < 594) {
+        // local z runs up the slope; the centre sits (H − 0.2) / 2 up the box's own tilted y from its base line
+        const th = atan2(bb - ba, len), mid = (H - 0.2) / 2
+        shapes.push({
+          kind: 'box', x: (xa + xb) / 2 - (dx / len) * sin(th) * mid, y: (ba + bb) / 2 + cos(th) * mid, z: (za + zb) / 2 - (dz / len) * sin(th) * mid,
+          hx: T / 2, hy: (H + 0.2) / 2, hz: hypot(len, bb - ba) / 2, ry: atan2(dx, dz), rx: -th,
+        })
+      }
+      k0 = k1 + 1
+    }
   }
 
   // Keep-outs for the big things placed below, so boundaries and scatter leave room for them
@@ -331,10 +424,12 @@ export function buildLayout(): Layout {
   block(222.5, -44, 2.2)
   // the yard: a loaded cart before the barn doors, a bale stack, woodpile, barrow, churns at the lane mouth
   put('cart', 224.8, -31.5, yawZ(-1, 0.2), { occ: 2.2, sink: 0.05, y: FARM.level - 0.05 })
-  boxAlong(224.8, -31.5, 1, -0.2, 3.6, 2.2, 2.4, FARM.level)
   put('baleStack', 235.6, -23.4, yawX(0, 1), { y: FARM.level - 0.1 })
   block(235.6, -23.4, 3)
-  boxAlong(235.6, -23.4, 1, 0, 5, 1.6, 3.6, FARM.level)
+  // T Mill 4: the stack's three tiers of bales (3, 2, 1), along the stack, as steps to jump up
+  boxAlong(235.6, -23.4, 0, 1, 4.3, 1.12, 1.3, FARM.level)
+  boxAlong(235.6, -23.4, 0, 1, 2.8, 1.12, 2.6, FARM.level)
+  boxAlong(235.6, -23.4, 0, 1, 1.36, 1.12, 3.9, FARM.level)
   put('woodpile', 206.2, -42.6, yawZ(1, 0) + PI / 2, { occ: 1.4, y: FARM.level - 0.05 })
   put('barrow', 209.5, -36.2, 2.2, { occ: 1, y: FARM.level - 0.05 })
   put('pumpkins', 219.6, -37.2, 1.3, { occ: 1.2, y: FARM.level - 0.05 })
@@ -406,7 +501,6 @@ export function buildLayout(): Layout {
     const fu = -cos(atan2(WINDMILL.v, WINDMILL.u)), fv = -sin(atan2(WINDMILL.v, WINDMILL.u)) // toward the tree
     put('sacks', WINDMILL.u + fu * 5.4 + fv * 2.2, WINDMILL.v + fv * 5.4 - fu * 2.2, yaw, { occ: 1, sink: 0.05 })
     put('cart', WINDMILL.u + fu * 3 - fv * 7, WINDMILL.v + fv * 3 + fu * 7, yaw + 0.9, { occ: 2.2, sink: 0.05, tilt: 0.8 })
-    boxAlong(WINDMILL.u + fu * 3 - fv * 7, WINDMILL.v + fv * 3 + fu * 7, 1, 0, 3.4, 2.4, 2.2)
     const bu = WINDMILL.u + fu * 9 + fv * 6, bv = WINDMILL.v + fv * 9 - fu * 6
     const [bxx, bzz] = at(bu, bv)
     benches.push({ x: bxx, y: gh(bxx, bzz) - 0.05, z: bzz, yaw: yawZ(fu, fv) })
@@ -494,9 +588,11 @@ export function buildLayout(): Layout {
       if (abs(da) < 0.42) continue
       const u = cu + cos(a) * R, v = cv + sin(a) * R
       const [x, z] = at(u, v)
-      const g = gh(x, z)
-      items[i % 3 !== 0 ? 'baleDouble' : 'bale'].push(item(x, z, yawX(-sin(a), cos(a)), { y: g - 0.12 }))
-      shapes.push({ kind: 'ball', x, y: g + 0.7, z, r: 0.85 })
+      const g = gh(x, z), dbl = i % 3 !== 0
+      items[dbl ? 'baleDouble' : 'bale'].push(item(x, z, yawX(-sin(a), cos(a)), { y: g - 0.12 }))
+      // T Mill 5: a box inside the bale (or the two), up to its straw
+      const hh = dbl ? 1.36 : 0.71
+      shapes.push({ kind: 'box', x, y: g - 0.12 + hh, z, hx: 0.68, hy: hh, hz: 0.56, ry: yawX(-sin(a), cos(a)) })
     }
     block(cu, cv, R + 1.5)
     mark('fortFlag', cu + 1.5, cv - 2, 0.3)
@@ -535,13 +631,9 @@ export function buildLayout(): Layout {
     for (const [ua, va, ub, vb, gateU] of sides) {
       const L = hypot(ub - ua, vb - va), n2 = Math.round(L / 2.8)
       const du = (ub - ua) / L, dv = (vb - va) / L
-      let run: number[] = []
+      let run: (readonly [Item, number])[] = []
       const flush = () => {
-        if (run.length) {
-          const a = run[0], b = run[run.length - 1]
-          const tm = (a + b) / 2, len = b - a + L / n2
-          boxAlong(ua + du * tm, va + dv * tm, du, dv, len, 0.8, 1.15)
-        }
+        runBoxes('wall', run)
         run = []
       }
       for (let k = 0; k < n2; k++) {
@@ -560,8 +652,7 @@ export function buildLayout(): Layout {
           flush()
           continue
         }
-        placeSeg('wall', u, v, du, dv, L / n2 / 2.8)
-        run.push(t)
+        run.push([placeSeg('wall', u, v, du, dv, L / n2 / 2.8), L / n2 / 2])
       }
       flush()
       if (gateU > 0) put('gate', gateU, va, yawX(du, dv), { sink: 0.08 })
@@ -669,7 +760,6 @@ export function buildLayout(): Layout {
   }
 
   const SEG_LEN: Partial<Record<Family, number>> = { hedge: 3.4, hedgeFar: 4.6, wall: 2.8, fence: 2.5 }
-  const COL_T: Partial<Record<Family, [number, number]>> = { hedge: [1.7, 2.0], wall: [0.8, 1.15], fence: [0.3, 1.3] }
   for (const run of runs) {
     const L = SEG_LEN[run.fam]!
     const back = run.fam === 'hedgeFar'
@@ -689,24 +779,13 @@ export function buildLayout(): Layout {
     const hg = hash01(run.i * 13 + 5, run.k * 7 + 1)
     const gateAt = run.i >= 0 && total > 14 ? (0.22 + 0.56 * hg) * total : -99
     const gateW = run.fam === 'wall' && hg > 0.6 ? 1.6 : 4.2
+    const gateXZ = gateAt > 0 ? at(...pos(gateAt)) : undefined
     // contiguous stretches are laid only once they reach 3 segments (no lone stubs standing in a field); each
-    // stretch gets box colliders in pieces of up to ~15 m
+    // stretch gets box colliders that follow the ground and the run (runBoxes), the far hedges' too
     type Seg = { um: number; vm: number; du: number; dv: number; len: number; ua: number; va: number; ub: number; vb: number }
     let stretch: Seg[] = []
     const flush = () => {
-      if (stretch.length >= 3) {
-        for (const g of stretch) placeSeg(run.fam, g.um, g.vm, g.du / g.len, g.dv / g.len, g.len / L, L / 2, back ? 1.2 : 1)
-        const [tw, th] = COL_T[run.fam] ?? [1, 1]
-        for (let k0 = 0; !back && k0 < stretch.length; ) {
-          let k1 = k0
-          while (k1 + 1 < stretch.length && hypot(stretch[k1 + 1].ub - stretch[k0].ua, stretch[k1 + 1].vb - stretch[k0].va) <= 15.5) k1++
-          const ua = stretch[k0].ua, va = stretch[k0].va, ub = stretch[k1].ub, vb = stretch[k1].vb
-          const len = hypot(ub - ua, vb - va)
-          const inside = min(ua * TAN_EDGE - abs(va), ub * TAN_EDGE - abs(vb))
-          if (len > 1 && hypot((ua + ub) / 2, (va + vb) / 2) < 594) boxAlong((ua + ub) / 2, (va + vb) / 2, ub - ua, vb - va, len + (inside > 2.5 ? L * 0.5 : 0), tw, th)
-          k0 = k1 + 1
-        }
-      }
+      if (stretch.length >= 3) runBoxes(run.fam, stretch.map((g) => [placeSeg(run.fam, g.um, g.vm, g.du / g.len, g.dv / g.len, g.len / L, L / 2, back ? 1.2 : 1), g.len / 2] as const), gateXZ)
       stretch = []
     }
     let gateDone = false
@@ -1033,14 +1112,8 @@ export function buildLayout(): Layout {
       const a = (k / 18) * PI * 2
       if (k === 9) continue // the opening, facing the tree
       const u = cu + cos(a) * R, v = cv + sin(a) * R
-      put('hurdle', u, v, yawX(-sin(a), cos(a)), { sink: 0.06 })
+      put('hurdle', u, v, yawX(-sin(a), cos(a)), { sink: 0.06 }) // T Mill 6: a box per panel (PUT_COL)
       block(u, v, 1.1)
-    }
-    for (let k = 0; k < 18; k += 3) {
-      if (k === 9) continue
-      const a = ((k + 1) / 18) * PI * 2
-      const [x, z] = at(cu + cos(a) * R, cv + sin(a) * R)
-      shapes.push({ kind: 'box', x, y: gh(x, z) + 0.55, z, hx: 3.4, hy: 0.6, hz: 0.15, ry: yawX(-sin(a), cos(a)) })
     }
     put('feeder', cu, cv, yawX(1, 0.3), { occ: 1.5, tilt: 0.8 })
     put('trough', cu + 3.2, cv - 2.4, yawX(0.3, 1), { occ: 1.1, tilt: 0.8 })
