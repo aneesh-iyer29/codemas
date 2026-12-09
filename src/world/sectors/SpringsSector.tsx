@@ -308,8 +308,8 @@ function build() {
   for (const g of L.granite) rockBoxes(graniteGeo(), g)
   // obsidian clusters whose tallest shard stands 0.8 m or more (1.17 s): a post up the middle of the cluster, 0.2 s
   // across the middle shard's foot, to 0.85 m (so it can't be stepped over) but 0.1 s under the shard's tip; the jizo
-  // (0.85 to 1.14 s, the hat 1.07 s up): a post inside the body and head to 0.95 s; the cairns from scale 1: the widest
-  // posts on their axes that keep inside them, to 0.45 s (the fourth stone of the stack)
+  // (0.85 to 1.14 s, the hat 1.07 s up): a post inside the body and head to 0.95 s. The cairns (0.62 s, under 0.8 m
+  // at every scale) are steps and get none.
   for (const o of L.obsidian) {
     const s = o.s ?? 1
     if (1.17 * s >= 0.8 && reachable(o.x, o.z, 0.2 * s)) cylAt(o.x, o.y, o.z, 0.2 * s, Math.min(1.07 * s, Math.max(0.85, 0.85 * s)))
@@ -317,10 +317,6 @@ function build() {
   for (const j of L.jizo) {
     const s = j.s ?? 1
     if (reachable(j.x, j.z, 0.14 * s)) cylAt(j.x, j.y, j.z, 0.14 * s, 0.95 * s)
-  }
-  for (const c of L.cairns) {
-    const s = c.s ?? 1
-    if (s >= 1 && reachable(c.x, c.z, 0.1 * s)) cylAt(c.x, c.y, c.z, 0.1 * s, 0.45 * s)
   }
   shapes.push(...bridgeColliders(bridge))
   shapes.push(...bathhouseColliders(L.bath))
