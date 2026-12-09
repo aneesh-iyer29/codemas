@@ -443,8 +443,8 @@ function supabaseBackend(sb: SupabaseClient): Backend {
   const toUser = (u: { id: string; email?: string; user_metadata?: Record<string, unknown> } | null | undefined): AuthUser | null =>
     u ? { id: u.id, email: u.email, name: (u.user_metadata?.full_name as string) ?? (u.user_metadata?.name as string) } : null
   /**
-   * The last world channel's removal. `sb.channel('world')` hands back a channel that is still closing, so a new join
-   * waits for the old one to finish leaving.
+   * The last world channel's removal. A new join waits for the old channel's leave to finish, so the server never
+   * holds two joins from one player at once.
    */
   let leaving: Promise<unknown> = Promise.resolve()
 
