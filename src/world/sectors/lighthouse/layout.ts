@@ -14,6 +14,7 @@
 import * as THREE from 'three'
 import { groundHeight, pathMask, rng, smoothstep } from '../../shape'
 import { blocked, sectorAngle, SECTOR_INNER, SECTOR_OUTER } from '../frame'
+import { railBlocked } from '../../rail/route'
 import { scatterDisc, scatterWedge, slopeAt, yawToTree, yawToward, type Item, type Part, type Shape } from '../scatter'
 import { arcCross, at, beachAt, distToLine, frontLine, HOUR, polarPath, rayCross, sdAt, seaNormal, SEA_Y, shorePoints, sideLine, xzOf } from './coast'
 import { place } from './geo'
@@ -66,8 +67,45 @@ function build(): Layout {
   const items: Record<string, Item[]> = {}
   const add = (name: string, it: Item) => {
     ;(items[name] ??= []).push(it)
+    solid(name, it)
   }
   const shapes: Shape[] = []
+  // props whose drawn top stands 0.8 m or more over the ground are solid: shapes fitted inside each family's mesh, in
+  // its own frame (scaled by s, turned by ry). cyl [x, z, r, y0, y1]; box [x, z, hx, hz, turn, y0, y1]; top = the
+  // drawn top; pad = how far the shapes reach (none inside the rail's keep-out). Thin planks get thin boxes: the
+  // capsule is stopped as surely, and nothing solid hangs under a seat or a board.
+  type Cyl = [number, number, number, number, number]
+  type Box = [number, number, number, number, number, number, number]
+  const SOLID: Record<string, { top: number; pad: number; cyl?: Cyl[]; box?: Box[] }> = {
+    cairns: { top: 1.7, pad: 0.24, cyl: [[0, 0, 0.24, -0.05, 1.3]] },
+    lanterns: { top: 2.6, pad: 0.07, cyl: [[0, 0, 0.07, 0, 2.5]] },
+    // the post and the lower board, which is at head height (the upper one is overhead)
+    signposts: { top: 2.35, pad: 0.75, cyl: [[0, 0, 0.065, 0, 2.25]], box: [[-0.32, 0.05, 0.4, 0.02, 0.35, 1.51, 1.69]] },
+    barrels: { top: 0.91, pad: 0.29, cyl: [[0, 0, 0.29, 0, 0.86]] },
+    // the seat and the back
+    benches: { top: 0.93, pad: 0.85, box: [[0, 0.01, 0.8, 0.19, 0, 0.42, 0.48], [0, -0.23, 0.8, 0.025, 0, 0.62, 0.9]] },
+    // the row of pots and the one on top
+    potstacks: { top: 1.21, pad: 0.9, box: [[0, 0.03, 0.84, 0.24, 0.035, 0, 0.57], [0.02, 0.04, 0.4, 0.22, 0.14, 0, 0.97]] },
+    // two barrels with a third on them (too tall to step onto from the two), and the crates
+    'clutter-a': { top: 1.82, pad: 1.25, cyl: [[0.36, 0.06, 0.27, 0.87, 1.72]], box: [[0.35, 0.05, 0.49, 0.24, -0.14, 0, 0.87], [-0.95, 0.16, 0.27, 0.22, -0.21, 0, 0.97]] },
+    // the row of crates and the one on top
+    'clutter-b': { top: 1.2, pad: 1.25, box: [[0.43, 0.01, 0.79, 0.25, 0, 0, 0.55], [0.4, 0.02, 0.37, 0.27, -0.14, 0, 1.17]] },
+    // the upturned hull, from its gunwales up (the trestles leave it open lower down) in steps under its curve, so
+    // it is walked over where it is drawn: across the beam, from the transom to where the bow narrows, along the keel
+    dories: { top: 1.35, pad: 1.95, box: [[0, 0, 0.6, 0.9, 0, 0.6, 0.84], [0, -0.2, 0.35, 1.7, 0, 0.6, 0.87], [0, -0.2, 0.3, 1.2, 0, 0.6, 1.02]] },
+    // the board (the post under it is slimmer than a player)
+    liferings: { top: 1.78, pad: 0.43, box: [[0, 0.07, 0.42, 0.035, 0, 0.82, 1.68]] },
+  }
+  const solid = (name: string, it: Item) => {
+    const f = SOLID[name]
+    if (!f) return
+    const s = it.s ?? 1, ry = it.ry ?? 0, c = Math.cos(ry), sn = Math.sin(ry)
+    if (Math.hypot(it.x, it.z) >= 594 || it.y + f.top * s - gy(it.x, it.z) < 0.8 || railBlocked(it.x, it.z, f.pad * s)) return
+    const px = (lx: number, lz: number) => it.x + (c * lx + sn * lz) * s
+    const pz = (lx: number, lz: number) => it.z + (c * lz - sn * lx) * s
+    for (const [lx, lz, r, y0, y1] of f.cyl ?? []) shapes.push({ kind: 'cyl', x: px(lx, lz), y: it.y + ((y0 + y1) / 2) * s, z: pz(lx, lz), r: r * s, hh: ((y1 - y0) / 2) * s })
+    for (const [lx, lz, hx, hz, turn, y0, y1] of f.box ?? []) shapes.push({ kind: 'box', x: px(lx, lz), y: it.y + ((y0 + y1) / 2) * s, z: pz(lx, lz), hx: hx * s, hy: ((y1 - y0) / 2) * s, hz: hz * s, ry: ry + turn })
+  }
   const keep: { x: number; z: number; r: number }[] = []
   const hold = (x: number, z: number, r: number) => keep.push({ x, z, r })
   const trails: [number, number][][] = []
@@ -104,6 +142,14 @@ function build(): Layout {
   }
   /** Local (lx, lz) of a frame at (x, z) with yaw ry → world. */
   const loc = (x: number, z: number, ry: number, lx: number, lz: number) => ({ x: x + Math.cos(ry) * lx + Math.sin(ry) * lz, z: z - Math.sin(ry) * lx + Math.cos(ry) * lz })
+  /** A rock whose drawn top stands 0.8 m or more over the ground beside it is solid: a ball inside a boulder's dome
+   * (centred where it is widest, under the ground), a box inside a block, both under the drawn top. */
+  const rock = (kind: string, x: number, y: number, z: number, s: number, ry: number, ground: number) => {
+    const boulder = kind === 'boulders'
+    if (Math.hypot(x, z) >= 594 || y + (boulder ? 0.94 : 0.91) * s - ground < 0.8 || railBlocked(x, z, 0.86 * s)) return
+    if (boulder) shapes.push({ kind: 'ball', x, y, z, r: 0.8 * s })
+    else shapes.push({ kind: 'box', x, y: y + 0.28 * s, z, hx: 0.68 * s, hy: 0.48 * s, hz: 0.52 * s, ry })
+  }
   const vig = (parts: Part[], x: number, z: number, ry: number, lift = 0, s = 1) => vign.push(...place(parts, x, gy(x, z) + lift, z, ry, s))
 
   // ---------------------------------------------------------------------------------------------------
@@ -324,7 +370,18 @@ function build(): Layout {
   for (const [r, od, s, kind, ry] of bergs) {
     const p = at(r, od)
     add(kind === 'a' ? 'bergs-a' : 'bergs-b', { x: p.x, y: SEA_Y - (kind === 'a' ? 0.25 : 0.4), z: p.z, s, ry })
-    colCyl(p.x, p.z, s * (kind === 'a' ? 0.85 : 1.2), s * 1.2, SEA_Y)
+    if (kind === 'a') {
+      // the peaked berg: four drums along its foot, each inside the faces from the ice up, under the faces round
+      // it and over 2.3 m high, so the steep faces stay unclimbable
+      for (const [lx, lz, r, top] of [[-0.01, -0.17, 0.62, 0.61], [0.71, 0.25, 0.43, 0.65], [-0.61, -0.17, 0.43, 0.59], [1.07, 0.43, 0.34, 0.67]]) {
+        const c = loc(p.x, p.z, ry, lx * s, lz * s)
+        colCyl(c.x, c.z, r * s, top * s + 0.25, SEA_Y - 0.5)
+      }
+    } else {
+      // the tabular berg: a box inside the slab, under its flat top
+      const c = loc(p.x, p.z, ry, -0.013 * s, 0.017 * s)
+      colBox(c.x, SEA_Y - 0.4 + 0.205 * s, c.z, 0.93 * s, 0.505 * s, 0.72 * s, ry)
+    }
     hold(p.x, p.z, s * (kind === 'a' ? 1.2 : 1.7))
   }
 
@@ -394,7 +451,14 @@ function build(): Layout {
   for (const [r, od, s, ry] of [[214, 8.8, 2.0, 0.3], [146, 10.5, 1.5, 1.4], [240, -12, 1.7, 2.6], [300, 12.6, 1.6, 0.9], [474, -12.6, 2.1, 1.8], [458, 13.2, 1.8, 2.9], [528, -12.2, 2.4, 0.7], [118, -9.5, 1.2, 3.3]] as const) {
     const p = at(r, od)
     add('tors', { x: p.x, y: p.y - 0.3, z: p.z, s, ry })
-    colCyl(p.x, p.z, 2.3 * s, 3.4 * s, p.y)
+    // a box inside each slab of the stack (the bottom slab, the blocks either side of it, the three slabs above), from
+    // under the ground to just below that slab's top, so the steps can be climbed where they are drawn.
+    // [x, z, hx, hz, turn, top, drawn top]
+    for (const [lx, lz, hx, hz, turn, top, drawn] of [[0.072, 0.005, 1.43, 1.17, 0.052, 1.18, 1.3], [2.1, 0.62, 0.76, 0.68, 0.043, 1.4, 1.7], [-1.88, -0.74, 0.55, 0.46, -0.348, 0.78, 0.85], [0.17, 0, 1.22, 1.05, 0.35, 2.3, 2.48], [-0.33, -0.21, 0.8, 0.73, -0.25, 3.3, 3.48], [0.04, 0.13, 0.51, 0.43, 0.448, 3.85, 4.15]]) {
+      const c = loc(p.x, p.z, ry, lx * s, lz * s)
+      if (p.y - 0.3 + drawn * s - gy(c.x, c.z) < 0.8 || railBlocked(c.x, c.z, Math.hypot(hx, hz) * s)) continue
+      colBox(c.x, p.y - 0.3 + ((top - 0.5) / 2) * s, c.z, hx * s, ((top + 0.5) / 2) * s, hz * s, ry + turn)
+    }
     hold(p.x, p.z, 3.2 * s)
     add('cairns', { ...(() => {
       const c = loc(p.x, p.z, ry, 3.3 * s, 1.0 * s)
@@ -507,7 +571,9 @@ function build(): Layout {
     if (rand() < 0.5) {
       const d = c.sz + 0.3 + rand() * 2.5
       const t = { x: c.ox + sp.nx * d, z: c.oz + sp.nz * d }
-      add('boulders', { x: t.x, y: SEA_Y - 0.3, z: t.z, s: 0.8 + rand() * 1.4, ry: rand() * 6 })
+      const s = 0.8 + rand() * 1.4, ry = rand() * 6
+      add('boulders', { x: t.x, y: SEA_Y - 0.3, z: t.z, s, ry })
+      rock('boulders', t.x, SEA_Y - 0.3, t.z, s, ry, SEA_Y)
     }
   }
   for (const sp of shorePoints(0, 12, 598, 880)) cliff(sp, true)
@@ -560,8 +626,9 @@ function build(): Layout {
       const x = c.x - c.nx * (1 + rand() * 4), z = c.z - c.nz * (1 + rand() * 4)
       if (free(x, z, 0.5)) {
         const s = 0.6 + rand() * 1.1
-        add(rand() < 0.5 ? 'boulders' : 'blocks', { x, y: gy(x, z) - 0.2 * s, z, s, ry: rand() * 6 })
-        if (s > 1.2) colCyl(x, z, s * 0.9, s)
+        const kind = rand() < 0.5 ? 'boulders' : 'blocks', y = gy(x, z) - 0.2 * s, ry = rand() * 6
+        add(kind, { x, y, z, s, ry })
+        rock(kind, x, y, z, s, ry, gy(x, z))
       }
     }
   }
@@ -662,7 +729,6 @@ function build(): Layout {
   for (const [r, side] of [[258, 1], [266, -1], [274, 1], [282, -1]] as const) {
     const p = xzOf(r, ((side * 3.4) / r) * (180 / Math.PI))
     add('lanterns', { x: p.x, y: gy(p.x, p.z) - 0.05, z: p.z, ry: side > 0 ? pathYaw : pathYaw + Math.PI })
-    colCyl(p.x, p.z, 0.15, 2.6)
     hold(p.x, p.z, 1.2)
   }
   for (const [r0, n, side] of [[265, 4, -1], [274, 4, 1]] as const) {
@@ -687,13 +753,11 @@ function build(): Layout {
   for (const side of [-1, 1]) {
     const p = xzOf(107, ((side * 3.3) / 107) * (180 / Math.PI))
     add('lanterns', { x: p.x, y: gy(p.x, p.z) - 0.05, z: p.z, ry: side > 0 ? pathYaw : pathYaw + Math.PI })
-    colCyl(p.x, p.z, 0.15, 2.6)
     hold(p.x, p.z, 1.2)
   }
   {
     const p = xzOf(111.5, (4.6 / 111.5) * (180 / Math.PI))
     add('signposts', { x: p.x, y: gy(p.x, p.z) - 0.05, z: p.z, ry: pathYaw - Math.PI / 2 })
-    colCyl(p.x, p.z, 0.1, 2.3)
     hold(p.x, p.z, 1.2)
   }
   for (const [r, lat, kind, s] of [[106, -7.6, 'boulders', 1.05], [110, 8.8, 'boulders', 0.8], [114, -10.4, 'junipers', 1.1], [108, 11.2, 'heathers', 1.0], [116, 6.6, 'heathers', 0.9], [111, -5.8, 'heathers', 0.85]] as const) {
@@ -766,8 +830,9 @@ function build(): Layout {
     const s = big ? 1.5 + p.u * 1.6 : 0.45 + p.u * 0.9
     // big rocks keep their whole footprint off the spoke path
     if (s > 0.9 && [[s, 0], [-s, 0], [0, s], [0, -s]].some(([dx, dz]) => pathMask(p.x + dx, p.z + dz) > 0.05)) continue
-    add(p.u < 0.62 ? 'boulders' : 'blocks', { x: p.x, y: p.y - 0.18 * s, z: p.z, s, ry: p.t * 30, rz: (p.u - 0.5) * 0.25 })
-    if (s > 1.15 && p.r < 596) colCyl(p.x, p.z, s * 0.85, s * 1.1)
+    const kind = p.u < 0.62 ? 'boulders' : 'blocks'
+    add(kind, { x: p.x, y: p.y - 0.18 * s, z: p.z, s, ry: p.t * 30, rz: (p.u - 0.5) * 0.25 })
+    rock(kind, p.x, p.y - 0.18 * s, p.z, s, p.t * 30, p.y)
   }
   // small stones everywhere (and on the beaches)
   for (const p of scatterWedge(8, 8302, 520, { r0: 104, r1: 594, edge: 0.95, spacing: 4.5, ignoreBlocked: true, filter: (x, z) => sdAt(x, z) < 1.5 && landFree(x, z, 0) })) {

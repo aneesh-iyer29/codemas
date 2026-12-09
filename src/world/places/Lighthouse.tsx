@@ -777,7 +777,7 @@ export function Lighthouse() {
       <RigidBody type="fixed" colliders={false}>
         {/* the knoll's core and every lower column round it */}
         <CuboidCollider args={[(CORE_BOX.x1 - CORE_BOX.x0) / 2, TOP / 2, (CORE_BOX.z1 - CORE_BOX.z0) / 2]} position={[(CORE_BOX.x0 + CORE_BOX.x1) / 2, TOP / 2, (CORE_BOX.z0 + CORE_BOX.z1) / 2]} />
-        {KNOLL.filter((c) => c.ring > 0 && c.h > 1.2).map((c, i) => (
+        {KNOLL.filter((c) => c.ring > 0 && c.h > 0.75).map((c, i) => (
           <CylinderCollider key={i} args={[c.h / 2, 1.12]} position={[c.x, c.h / 2, c.z]} />
         ))}
         {/* stair: a slab along the nosings, the landing, the parapet */}
