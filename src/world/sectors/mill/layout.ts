@@ -305,19 +305,22 @@ export function buildLayout(): Layout {
   }
   /** T Mill 1-2: per family, a run box's thickness and the band its top keeps over the drawn base (highest and lowest:
    *  under the drawn top, and 0.8 m or more over the ground beside it, which leaves walls and fences barely 0.1 m), how
-   *  far the run may stray sideways from the box before the box splits, and how far the mesh runs on past a stretch's
-   *  last segments (hedges' bushes overhang their ends). */
-  const RUN_COL: Partial<Record<Family, readonly [number, number, number, number, number]>> = {
-    hedge: [1.5, 1.55, 0.95, 0.3, 0.28], hedgeFar: [1.25, 1.6, 1.1, 0.3, 0.15], wall: [0.64, 1.04, 0.92, 0.12, 0], fence: [0.24, 1.04, 0.92, 0.12, 0],
+   *  far the run may stray sideways from the box before the box splits, how far the mesh runs on past a stretch's last
+   *  segments (hedges' bushes overhang their ends), and the drawn top's highest over the base (a hedge's tallest bush). */
+  const RUN_COL: Partial<Record<Family, readonly [number, number, number, number, number, number]>> = {
+    hedge: [1.5, 1.55, 0.95, 0.3, 0.28, 1.95], hedgeFar: [1.25, 1.6, 1.1, 0.3, 0.15, 1.95], wall: [0.64, 1.04, 0.92, 0.12, 0, 1.05], fence: [0.24, 1.04, 0.92, 0.12, 0, 1.04],
   }
   /** Box colliders along one stretch of segments laid by placeSeg (each with its half-length along the run): one box per
-   *  piece of up to 30 m, the piece ending where the ground or the run bends out of the box's band, each box tilted along
-   *  the slope as the segments are. A stretch's ends carry on as far as the mesh does, except within 4 m of `gate` (world
-   *  x, z), which keeps the gate's latch gap open. */
+   *  piece of up to 30 m, the piece ending where the ground or the run bends out of the box's band, or where its top
+   *  would stand under 0.8 m over the drawn ground beside it (or under the band's top, if that is lower) by a prop that
+   *  may be drawn 1 m or more over that ground (on a cross-slope a player would step onto the box from the high side,
+   *  and over a prop drawn too tall to step over), each box tilted along the slope as the segments are. A stretch's
+   *  ends carry on as far as the mesh does, except within 4 m of `gate` (world x, z), which keeps the gate's latch gap
+   *  open. */
   const runBoxes = (fam: Family, segs: readonly (readonly [Item, number])[], gate?: readonly [number, number]) => {
     const rc = RUN_COL[fam]
     if (!rc) return
-    const [T, H, lo, side, ext] = rc
+    const [T, H, lo, side, ext, drawn] = rc
     // each segment's ends on the ground plan and its drawn base there: placeSeg tilts it by rz about its middle
     const ends = segs.map(([it, hs]) => {
       const c = cos(it.ry ?? 0) * hs, s = sin(it.ry ?? 0) * hs, dh = Math.tan(it.rz ?? 0) * hs
@@ -352,6 +355,14 @@ export function buildLayout(): Layout {
       }
       if (rhi - rlo > H - lo) return null
       const b0 = mb - slope * mt + rlo
+      // the top over the highest drawn ground beside each face (a player's reach off it), at the joints and between
+      const px = (-dz / len) * (T / 2 + 0.4), pz = (dx / len) * (T / 2 + 0.4)
+      for (let k = k0; k <= k1; k++)
+        for (const f of [0, 0.25, 0.5, 0.75, 1]) {
+          const [x0, z0, y0, x1, z1, y1] = ends[k], x = x0 + (x1 - x0) * f, z = z0 + (z1 - z0) * f, b = y0 + (y1 - y0) * f
+          const g = max(meshH(x + px, z + pz), meshH(x - px, z - pz)), top = b0 + (slope * ((x - xa) * dx + (z - za) * dz)) / len + H
+          if (b + drawn >= g + 1 && top < min(g + 0.8, b + H) - 0.01) return null
+        }
       return [b0, b0 + slope * len] as const
     }
     for (let k0 = 0; k0 < ends.length; ) {
