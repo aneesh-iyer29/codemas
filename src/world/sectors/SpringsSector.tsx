@@ -474,8 +474,13 @@ const PROPS = () => ({
   closed: closedProp(),
 })
 
+// built once a page, the first time the sector renders: until the last sector loads, the world's loading Suspense
+// renders it again from scratch on every pass, and the boulder box fit made each of those passes cost more
+let built: ReturnType<typeof build> | undefined
+const get = () => (built ??= build())
+
 export function SpringsSector() {
-  const B = useMemo(build, [])
+  const B = useMemo(get, [])
   const P = useMemo(PROPS, [])
   const anims = useMemo(makeAnimSet, [])
   const { L } = B
