@@ -256,14 +256,17 @@ export function buildLayout() {
    * Wall/fence runs along polylines; line `exempt` (the sheepfold) only keeps off the spoke path. Each straight,
    * unbroken run gets boxes fitted inside its sections (`fit`: the top over each section's base in section heights,
    * the half depth and its offset toward the front, and how far the drawn tops along a box may stand over its top),
-   * each box topped at the lowest section top along it. A box ends where the drawn tops along it differ by more than
-   * `fit.fill` (so it fills 85% or more of every section's height), where the ground varies by more than 0.4 m, where
-   * it would stand under 0.8 m (MIN_H, the player's step, plus 0.1) over a section's base, or where it would drop to a
-   * step over the ground at a face (the ground just past the stones, which on a cross-slope stands higher than the
-   * base on the uphill side) that the drawn section stands 0.8 m or more over; a steep section is cut into pieces
-   * short enough for all that. So the boxes never rise above the stones or slats, and block wherever they do.
+   * each box topped at the lowest section top along it, or higher where it has to be to block: a player's capsule
+   * climbs an edge up to CLIMB (0.9 m) over the ground it stands on (its 0.7 m step, the controller's 0.05 m gap and
+   * the lower rim of its round foot, which the 52° slope limit lets it ride up), so where the drawn section stands
+   * 0.8 m or more over the ground at a face (just past the stones, where a player touching them stands: on a
+   * cross-slope it is higher than the base on the uphill side), the box stands CLIMB + 0.05 over that ground, up to
+   * OVER (0.2 m) over the lowest stones or slats along it. A box ends where the drawn tops along it stand more than
+   * `fit.fill` over its top (so it fills 85% or more of every section's height), where the ground varies by more than
+   * 0.4 m, where it would stand under 0.8 m (MIN_H, the player's step, plus 0.1) over a section's base, or where
+   * blocking would lift it more than OVER over the stones; a steep section is cut into pieces short enough for all that.
    */
-  const MIN_H = 0.7
+  const MIN_H = 0.7, CLIMB = 0.9, OVER = 0.2
   const runs = (lines: [number, number][][], step: number, seed: number, fit: { top: number; hz: number; dz: number; fill: number }, exempt = -1) => {
     const out: Item[] = []
     lines.forEach((line, li) => {
@@ -277,7 +280,7 @@ export function buildLayout() {
           while (b + 1 < run.length) {
             const n = run[b + 1]
             const lo2 = Math.min(lo, n.lo), hi2 = Math.max(hi, n.hi), top2 = Math.min(top, n.top), tmax2 = Math.max(tmax, n.tmax), need2 = Math.max(need, n.need)
-            if (tmax2 - top2 > fit.fill || hi2 - lo2 > 0.4 || top2 - hi2 < MIN_H + 0.1 || top2 < need2) break
+            if (tmax2 - Math.max(top2, need2) > fit.fill || hi2 - lo2 > 0.4 || top2 - hi2 < MIN_H + 0.1 || need2 > top2 + OVER) break
             lo = lo2
             hi = hi2
             top = top2
@@ -288,7 +291,7 @@ export function buildLayout() {
           // the run's own ends stop 0.1 m inside the end stones; the boxes along a run meet
           const e0 = run[a].h - (a === 0 ? 0.1 : 0), e1 = run[b].h - (b === run.length - 1 ? 0.1 : 0)
           const x0 = run[a].x - ux * e0, z0 = run[a].z - uz * e0, x1 = run[b].x + ux * e1, z1 = run[b].z + uz * e1
-          const y0 = lo - 0.05, y1 = top
+          const y0 = lo - 0.05, y1 = Math.min(Math.max(top, need), top + OVER)
           colliders.push({ kind: 'box', x: (x0 + x1) / 2 - uz * fit.dz, y: (y0 + y1) / 2, z: (z0 + z1) / 2 + ux * fit.dz, hx: Math.hypot(x1 - x0, z1 - z0) / 2, hy: (y1 - y0) / 2, hz: fit.hz, ry: Math.atan2(-uz, ux) })
           a = b + 1
         }
@@ -325,12 +328,12 @@ export function buildLayout() {
             const c = ((p + 0.5) / m - 0.5) * len, h = len / m / 2
             const px = x + ux * c, pz = z + uz * c
             // the ground at the faces, where a player stands against the stones or slats: wherever the drawn top
-            // stands a wall's height over it, the box must not drop to a step
+            // stands a wall's height over it, the box must stand out of the player's climb
             let need = -Infinity
             for (const e of [-h, 0, h])
               for (const side of [-1, 1]) {
                 const face = groundHeight(px + ux * e - uz * side * (fit.hz + 0.4), pz + uz * e + ux * side * (fit.hz + 0.4))
-                if (base(c + e) + rise - face >= MIN_H + 0.1) need = Math.max(need, face + MIN_H + 0.05)
+                if (base(c + e) + rise - face >= MIN_H + 0.1) need = Math.max(need, face + CLIMB + 0.05)
               }
             run.push({ x: px, z: pz, h, lo: Math.min(b0, b1), hi: Math.max(b0, b1), top: Math.min(b0, b1) + rise, tmax: Math.max(b0, b1) + rise, need })
           }
