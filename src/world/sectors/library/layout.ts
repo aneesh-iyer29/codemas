@@ -617,8 +617,11 @@ export function makeLayout(lm: { great: Landmark; ridge: Landmark; gate: Landmar
     const ry = p.t * TAU
     logs.push({ x: p.x, y: p.y - 0.1, z: p.z, ry })
     const L = 5
-    // a box inside the log (it bends a little either side of its axis), under its top: players step onto it
-    if (!railBlocked(p.x, p.z, L / 2)) cols.push({ kind: 'box', x: p.x, y: p.y + 0.28, z: p.z, hx: L / 2 - 0.2, hy: 0.28, hz: 0.2, ry })
+    // a box inside the log, laid along its bend (0.1 back, 0.02 to the side, turned 0.04) and as wide as its round
+    // trunk allows at the bark's height (0.5 m across, 0.55 m up from the ground), within 0.3 m of its sides: players
+    // step onto it. A wider box would have to sit lower under the curve of the bark, a higher one would stand on it.
+    const c = { x: p.x - 0.1 * Math.cos(ry) + 0.02 * Math.sin(ry), z: p.z + 0.1 * Math.sin(ry) + 0.02 * Math.cos(ry) }
+    if (!railBlocked(p.x, p.z, L / 2)) cols.push({ kind: 'box', x: c.x, y: p.y + 0.225, z: c.z, hx: 2.2, hy: 0.325, hz: 0.25, ry: ry + 0.04 })
     occ.add(p.x, p.z, L / 2)
     if (i % 7 === 3 && squirrels.length < 7) squirrels.push({ x: p.x + Math.cos(ry) * 0.6, y: p.y + 0.72, z: p.z - Math.sin(ry) * 0.6, ry: ry + Math.PI / 2 })
   })
