@@ -318,6 +318,12 @@ function build() {
     const s = j.s ?? 1
     if (reachable(j.x, j.z, 0.14 * s)) cylAt(j.x, j.y, j.z, 0.14 * s, 0.95 * s)
   }
+  // the travertine terraces: a drum in each pool, 0.9 of its narrower radius, topped 0.35 m under the water (its
+  // level is the pool's y), so you wade across and its side stands behind the lip and skirt the pool spills over
+  for (const p of L.terraces) {
+    const r = 0.9 * Math.min(p.rx, p.rz)
+    if (reachable(p.x, p.z, r)) cylAt(p.x, p.y - 1.6, p.z, r, 1.25)
+  }
   shapes.push(...bridgeColliders(bridge))
   shapes.push(...bathhouseColliders(L.bath))
   shapes.push(localBox(L.shrine, 0, 0.6, -0.05, 1.3, 0.6, 1.0), localBox(L.shrine, 0, 1.75, -0.2, 0.55, 0.55, 0.45))
