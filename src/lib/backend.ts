@@ -385,6 +385,29 @@ function profileNames(sb: SupabaseClient) {
   }
 }
 
+/** Whether the Supabase `world` channel is joined now (the subscribe callback writes it), for the UI. */
+let worldUp = false
+const worldSubs = new Set<() => void>()
+function noteWorld(up: boolean) {
+  if (worldUp === up) return
+  worldUp = up
+  worldSubs.forEach((cb) => cb())
+}
+/**
+ * Whether other players can be seen: false while the Supabase `world` channel isn't joined (still connecting, dropped
+ * and rejoining, refused, or left), so the Menu can say "Other players are hidden for now." Always true in local mode.
+ */
+export function worldJoined(): boolean {
+  return !client || worldUp
+}
+/** Calls `cb` when `worldJoined()` changes (use with `useSyncExternalStore`). Returns the unsubscribe. */
+export function onWorldJoined(cb: () => void): () => void {
+  worldSubs.add(cb)
+  return () => {
+    worldSubs.delete(cb)
+  }
+}
+
 /** What runs before a sign-out reaches the backend; activity/store.ts binds it. */
 let beforeSignOut: () => Promise<void> = async () => {}
 /**
@@ -570,11 +593,30 @@ function supabaseBackend(sb: SupabaseClient): Backend {
           if (!ev || !from(ev.f) || !gate(ev.f, performance.now())) return
           hub.fire(ev.n, ev.p, ev.f)
         })
-        c.subscribe((status) => {
+        // Phoenix rejoins by itself after a join error, a join timeout or a channel error (1, 2, 5, 10 s, then every
+        // 10 s) and when the socket reopens; subscribe() does nothing on a channel that isn't closed, so nothing here
+        // retries the join. Every status but SUBSCRIBED clears `joined`: send() on an unjoined channel would fall back
+        // to a billed REST POST.
+        c.subscribe((status, err) => {
           if (left || ch !== c) return
           joined = status === 'SUBSCRIBED'
-          // presence metadata: on join (and rejoin) and when the name or avatar changes, never per move
-          if (joined) void c.track(meta)
+          noteWorld(joined)
+          if (joined) {
+            // presence metadata: on join (and rejoin) and when the name or avatar changes, never per move. A track the
+            // server didn't answer in time goes once more a second later (until then nobody counts our packets).
+            void c.track(meta).then((r) => {
+              if (r === 'timed out')
+                setTimeout(() => {
+                  if (joined && ch === c) void c.track(meta)
+                }, 1000)
+            })
+          } else if (status === 'CHANNEL_ERROR' && /unauthori[sz]ed|permission/i.test(err?.message ?? '')) {
+            // refused (no profile yet, or 0002 isn't applied): stop, rather than let Phoenix ask again every 10 s for
+            // the rest of the session. The next joinWorld (a new player, a remount) tries again.
+            console.warn('[codemas] presence: the world channel refused this player, so other players stay hidden:', err?.message)
+            ch = null
+            leaving = sb.removeChannel(c).catch(() => {})
+          }
         })
       }
       void leaving.then(open, open)
@@ -596,6 +638,7 @@ function supabaseBackend(sb: SupabaseClient): Backend {
           if (left) return
           left = true
           joined = false
+          noteWorld(false)
           names.stop()
           const c = ch
           ch = null
