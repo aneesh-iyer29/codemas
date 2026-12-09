@@ -1,10 +1,9 @@
 import { useLayoutEffect, useRef } from 'react'
 import { useFrame } from '@react-three/fiber'
 import * as THREE from 'three'
-import { CuboidCollider, CylinderCollider, RigidBody, TrimeshCollider } from '@react-three/rapier'
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js'
 import { rng } from '../shape'
-import { buildProp, glowMaterial, propMaterial, propMaterialBare, type Part } from '../sectors/scatter'
+import { buildProp, type ColliderDef, FixedColliders, glowMaterial, propMaterial, propMaterialBare, type Part } from '../sectors/scatter'
 import { ball, box, cone, cyl, dome, glow, hullGeo, paint, place, prism, rock, rod, torus, type V3 } from '../sectors/lighthouse/geo'
 import { barrowParts, laundryParts, snowmanParts, telescopeParts } from '../sectors/lighthouse/landmarks'
 import { barrelParts, benchParts, boatParts, boulder, buoyParts, coilParts, COL, crateParts, gullSit, lanternParts, potParts, sheep, wallSeg } from '../sectors/lighthouse/props'
@@ -585,10 +584,10 @@ const SHRUBS: [number, number, number][] = [
 ]
 
 const interior = memo(() => buildProp(towerInteriorParts()))
-/** The tower's one trimesh collider, as TrimeshCollider args (with FIX_INTERNAL_EDGES, which the typings omit). */
-const towerArgs = memo(() => {
+/** The tower's one trimesh collider, as trimesh args (with its flags: FIX_INTERNAL_EDGES). */
+const towerArgs = memo((): [Float32Array, Uint32Array, number] => {
   const { vertices, indices } = towerCollider()
-  return [vertices, indices, TOWER_TRIMESH_FLAGS] as unknown as [Float32Array, Uint32Array]
+  return [vertices, indices, TOWER_TRIMESH_FLAGS]
 })
 
 const buildings = memo(() =>
@@ -745,14 +744,86 @@ const PINES: [number, number, number, number][] = [
   [-15, 38, 0.65, 0.6], [21, 36, 0.55, 1.3], [-33, 27, 0.6, 2.7],
 ]
 
-export function Lighthouse() {
-  const b = buildings()
-  const inside = interior()
+/** Every collider of the POI, for its one fixed body (scatter.tsx's FixedColliders), as collider props. */
+const lighthouseColliders = memo((): ColliderDef[] => {
   const zc = (STAIR.z0 + STAIR.z1) / 2, hz = (STAIR.z1 - STAIR.z0) / 2
   const rampLen = Math.hypot(STAIR.x0 - STAIR.x1, TOP)
   const rampAng = -Math.atan2(TOP, STAIR.x0 - STAIR.x1)
   const [tx] = TOWER
   const [cx, , cz] = COTTAGE
+  const cuboid = (args: [number, number, number], position: [number, number, number], rotation?: [number, number, number]): ColliderDef => ({ shape: 'cuboid', args, position, rotation })
+  const cylinder = (args: [number, number], position: [number, number, number]): ColliderDef => ({ shape: 'cylinder', args, position })
+  const boat = { position: BOAT, rotation: [0, BOAT_YAW, 0] as [number, number, number] }
+  return [
+    // the knoll's core and every lower column round it
+    cuboid([(CORE_BOX.x1 - CORE_BOX.x0) / 2, TOP / 2, (CORE_BOX.z1 - CORE_BOX.z0) / 2], [(CORE_BOX.x0 + CORE_BOX.x1) / 2, TOP / 2, (CORE_BOX.z0 + CORE_BOX.z1) / 2]),
+    ...KNOLL.filter((c) => c.ring > 0 && c.h > 0.75).map((c) => cylinder([c.h / 2, 1.12], [c.x, c.h / 2, c.z])),
+    // stair: a slab along the nosings, the landing, the parapet
+    cuboid([rampLen / 2, 0.1, hz], [(STAIR.x0 + STAIR.x1) / 2 + 0.1 * Math.sin(rampAng), TOP / 2 + RISE / 2 - 0.1 * Math.cos(rampAng), zc], [0, 0, rampAng]),
+    cuboid([(STAIR.x1 - LANDING_X0) / 2, TOP / 2, hz], [(STAIR.x1 + LANDING_X0) / 2, TOP / 2, zc]),
+    cuboid([rampLen / 2, 0.6, 0.06], [(STAIR.x0 + STAIR.x1) / 2, TOP / 2 + 0.6, STAIR.z1 - 0.12], [0, 0, rampAng]),
+    // rails round the top
+    ...RAILS.map(([ax, az, bx, bz]) => cuboid([Math.max(0.08, Math.abs(bx - ax) / 2), 0.6, Math.max(0.08, Math.abs(bz - az) / 2)], [(ax + bx) / 2, TOP + 0.6, (az + bz) / 2])),
+    // the tower (shell with both doorways, floor, spiral ramp, landing, gallery and railing), its open door leaf, the
+    // alcove's piers and step; then the cottage, oil store, bell, mast, fir and garden fence
+    { shape: 'trimesh', args: towerArgs() },
+    cuboid([DOOR_LEAF_COL[0], DOOR_LEAF_COL[1], DOOR_LEAF_COL[2]], [DOOR_LEAF_COL[3], DOOR_LEAF_COL[4], DOOR_LEAF_COL[5]], [0, DOOR_LEAF_COL[6], 0]),
+    cuboid([0.16, 1.45, 1.05], [tx - 1.18, ALCOVE_FLOOR + 1.45, ALCOVE_Z + 0.95]),
+    cuboid([0.16, 1.45, 1.05], [tx + 1.18, ALCOVE_FLOOR + 1.45, ALCOVE_Z + 0.95]),
+    cuboid([1.4, 0.2, 1.05], [tx, TOP + 0.2, ALCOVE_Z + 0.95]),
+    cuboid([3.2, 2.0, 2.4], [cx, TOP + 2.0, cz]),
+    cuboid([0.5, 1.0, 1.6], [cx - 3.5, TOP + 1.0, cz]),
+    cuboid([1.75, 1.4, 1.55], [9.8, TOP + 1.4, -19.2]),
+    cuboid([1.1, 1.5, 0.2], [BELL[0], TOP + 1.5, BELL[2]]),
+    cylinder([5, 0.16], [MAST[0], TOP + 5, MAST[2]]),
+    cylinder([1.2, 0.9], [XMAS[0], TOP + 1.2, XMAS[2]]),
+    cuboid([3.9, 0.5, 0.08], [-5.7, TOP + 0.5, -21.3]),
+    cuboid([0.08, 0.5, 1.35], [-9.6, TOP + 0.5, -19.95]),
+    cuboid([0.08, 0.5, 1.35], [-1.8, TOP + 0.5, -19.95]),
+    // boat shed, creels, crates, pots, dory
+    cuboid([2.1, 1.9, 2.7], [SHED[0], 1.9, SHED[2]]),
+    cuboid([2.1, 0.3, 0.38], [-4.27, 0.3, 1.6]),
+    cuboid([0.55, 0.6, 0.38], [-5.3, 1.2, 1.6]),
+    cuboid([0.55, 0.9, 0.38], [-2.7, 0.9, 1.62]),
+    cuboid([0.5, 0.3, 0.36], [-5.4, 0.3, 2.95], [0, 0.5, 0]),
+    cuboid([0.5, 0.6, 0.4], [SHED[0] - 2.6, 0.6, SHED[2] + 1.2]),
+    cuboid([0.9, 0.6, 0.9], [-12.0, 0.6, 2.6]),
+    cuboid([2.2, 0.75, 0.85], [DORY[0], 0.75, DORY[2]], [0, 0.1, 0]),
+    // the rowboat's sides (in the boat's frame), so a gift can sit in it; the jetty
+    { ...cuboid([0.08, 0.32, 1.6], [0.68, 0.34, -0.1]), frame: boat },
+    { ...cuboid([0.08, 0.32, 1.6], [-0.68, 0.34, -0.1]), frame: boat },
+    { ...cuboid([0.6, 0.32, 0.08], [0, 0.34, -1.78]), frame: boat },
+    { ...cuboid([0.4, 0.32, 0.3], [0, 0.34, 1.55]), frame: boat },
+    cuboid([1.8, 0.18, 1.5], [-11.9, 0.2, 6.1]),
+    // the yard: walls, woodshed, trough, washing poles, kennel
+    ...WALLS.map(([ax, az, bx, bz]) => cuboid([Math.hypot(bx - ax, bz - az) / 2, 0.55, 0.4], [(ax + bx) / 2, 0.55, (az + bz) / 2], [0, Math.atan2(-(bz - az), bx - ax), 0])),
+    cuboid([2.55, 1.2, 1.15], [24, 1.2, -4.3]),
+    cuboid([0.7, 0.3, 0.35], [19.9, 0.3, -3.9]),
+    cylinder([1.05, 0.12], [22.1, 1.05, 5.4]),
+    cylinder([1.05, 0.12], [27.1, 1.05, 5.4]),
+    cuboid([0.55, 0.5, 0.65], [28.4, 0.5, 5.6]),
+    // weather station, root cellar, buoy tree, finger post, lamps, big boulders
+    cuboid([0.5, 1.1, 0.45], [SCREEN[0], 1.1, SCREEN[2]]),
+    cylinder([2.1, 0.12], [ANEMO[0], 2.1, ANEMO[2]]),
+    cylinder([1.1, 3.0], [CELLAR[0], 1.1, CELLAR[2]]),
+    cuboid([1.45, 1.2, 1.05], [CELLAR[0], 1.2, CELLAR[2] + 2.1]),
+    cylinder([1.7, 0.3], [-2.6, 1.7, 11.4]),
+    cylinder([1.2, 0.12], [0.4, 1.2, 11.0]),
+    ...LAMPS.map(([x, z]) => cylinder([1.3, 0.12], [x, 1.3, z])),
+    ...BOULDERS.filter((r) => r[2] >= 1.2).map(([x, z, s]) => cylinder([0.45 * s, 0.95 * s], [x, 0.45 * s, z])),
+    // the arrival: gateway pillars, snowman, the sheepfold ring
+    cuboid([0.4, 1.75, 0.4], [-3.3, 1.75, GATE_Z]),
+    cuboid([0.4, 1.75, 0.4], [3.3, 1.75, GATE_Z]),
+    cylinder([1.1, 0.6], [SNOWMAN[0], 1.1, SNOWMAN[2]]),
+    cylinder([1.5, 2.3], [POT_TREE[0], 1.5, POT_TREE[1]]),
+    ...FOLD_SEGS.map(([x, z, ry]) => cuboid([1.2, 0.5, 0.38], [x, 0.5, z], [0, ry, 0])),
+  ]
+})
+
+export function Lighthouse() {
+  const b = buildings()
+  const inside = interior()
+  const [tx] = TOWER
   return (
     <group>
       <mesh name="knoll" geometry={stone()} material={propMaterial()} castShadow receiveShadow />
@@ -774,84 +845,7 @@ export function Lighthouse() {
           ))}
         </Detail>
       </group>
-      <RigidBody type="fixed" colliders={false}>
-        {/* the knoll's core and every lower column round it */}
-        <CuboidCollider args={[(CORE_BOX.x1 - CORE_BOX.x0) / 2, TOP / 2, (CORE_BOX.z1 - CORE_BOX.z0) / 2]} position={[(CORE_BOX.x0 + CORE_BOX.x1) / 2, TOP / 2, (CORE_BOX.z0 + CORE_BOX.z1) / 2]} />
-        {KNOLL.filter((c) => c.ring > 0 && c.h > 0.75).map((c, i) => (
-          <CylinderCollider key={i} args={[c.h / 2, 1.12]} position={[c.x, c.h / 2, c.z]} />
-        ))}
-        {/* stair: a slab along the nosings, the landing, the parapet */}
-        <CuboidCollider args={[rampLen / 2, 0.1, hz]} position={[(STAIR.x0 + STAIR.x1) / 2 + 0.1 * Math.sin(rampAng), TOP / 2 + RISE / 2 - 0.1 * Math.cos(rampAng), zc]} rotation={[0, 0, rampAng]} />
-        <CuboidCollider args={[(STAIR.x1 - LANDING_X0) / 2, TOP / 2, hz]} position={[(STAIR.x1 + LANDING_X0) / 2, TOP / 2, zc]} />
-        <CuboidCollider args={[rampLen / 2, 0.6, 0.06]} position={[(STAIR.x0 + STAIR.x1) / 2, TOP / 2 + 0.6, STAIR.z1 - 0.12]} rotation={[0, 0, rampAng]} />
-        {/* rails round the top */}
-        {RAILS.map(([ax, az, bx, bz], i) => (
-          <CuboidCollider key={i} args={[Math.max(0.08, Math.abs(bx - ax) / 2), 0.6, Math.max(0.08, Math.abs(bz - az) / 2)]} position={[(ax + bx) / 2, TOP + 0.6, (az + bz) / 2]} />
-        ))}
-        {/* the tower (shell with both doorways, floor, spiral ramp, landing, gallery and railing), its open door
-            leaf, the alcove's piers and step; then the cottage, oil store, bell, mast, fir and garden fence */}
-        <TrimeshCollider args={towerArgs()} />
-        <CuboidCollider args={[DOOR_LEAF_COL[0], DOOR_LEAF_COL[1], DOOR_LEAF_COL[2]]} position={[DOOR_LEAF_COL[3], DOOR_LEAF_COL[4], DOOR_LEAF_COL[5]]} rotation={[0, DOOR_LEAF_COL[6], 0]} />
-        <CuboidCollider args={[0.16, 1.45, 1.05]} position={[tx - 1.18, ALCOVE_FLOOR + 1.45, ALCOVE_Z + 0.95]} />
-        <CuboidCollider args={[0.16, 1.45, 1.05]} position={[tx + 1.18, ALCOVE_FLOOR + 1.45, ALCOVE_Z + 0.95]} />
-        <CuboidCollider args={[1.4, 0.2, 1.05]} position={[tx, TOP + 0.2, ALCOVE_Z + 0.95]} />
-        <CuboidCollider args={[3.2, 2.0, 2.4]} position={[cx, TOP + 2.0, cz]} />
-        <CuboidCollider args={[0.5, 1.0, 1.6]} position={[cx - 3.5, TOP + 1.0, cz]} />
-        <CuboidCollider args={[1.75, 1.4, 1.55]} position={[9.8, TOP + 1.4, -19.2]} />
-        <CuboidCollider args={[1.1, 1.5, 0.2]} position={[BELL[0], TOP + 1.5, BELL[2]]} />
-        <CylinderCollider args={[5, 0.16]} position={[MAST[0], TOP + 5, MAST[2]]} />
-        <CylinderCollider args={[1.2, 0.9]} position={[XMAS[0], TOP + 1.2, XMAS[2]]} />
-        <CuboidCollider args={[3.9, 0.5, 0.08]} position={[-5.7, TOP + 0.5, -21.3]} />
-        <CuboidCollider args={[0.08, 0.5, 1.35]} position={[-9.6, TOP + 0.5, -19.95]} />
-        <CuboidCollider args={[0.08, 0.5, 1.35]} position={[-1.8, TOP + 0.5, -19.95]} />
-        {/* boat shed, creels, crates, pots, dory */}
-        <CuboidCollider args={[2.1, 1.9, 2.7]} position={[SHED[0], 1.9, SHED[2]]} />
-        <CuboidCollider args={[2.1, 0.3, 0.38]} position={[-4.27, 0.3, 1.6]} />
-        <CuboidCollider args={[0.55, 0.6, 0.38]} position={[-5.3, 1.2, 1.6]} />
-        <CuboidCollider args={[0.55, 0.9, 0.38]} position={[-2.7, 0.9, 1.62]} />
-        <CuboidCollider args={[0.5, 0.3, 0.36]} position={[-5.4, 0.3, 2.95]} rotation={[0, 0.5, 0]} />
-        <CuboidCollider args={[0.5, 0.6, 0.4]} position={[SHED[0] - 2.6, 0.6, SHED[2] + 1.2]} />
-        <CuboidCollider args={[0.9, 0.6, 0.9]} position={[-12.0, 0.6, 2.6]} />
-        <CuboidCollider args={[2.2, 0.75, 0.85]} position={[DORY[0], 0.75, DORY[2]]} rotation={[0, 0.1, 0]} />
-        {/* the rowboat's sides, so a gift can sit in it; the jetty */}
-        <group position={BOAT} rotation={[0, BOAT_YAW, 0]}>
-          <CuboidCollider args={[0.08, 0.32, 1.6]} position={[0.68, 0.34, -0.1]} />
-          <CuboidCollider args={[0.08, 0.32, 1.6]} position={[-0.68, 0.34, -0.1]} />
-          <CuboidCollider args={[0.6, 0.32, 0.08]} position={[0, 0.34, -1.78]} />
-          <CuboidCollider args={[0.4, 0.32, 0.3]} position={[0, 0.34, 1.55]} />
-        </group>
-        <CuboidCollider args={[1.8, 0.18, 1.5]} position={[-11.9, 0.2, 6.1]} />
-        {/* the yard: walls, woodshed, trough, washing poles, kennel */}
-        {WALLS.map(([ax, az, bx, bz], i) => (
-          <CuboidCollider key={i} args={[Math.hypot(bx - ax, bz - az) / 2, 0.55, 0.4]} position={[(ax + bx) / 2, 0.55, (az + bz) / 2]} rotation={[0, Math.atan2(-(bz - az), bx - ax), 0]} />
-        ))}
-        <CuboidCollider args={[2.55, 1.2, 1.15]} position={[24, 1.2, -4.3]} />
-        <CuboidCollider args={[0.7, 0.3, 0.35]} position={[19.9, 0.3, -3.9]} />
-        <CylinderCollider args={[1.05, 0.12]} position={[22.1, 1.05, 5.4]} />
-        <CylinderCollider args={[1.05, 0.12]} position={[27.1, 1.05, 5.4]} />
-        <CuboidCollider args={[0.55, 0.5, 0.65]} position={[28.4, 0.5, 5.6]} />
-        {/* weather station, root cellar, buoy tree, finger post, lamps, big boulders */}
-        <CuboidCollider args={[0.5, 1.1, 0.45]} position={[SCREEN[0], 1.1, SCREEN[2]]} />
-        <CylinderCollider args={[2.1, 0.12]} position={[ANEMO[0], 2.1, ANEMO[2]]} />
-        <CylinderCollider args={[1.1, 3.0]} position={[CELLAR[0], 1.1, CELLAR[2]]} />
-        <CuboidCollider args={[1.45, 1.2, 1.05]} position={[CELLAR[0], 1.2, CELLAR[2] + 2.1]} />
-        <CylinderCollider args={[1.7, 0.3]} position={[-2.6, 1.7, 11.4]} />
-        <CylinderCollider args={[1.2, 0.12]} position={[0.4, 1.2, 11.0]} />
-        {LAMPS.map(([x, z], i) => (
-          <CylinderCollider key={i} args={[1.3, 0.12]} position={[x, 1.3, z]} />
-        ))}
-        {BOULDERS.filter((r) => r[2] >= 1.2).map(([x, z, s], i) => (
-          <CylinderCollider key={i} args={[0.45 * s, 0.95 * s]} position={[x, 0.45 * s, z]} />
-        ))}
-        {/* the arrival: gateway pillars, snowman, the sheepfold ring */}
-        <CuboidCollider args={[0.4, 1.75, 0.4]} position={[-3.3, 1.75, GATE_Z]} />
-        <CuboidCollider args={[0.4, 1.75, 0.4]} position={[3.3, 1.75, GATE_Z]} />
-        <CylinderCollider args={[1.1, 0.6]} position={[SNOWMAN[0], 1.1, SNOWMAN[2]]} />
-        <CylinderCollider args={[1.5, 2.3]} position={[POT_TREE[0], 1.5, POT_TREE[1]]} />
-        {FOLD_SEGS.map(([x, z, ry], i) => (
-          <CuboidCollider key={i} args={[1.2, 0.5, 0.38]} position={[x, 0.5, z]} rotation={[0, ry, 0]} />
-        ))}
-      </RigidBody>
+      <FixedColliders colliders={lighthouseColliders()} />
       <group name="name-sign">
         <NameSign text="Lighthouse" position={[6.8, 0, GATE_Z + 1.4]} />
       </group>
