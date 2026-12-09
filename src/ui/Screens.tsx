@@ -45,6 +45,15 @@ export function Landing() {
     )
     history.replaceState(history.state, '', location.pathname)
   }, [])
+  // Back from Google (its account chooser has no Cancel) can restore this page from the back/forward cache, where
+  // nothing remounts and the button would still read 'Opening Google…', so a restored page gets its button back.
+  useEffect(() => {
+    const onShow = (e: PageTransitionEvent) => {
+      if (e.persisted) setBusy(false)
+    }
+    addEventListener('pageshow', onShow)
+    return () => removeEventListener('pageshow', onShow)
+  }, [])
   /** Localhost gets named test players; the deployed demo gets one button. */
   const localLogin = backend.mode === 'local' && IS_LOCALHOST
   const [name, setName] = useState(() => {
