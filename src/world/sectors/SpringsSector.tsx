@@ -236,6 +236,16 @@ function build() {
         pts[o++] = a.z * p + b.z * q + c.z * r
       }
     }
+    // corners and edge middles repeat in every triangle that shares them: keep each point once (the boxes only read the
+    // largest staircase over the points, which repeats don't change)
+    const seen = new Set<string>(), uniq: number[] = []
+    for (let i = 0; i < pts.length; i += 3) {
+      const key = `${pts[i]},${pts[i + 1]},${pts[i + 2]}`
+      if (seen.has(key)) continue
+      seen.add(key)
+      uniq.push(pts[i], pts[i + 1], pts[i + 2])
+    }
+    pts = new Float32Array(uniq)
     surfacePoints.set(geo, pts)
     return pts
   }
