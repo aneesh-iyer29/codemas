@@ -610,15 +610,21 @@ export function FixedColliders({ colliders, tag, children }: { colliders: readon
       else if (d.shape === 'ball') desc = rapier.ColliderDesc.ball(s.x * d.args[0])
       else if (d.shape === 'convexHull') desc = rapier.ColliderDesc.convexHull(scaledVertices(d.args[0], s))
       else desc = rapier.ColliderDesc.trimesh(scaledVertices(d.args[0], s), d.args[1], d.args[2])
-      if (!desc) {
-        // Rapier could not build the hull (too few or degenerate points): leave it out
+      // Rapier builds a hull or trimesh only in createCollider, and throws there when the points can't make one (too
+      // few, or all on a line): leave that collider out and keep the rest, with their cleanup
+      let c: RapierCollider | null = null
+      try {
+        if (desc) c = world.createCollider(desc, b)
+      } catch {
+        // left out below
+      }
+      if (!c) {
         if (import.meta.env.DEV && !hullWarned) {
           hullWarned = true
-          console.warn('[FixedColliders] a convex hull could not be built and was left out')
+          console.warn('[FixedColliders] a convex hull or trimesh could not be built and was left out')
         }
         continue
       }
-      const c = world.createCollider(desc, b)
       _cWorld.premultiply(_cInv).decompose(_cT, _cR, _cV)
       c.setTranslationWrtParent({ x: _cT.x * parentScale.x, y: _cT.y * parentScale.y, z: _cT.z * parentScale.z })
       c.setRotationWrtParent(_cR)
