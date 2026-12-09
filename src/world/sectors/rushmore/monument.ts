@@ -234,6 +234,73 @@ function fanColliders(fan: THREE.BufferGeometry, cols: MCol[]) {
   boxes(0, 0, -1.6, gz(0), (lo) => lo >= 1.2)
 }
 
+/**
+ * The centre block's colliders, from its drawn front and back faces (`geo`: the block as graniteBlock built it, in its
+ * own frame; the block sits at CENTRE, its base 3.5 m down). A core box fills the block, and boxes on it carry each
+ * face where a walker meets it: one per column of the face's grid in front (behind the fan too), one per two columns
+ * at the back. Each box's face stands where, over the band a walker touches (from 0.3 m under the floor in front of
+ * it to 3.4 m over it, the top of a jump), the samples where it would stand more than 0.1 m proud of the drawn rock
+ * (an invisible wall) weigh 1.5 times those where the rock would stand more than 0.25 m proud of it (the camera in
+ * the rock). Every face is vertical, as a face leaning back reads as ground and a held jump climbs it, and each box
+ * runs up to the panel's collider (or 7.2 m), so no ledge opens within a jump.
+ */
+function centreColliders(geo: THREE.BufferGeometry, cols: MCol[], gy: (x: number, z: number) => number) {
+  const W = CENTRE.w, H = CENTRE.h + 3.5, D = CENTRE.d, Y0 = H / 2 - 3.5
+  const nx = Math.round(W / 1.7), ny = Math.round(H / 1.7), sx = W / nx, sy = H / ny // graniteBlock's grid (cell 1.7)
+  const X = (i: number) => CENTRE.x - W / 2 + i * sx
+  // the faces' vertices, in the monument's frame, by grid column and row: away from the block's edges a face vertex
+  // keeps its grid x and y and only moves along z
+  const front = new Map<number, number>(), back = new Map<number, number>()
+  const p = geo.attributes.position
+  for (let k = 0; k < p.count; k++) {
+    const x = p.getX(k), y = p.getY(k), z = p.getZ(k)
+    const i = Math.round((x + W / 2) / sx), j = Math.round((y + H / 2) / sy)
+    if (i <= 0 || i >= nx || j > ny || Math.abs(x + W / 2 - i * sx) > 1e-4 || Math.abs(y + H / 2 - j * sy) > 1e-4) continue
+    if (z > D / 2 - 4) front.set(i * 100 + j, z + CENTRE.z)
+    else if (z < 4 - D / 2) back.set(i * 100 + j, z + CENTRE.z)
+  }
+  /** the drawn face's z at (x, y), on its two triangles per cell (the box's front and back faces split them differently) */
+  const faceZ = (map: Map<number, number>, isFront: boolean, x: number, y: number) => {
+    const fi = (x - X(0)) / sx, fj = (y - Y0 + H / 2) / sy
+    const i = Math.floor(fi), j = Math.floor(fj), u = fi - i, v = fj - j
+    const f = (a: number, b: number) => map.get(a * 100 + b)!
+    if (isFront) return u >= v ? f(i, j) + u * (f(i + 1, j) - f(i, j)) + v * (f(i + 1, j + 1) - f(i + 1, j)) : f(i, j) + v * (f(i, j + 1) - f(i, j)) + u * (f(i + 1, j + 1) - f(i, j + 1))
+    return u + v <= 1 ? f(i, j) + u * (f(i + 1, j) - f(i, j)) + v * (f(i, j + 1) - f(i, j)) : f(i + 1, j + 1) + (1 - u) * (f(i, j + 1) - f(i + 1, j + 1)) + (1 - v) * (f(i + 1, j) - f(i + 1, j + 1))
+  }
+  /** a face for columns i0..i1 over the band above `floor`; `out` is the face's outward z (+1 front, −1 back) */
+  const fit = (map: Map<number, number>, out: 1 | -1, i0: number, i1: number, floor: number) => {
+    const zs: number[] = []
+    for (let x = X(i0) + 0.1; x < X(i1); x += 0.4) for (let y = floor - 0.3; y <= floor + 3.4; y += 0.3) zs.push(out * faceZ(map, out > 0, x, y))
+    let best = 0, cost = Infinity
+    for (let z = Math.min(...zs) - 0.1; z <= Math.max(...zs) + 0.1; z += 0.02) {
+      let c = 0
+      for (const d of zs) c += d < z - 0.1 ? 1.5 * (z - 0.1 - d) : d > z + 0.25 ? d - z - 0.25 : 0
+      if (c < cost) (cost = c), (best = z)
+    }
+    return out * best
+  }
+  // the floor in front of a face, within 2 m: the ground or, behind the fan, its crest (its top's highest, noise included)
+  const crest = (x: number) => (x < -26 || x > 24 ? 0 : 0.45 + 3.25 * sstep(25, 18, Math.abs(x + 1)) + 0.25)
+  const floorNear = (xa: number, xb: number, z: number, fan: boolean) => {
+    let m = -Infinity
+    for (let x = xa - 2; x <= xb + 2; x += 0.5) m = Math.max(m, gy(x, z), fan ? crest(x) : -Infinity)
+    return m
+  }
+  const XW = CENTRE.x - W / 2 + 0.8, XE = CENTRE.x + W / 2 - 0.8 // the core's ends, as the block's collider always had
+  const fronts: [number, number, number][] = [], backs: [number, number, number][] = []
+  const i0 = Math.ceil((-29.6 - X(0)) / sx) // the crack's east buttress covers the face west of x −29.1
+  for (let i = i0; i < nx - 1; i++) fronts.push([X(i), i === nx - 2 ? XE : X(i + 1), fit(front, 1, i, i + 1, floorNear(X(i), X(i + 1), 1, true))])
+  for (let i = 1; i < nx - 1; i += 2) {
+    const i1 = Math.min(nx - 1, i + 2)
+    backs.push([i === 1 ? XW : X(i), i1 === nx - 1 ? XE : X(i1), fit(back, -1, i, i1, floorNear(X(i), X(i1), CENTRE.z - D / 2 - 0.5, false))])
+  }
+  const zf = Math.min(...fronts.map((f) => f[2])), zb = Math.max(...backs.map((b) => b[2]))
+  cols.push({ kind: 'box', x: (XW + XE) / 2, y: CENTRE.h / 2, z: (zf + zb) / 2, hx: (XE - XW) / 2, hy: CENTRE.h / 2, hz: (zf - zb) / 2 })
+  const TOP = 7.2
+  for (const [xa, xb, z] of fronts) if (z - zf > 0.01) cols.push({ kind: 'box', x: (xa + xb) / 2, y: TOP / 2, z: (z + zf) / 2, hx: (xb - xa) / 2, hy: TOP / 2, hz: (z - zf) / 2 })
+  for (const [xa, xb, z] of backs) if (zb - z > 0.01) cols.push({ kind: 'box', x: (xa + xb) / 2, y: TOP / 2, z: (z + zb) / 2, hx: (xb - xa) / 2, hy: TOP / 2, hz: (zb - z) / 2 })
+}
+
 export function buildMonument(f: Frame): Monument {
   const cos = Math.cos(f.yaw), sin = Math.sin(f.yaw)
   const gy = (lx: number, lz: number) => groundHeight(f.x + lx * cos + lz * sin, f.z - lx * sin + lz * cos) - f.y
@@ -249,8 +316,9 @@ export function buildMonument(f: Frame): Monument {
   ]
   const granite = graniteFn(3, 0, cracks)
   // centre block (its base is buried 3.5 m)
-  a.add(graniteBlock(CENTRE.w, CENTRE.h + 3.5, CENTRE.d, 1.3, { lump: 1.7, rib: 1.0, top: 1.4 }), granite, { pos: [CENTRE.x, (CENTRE.h + 3.5) / 2 - 3.5, CENTRE.z] })
-  cols.push({ kind: 'box', x: CENTRE.x, y: CENTRE.h / 2, z: CENTRE.z, hx: CENTRE.w / 2 - 0.8, hy: CENTRE.h / 2, hz: CENTRE.d / 2 - 0.8 })
+  const centre = graniteBlock(CENTRE.w, CENTRE.h + 3.5, CENTRE.d, 1.3, { lump: 1.7, rib: 1.0, top: 1.4 })
+  a.add(centre, granite, { pos: [CENTRE.x, (CENTRE.h + 3.5) / 2 - 3.5, CENTRE.z] })
+  centreColliders(centre, cols, gy)
   // the receding wings
   for (const s of [-1, 1]) {
     const wx = s * WING.x, yaw = s * WING.yaw
@@ -302,6 +370,8 @@ export function buildMonument(f: Frame): Monument {
     cols.push({ kind: 'box', x: CRACK_AT.x + s * 3.3, y: 4.5, z: 2.1, hx: 1.6, hy: 4.5, hz: 3.2 })
   }
   a.box(3.4, 8.6, 0.5, '#2a2624', [CRACK_AT.x, 4.4, 1.9])
+  // the slot's dark back is as solid as the rock around it
+  cols.push({ kind: 'box', x: CRACK_AT.x, y: 4.4, z: 0.25, hx: 1.7, hy: 4.4, hz: 1.9 })
   a.box(3.2, 2.0, 0.4, '#3a3532', [CRACK_AT.x, 8.2, 2.3], [0.5, 0, 0])
   a.add(rockGeo(3, 1), graniteFn(15, 0.1), { pos: [CRACK_AT.x, 9.4, 2.6], scale: [2.1, 1.3, 1.9] })
 
@@ -320,11 +390,6 @@ export function buildMonument(f: Frame): Monument {
   }
   a.add(fan, graniteFn(9, 0.25), { pos: [-1, 0, 6.2] })
   fanColliders(fan, cols)
-  // behind the crest a wall up to the panel's collider, where the drawn scree meets the cliff. The wall stands out
-  // further where the cliff's lumps bulge at eye height, so the camera never ends up in them
-  for (const [x0, x1, front] of [[-21, 19, 0.65], [-21, -19.25, 1.85], [-7.25, -2.25, 1.4]]) {
-    cols.push({ kind: 'box', x: (x0 + x1) / 2, y: 3.6, z: (front - 1.2) / 2, hx: (x1 - x0) / 2, hy: 3.6, hz: (front + 1.2) / 2 })
-  }
   const fanTop = (x: number, z: number) => {
     const t = (z - 0.2) / 12
     if (t < 0 || t > 1) return 0.5
