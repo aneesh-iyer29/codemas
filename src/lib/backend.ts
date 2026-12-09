@@ -688,7 +688,7 @@ const DEMO_QUESTIONS: Record<number, { title: string; clue: string; hide: HideSp
   1: {
     title: 'Day 1: First Light',
     clue: 'Before you go anywhere, check in at town hall. Someone left a letter on the doorstep.',
-    hide: { poi: 'spawn', x: -12.6, y: 0, z: -24.4 },
+    hide: { poi: 'spawn', x: 16.6, y: 0, z: 25.5 }, // on the town hall's doorstep, 2 m out from the doors
     prompt: 'Every Codebuster starts somewhere. Decode this Caesar shift to begin:\n\nPHUUB FRGHPDV',
     answer: 'MERRY CODEMAS',
   },
