@@ -1293,6 +1293,10 @@ export function buildLayout(): Layout {
     add('coal', cx, cz, { s: 0.6, sink: 0.08 })
     const [kx, , kz] = at(q, 3.4, 0, -0.5)
     addSolid('logPile', kx, kz, { ry: q.ry, s: 0.7 })
+    // the pile's top row of two logs stands above its end posts, so a second box over that row (sizes at s 1), up to
+    // just under the logs' tops, keeps anyone who climbs the pile from standing sunk in them. The box up to the posts'
+    // tops stays: one only up to the third row's top let a running walker climb the pile at a corner
+    solidBox(kx, kz, items.logPile[items.logPile.length - 1].y, 0.47 * 0.7, 0.89 * 0.7, 2.0 * 0.7, q.ry)
     const [mx, , mz] = at(q, 3.2, 0, 5.4)
     addSolid('snowman', mx, mz, { ry: q.ry - 0.4, s: 0.85, sink: 0.06 })
     reserve(mx, mz, 1.2)
