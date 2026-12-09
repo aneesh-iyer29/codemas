@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef } from 'react'
 import { useFrame } from '@react-three/fiber'
 import { Text } from '@react-three/drei'
+import { CuboidCollider, RigidBody } from '@react-three/rapier'
 import * as THREE from 'three'
 import { DAYS, dayDateLabel, releaseAt } from '../lib/config'
 import { registerInteractable } from '../lib/runtime'
@@ -155,6 +156,17 @@ export function Presents({ topReady }: { topReady: boolean }) {
   const solves = useGame((s) => s.solves)
   const questions = useGame((s) => s.questions)
   const t = now().getTime()
+  // each present is solid: its box, and its lid while shut (the bow is ribbon and a locked lid's snow is soft; an
+  // open lid stands up behind the box, within reach of the box's own collider). One fixed body holds them all.
+  const boxes = useMemo(
+    () =>
+      DAYS.map((day) => {
+        const { pos, size, yaw } = presentPosition(day)
+        const h = solves[day] ? size : size * 1.09 + 0.09
+        return { day, half: [size / 2, h / 2, size / 2] as [number, number, number], at: [pos.x, pos.y + h / 2, pos.z] as [number, number, number], yaw }
+      }),
+    [solves],
+  )
   return (
     <group>
       {DAYS.map((day) => {
@@ -163,6 +175,11 @@ export function Presents({ topReady }: { topReady: boolean }) {
         const state = solves[day] ? 'solved' : released ? 'open' : 'locked'
         return <Present key={day} day={day} state={state} />
       })}
+      <RigidBody type="fixed" colliders={false}>
+        {boxes.map((b) =>
+          b.day === 12 && !topReady ? null : <CuboidCollider key={b.day} args={b.half} position={b.at} rotation={[0, b.yaw, 0]} />,
+        )}
+      </RigidBody>
     </group>
   )
 }
