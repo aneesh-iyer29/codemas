@@ -127,7 +127,8 @@ export function footbridge(v: number): { prop: Prop; colliders: Shape[]; pos: V3
     for (let y = g0 + 1.2; y < deck - 0.6; y += 2.2) parts.push(p(B(2.0 + (deck - y) * 0.1, 0.16, 0.16), '#4e3c2f', [x, y, z], [0, yaw, 0]))
     const blen = Math.hypot(1.8, h - 0.8)
     parts.push(p(B(0.12, blen, 0.12), '#4e3c2f', [x, g0 + h / 2, z], [0, yaw, -Math.atan2(1.8, h - 0.8)]))
-    colliders.push({ kind: 'box', x: ox + x, y: g0 + h / 2, z: oz + z, hx: 1.0, hy: h / 2, hz: 0.2, ry: yaw })
+    // (the legs splay out to about 0.94 + 0.075·h at the top)
+    colliders.push({ kind: 'box', x: ox + x, y: g0 + h / 2, z: oz + z, hx: 0.9 + h * 0.075, hy: h / 2, hz: 0.2, ry: yaw })
   }
   const ends: [number, number][] = [
     [wX(ua - 0.5, v), wZ(ua - 0.5, v)],

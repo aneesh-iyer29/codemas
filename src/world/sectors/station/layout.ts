@@ -1476,17 +1476,44 @@ export function buildLayout(): Layout {
 
   {
     const rand = rng(6170)
+    /** the highest ground within pad of a box footprint (centre, half-sizes, yaw), sampled every 0.7 m or so */
+    const groundTop = (x: number, z: number, hx: number, hz: number, ry: number, pad: number) => {
+      const c = Math.cos(ry), sn = Math.sin(ry), ex = hx + pad, ez = hz + pad
+      const nx = Math.ceil(ex / 0.7), nz = Math.ceil(ez / 0.7)
+      let top = -Infinity
+      for (let i = -nx; i <= nx; i++)
+        for (let j = -nz; j <= nz; j++) {
+          const lx = (ex * i) / nx, lz = (ez * j) / nz
+          top = Math.max(top, groundHeight(x + lx * c + lz * sn, z - lx * sn + lz * c))
+        }
+      return top
+    }
     for (let k = 0; k < 7; k++) {
       const v = 76.5 + k * 3.1
+      // a row's box reaches from under its trees' lowest ground to 2.5 m over the highest ground within 3.5 m of it,
+      // and a run ends before the ground under its trees would vary by more than 0.5 m: no top low enough to jump
+      // onto from beside it or with a walking run-up (a jump lifts the feet 1.56 m, and the step and the capsule's
+      // round foot climb about 0.9 m more), and no shelf in mid-air over the low end
       let run: [number, number][] = []
+      let lo = Infinity, hi = -Infinity
+      // boxes lie on the row's own line (the trees stray 0.2 m either side of it) and hold the trunks and the crowns'
+      // core (0.5 m each side), so every face runs straight down the alleys with room for the slope's sideways push
+      const rowRy = Math.atan2(-(wZ(1, v) - wZ(0, v)), wX(1, v) - wX(0, v))
       const endRun = () => {
         if (run.length > 1) {
-          const [ax, az] = run[0], [bx, bz] = run[run.length - 1]
-          const len = Math.hypot(bx - ax, bz - az)
-          box((ax + bx) / 2, (az + bz) / 2, groundHeight((ax + bx) / 2, (az + bz) / 2) - 0.2, len / 2 + 0.7, 1.3, 0.6, Math.atan2(-(bz - az), bx - ax))
-        } else if (run.length === 1) cyl(run[0][0], run[0][1], groundHeight(run[0][0], run[0][1]), 0.6, 1.2)
+          const ua = uOf(...run[0]), ub = uOf(...run[run.length - 1])
+          const mx = wX((ua + ub) / 2, v), mz = wZ((ua + ub) / 2, v), hx = (ub - ua) / 2 + 0.7
+          const top = groundTop(mx, mz, hx, 0.5, rowRy, 3.5) + 2.5
+          box(mx, mz, lo - 0.2, hx, (top - lo + 0.2) / 2, 0.5, rowRy)
+        } else if (run.length === 1) {
+          const [x, z] = run[0]
+          const top = groundTop(x, z, 0.5, 0.5, 0, 3.5) + 2.5
+          cyl(x, z, lo - 0.2, 0.5, (top - lo + 0.2) / 2)
+        }
         for (const [x, z] of run) reserve(x, z, 1.15)
         run = []
+        lo = Infinity
+        hi = -Infinity
       }
       for (let u = 342 + (k % 2) * 1.2; u < 416; u += 2.4) {
         const ju = u + (rand() - 0.5) * 0.4, jv = v + (rand() - 0.5) * 0.4
@@ -1496,9 +1523,13 @@ export function buildLayout(): Layout {
           endRun()
           continue
         }
+        const g = groundHeight(x, z)
+        if (run.length && Math.max(hi, g) - Math.min(lo, g) > 0.5) endRun()
         if (cut) add('stump', x, z, { s: 0.45 + s * 0.2, ry })
         else add('youngFir', x, z, { s, ry, sink: 0.04 })
         run.push([x, z])
+        lo = Math.min(lo, g)
+        hi = Math.max(hi, g)
       }
       endRun()
     }
@@ -1773,20 +1804,32 @@ export function buildLayout(): Layout {
     }
 
   // ------------------------------------------------------------------------------------------------------
-  // fence colliders: one long box per run of panels
+  // fence colliders: one long box per run of panels, from the run's lowest ground to 1.2 m over its highest. A run
+  // on a slope is cut where the ground under it would vary by more than 0.4 m, so no box stands far over its fence
 
-  for (const r of fenceRuns) {
+  const fenceBox = (r: Panel[], lo: number, hi: number) => {
     const a = r[0], b = r[r.length - 1]
     const ax = a.x - Math.cos(a.ry) * 1.55, az = a.z + Math.sin(a.ry) * 1.55
     const bx = b.x + Math.cos(b.ry) * 1.55, bz = b.z - Math.sin(b.ry) * 1.55
+    const len = Math.hypot(bx - ax, bz - az)
+    colliders.push({ kind: 'box', x: (ax + bx) / 2, y: (lo + hi + 1.2) / 2, z: (az + bz) / 2, hx: len / 2, hy: (hi + 1.2 - lo) / 2, hz: 0.08, ry: Math.atan2(-(bz - az), bx - ax) })
+  }
+  for (const r of fenceRuns) {
+    let piece: Panel[] = []
     let lo = Infinity, hi = -Infinity
     for (const q of r) {
       const gy = groundHeight(q.x, q.z)
+      if (piece.length && Math.max(hi, gy) - Math.min(lo, gy) > 0.4) {
+        fenceBox(piece, lo, hi)
+        piece = []
+        lo = Infinity
+        hi = -Infinity
+      }
+      piece.push(q)
       lo = Math.min(lo, gy)
       hi = Math.max(hi, gy)
     }
-    const len = Math.hypot(bx - ax, bz - az)
-    colliders.push({ kind: 'box', x: (ax + bx) / 2, y: (lo + hi + 1.2) / 2, z: (az + bz) / 2, hx: len / 2, hy: (hi + 1.2 - lo) / 2, hz: 0.08, ry: Math.atan2(-(bz - az), bx - ax) })
+    fenceBox(piece, lo, hi)
   }
 
   // every building and bigger set piece should stand in one of the biome's pine-free KEEP_CLEAR circles (they

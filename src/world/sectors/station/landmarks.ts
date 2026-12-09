@@ -94,6 +94,12 @@ export function buildViaduct(): Landmark {
       colliders.push({ kind: 'box', x: wx, y: Y + 0.6, z: wz, hx: L / 2, hy: 0.6, hz: 0.25, ry: yaw })
     }
     colliders.push({ kind: 'box', x: cx + ox, y: Y - 0.3, z: cz + oz, hx: L / 2 + 0.05, hy: 0.3, hz: W / 2, ry: yaw })
+    // the end bays: the embankments rise to within 1.6 m of the arch, too low for anyone to stand under, so the
+    // masonry is solid from below the springing up to the deck (no head inside the stone)
+    if (i === 0 || i === n - 1) {
+      const lo = SPRING - 1.5, hi = Y - 0.6
+      colliders.push({ kind: 'box', x: cx + ox, y: (lo + hi) / 2, z: cz + oz, hx: L / 2, hy: (hi - lo) / 2, hz: W / 2, ry: yaw })
+    }
   }
   // piers (with cutwaters) and the two abutments
   piers.forEach((q, i) => {
@@ -128,7 +134,8 @@ export function buildViaduct(): Landmark {
         parts.push(p(B(5.0, h * 0.7, 0.6), STONE, [tx, bot + h * 0.35 + 0.6, tz], [0, yaw + s * 0.5, 0]))
       }
     }
-    colliders.push({ kind: 'box', x: sx + ox, y: bot + h / 2, z: sz + oz, hx: w / 2 + 0.1, hy: h / 2, hz: W / 2 + 0.25, ry: yaw })
+    // (the piers' cutwaters stand out to about W/2 + 1 either side)
+    colliders.push({ kind: 'box', x: sx + ox, y: bot + h / 2, z: sz + oz, hx: w / 2 + 0.1, hy: h / 2, hz: W / 2 + (end ? 0.25 : 1.0), ry: yaw })
   })
   return { prop: buildProp(parts), colliders, pos: [ox, 0, oz], yaw: 0 }
 }
