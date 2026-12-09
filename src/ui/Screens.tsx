@@ -35,11 +35,14 @@ export function Landing() {
     const h = new URLSearchParams(location.hash.slice(1))
     const q = new URLSearchParams(location.search)
     const code = h.get('error') ?? q.get('error')
+    // Supabase's own refusals (a banned account, sign-ups off) also say access_denied, but with an error_code;
+    // a cancel at Google comes back without one
+    const ec = h.get('error_code') ?? q.get('error_code')
     const desc = h.get('error_description') ?? q.get('error_description')
     if (!code && !desc && !q.has('code')) return
-    console.warn('[codemas] sign-in didn’t finish:', code, desc ?? 'the ?code= couldn’t be exchanged')
+    console.warn('[codemas] sign-in didn’t finish:', code, ec, desc ?? 'the ?code= couldn’t be exchanged')
     setErr(
-      code === 'access_denied'
+      code === 'access_denied' && !ec
         ? 'Google sign-in was cancelled. Press the button to try again.'
         : 'Sign-in didn’t finish. Try again, or use a personal Google account.',
     )
