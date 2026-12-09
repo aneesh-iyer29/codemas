@@ -154,13 +154,45 @@ function build(): Layout {
   }
   /** Local (lx, lz) of a frame at (x, z) with yaw ry → world. */
   const loc = (x: number, z: number, ry: number, lx: number, lz: number) => ({ x: x + Math.cos(ry) * lx + Math.sin(ry) * lz, z: z - Math.sin(ry) * lx + Math.cos(ry) * lz })
-  /** A rock whose drawn top stands 0.8 m or more over the ground beside it is solid: a ball inside a boulder's dome
-   * (centred where it is widest, under the ground), a box inside a block, both under the drawn top. */
-  const rock = (kind: string, x: number, y: number, z: number, s: number, ry: number, ground: number) => {
+  /** The terrain collider's height: Ground.tsx lays groundHeight on a 4 m grid of triangles (a, b, d), (b, c, d), so
+   * between the grid's corners it runs straight where groundHeight curves (on a steep bank, a metre or more off). */
+  const meshY = (x: number, z: number) => {
+    const i = Math.floor(x / 4), k = Math.floor(z / 4), u = x / 4 - i, v = z / 4 - k
+    const a = gy(i * 4, k * 4), b = gy(i * 4, k * 4 + 4), c = gy(i * 4 + 4, k * 4 + 4), d = gy(i * 4 + 4, k * 4)
+    return u + v <= 1 ? a + (d - a) * u + (b - a) * v : c + (b - c) * (1 - u) + (d - c) * (1 - v)
+  }
+  // The boulder (props.ts) is a squat lump with a broad top: by the top height t of an upright shape inside it (in s
+  // over its origin), the widest cylinder round (-0.09, -0.1) and the widest box round (-0.05, 0) along its long axis
+  // that stay under its top. [t, cylinder r, box hx, box hz]
+  const BOULDER: [number, number, number, number][] = [
+    [0.58, 0.84, 0.8, 0.5], [0.6, 0.76, 0.8, 0.5], [0.62, 0.74, 0.8, 0.5], [0.64, 0.74, 0.8, 0.45], [0.66, 0.68, 0.8, 0.45],
+    [0.68, 0.68, 0.775, 0.425], [0.7, 0.6, 0.775, 0.425], [0.72, 0.59, 0.775, 0.4], [0.74, 0.59, 0.775, 0.375],
+  ]
+  /** A rock whose drawn top stands 0.8 m or more over the ground round it is solid, with upright sides from under the
+   * ground (the terrain collider's own) to under its top, lowered by its tilt: a cylinder inside a boulder (0.84 s
+   * across its top at 0.55 s), a box inside a block. A big boulder (s 2.1 and up, 1.4 m or more high) stops a player:
+   * on each side where it stands 1.2 m or more over the ground its cylinder rises to 0.9 m over that ground, narrowing
+   * to stay under the falling dome, with a box along it at the same height (one level: nothing to step up by). The
+   * smaller ones (faces 0.4-0.8 m) are stepped onto. */
+  const rock = (kind: string, x: number, y: number, z: number, s: number, ry: number, ground: number, rz = 0) => {
     const boulder = kind === 'boulders'
     if (Math.hypot(x, z) >= 594 || y + (boulder ? 0.94 : 0.91) * s - ground < 0.8 || railBlocked(x, z, 0.86 * s)) return
-    if (boulder) shapes.push({ kind: 'ball', x, y, z, r: 0.8 * s })
-    else shapes.push({ kind: 'box', x, y: y + 0.28 * s, z, hx: 0.68 * s, hy: 0.48 * s, hz: 0.52 * s, ry })
+    const ring = Array.from({ length: 16 }, (_, k) => meshY(x + Math.cos((k * Math.PI) / 8) * (s + 0.4), z + Math.sin((k * Math.PI) / 8) * (s + 0.4)))
+    const top = y + 0.863 * s, y0 = Math.min(y - 0.2 * s, Math.min(ground, ...ring) - 0.5)
+    if (!boulder) {
+      const y1 = y + (0.82 - Math.abs(rz) * 0.7) * s
+      shapes.push({ kind: 'box', x, y: (y0 + y1) / 2, z, hx: 0.7 * s, hy: (y1 - y0) / 2, hz: 0.55 * s, ry })
+      return
+    }
+    const tall = s >= 2.1 ? ring.filter((g) => top - g >= 1.2) : [], drop = Math.abs(rz) * 0.93
+    const t = tall.length ? Math.min(Math.max(0.55, (Math.max(...tall) + 0.9 - y) / s + drop), 0.74) : 0.55
+    const [, r, hx, hz] = BOULDER.find(([tt]) => t <= tt + 1e-9) ?? BOULDER[BOULDER.length - 1]
+    const y1 = y + (t - drop) * s, c = loc(x, z, ry, -0.09 * s, -0.1 * s)
+    shapes.push({ kind: 'cyl', x: c.x, y: (y0 + y1) / 2, z: c.z, r: r * s, hh: (y1 - y0) / 2 })
+    if (t > 0.55) {
+      const b = loc(x, z, ry, -0.05 * s, 0)
+      shapes.push({ kind: 'box', x: b.x, y: (y0 + y1) / 2, z: b.z, hx: hx * s, hy: (y1 - y0) / 2, hz: hz * s, ry })
+    }
   }
   const vig = (parts: Part[], x: number, z: number, ry: number, lift = 0, s = 1) => vign.push(...place(parts, x, gy(x, z) + lift, z, ry, s))
 
@@ -844,7 +876,7 @@ function build(): Layout {
     if (s > 0.9 && [[s, 0], [-s, 0], [0, s], [0, -s]].some(([dx, dz]) => pathMask(p.x + dx, p.z + dz) > 0.05)) continue
     const kind = p.u < 0.62 ? 'boulders' : 'blocks'
     add(kind, { x: p.x, y: p.y - 0.18 * s, z: p.z, s, ry: p.t * 30, rz: (p.u - 0.5) * 0.25 })
-    rock(kind, p.x, p.y - 0.18 * s, p.z, s, p.t * 30, p.y)
+    rock(kind, p.x, p.y - 0.18 * s, p.z, s, p.t * 30, p.y, (p.u - 0.5) * 0.25)
   }
   // small stones everywhere (and on the beaches)
   for (const p of scatterWedge(8, 8302, 520, { r0: 104, r1: 594, edge: 0.95, spacing: 4.5, ignoreBlocked: true, filter: (x, z) => sdAt(x, z) < 1.5 && landFree(x, z, 0) })) {
