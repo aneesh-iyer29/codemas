@@ -902,7 +902,9 @@ export function buildLayout(): Layout {
       for (let i = 0; i < n; i++) {
         const t = (i + 0.5) / n
         const du = a0 + (a1 - a0) * t, dv = b0 + (b1 - b0) * t
-        wall.push(put('hedges', mu + du, mv + dv, yaw, { free: true, sx: len / n / 2 + 0.05, sink: 0.04 }) ? lastOf('hedges') : null)
+        // (a gap where a lane crosses: the garden path of the cottage beside it runs across the walls along u)
+        const gap = b0 === b1 && onLane(mu + du, mv + dv)
+        wall.push(!gap && put('hedges', mu + du, mv + dv, yaw, { free: true, sx: len / n / 2 + 0.05, sink: 0.04 }) ? lastOf('hedges') : null)
       }
       runCols(wall, yaw, len / n / 2 + 0.05, 0.32, 0.83, 0.15)
     }
