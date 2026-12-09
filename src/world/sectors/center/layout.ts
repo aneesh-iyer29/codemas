@@ -371,6 +371,7 @@ export function buildCentre(): CentreBuild {
         if (inSight(f.x, f.z, 4)) continue
         if (ring === 'i' && g === 5 && k > 0) continue
         put(mb, f, () => pole(mb, (g + k) % 2 ? '#c8323c' : '#2f6b45'))
+        colCyl(f, 0.065, 2.7) // inside the 0.075 hexagonal shaft, too tall to climb
         top[`${ring}${k}`] = [f.x, f.y + 6.2, f.z]
       }
     const pairs: [string, string][] = [['i0', 'i1'], ['i1', 'i2'], ['o0', 'o1'], ['o1', 'o2'], ['q0', 'q1'], ['q1', 'q2'], ['o0', 'q0'], ['o1', 'q1'], ['o2', 'q2']]

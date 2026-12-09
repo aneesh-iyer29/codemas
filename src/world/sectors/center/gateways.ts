@@ -55,7 +55,12 @@ function lake(b: Bake): GateOut {
       b.box('ice', ice, [Math.sin((k * Math.PI) / 3) * d * -e, 7.55 + Math.cos((k * Math.PI) / 3) * d * e, 0], [0.42, 0.08, 0.08], [0, 0, (k * Math.PI) / 3])
   }
   b.add('glow', G.ico(0), '#9ff4ff', [0, 7.55, 0], undefined, 0.2, 2.6)
-  return { boxes: post(0.75, 3.1, 0.75), perches: [[-2.6, 6.54, 0], [2.4, 6.55, 0]] }
+  // the outer ice and deep prisms lean past the post box: one box each, kept inside the drawn prism
+  const prisms: LocalBox[] = [-1, 1].flatMap((s) => [
+    { x: s * 4.92, y: 1.5, z: s > 0 ? -0.38 : -0.59, hx: 0.3, hy: 1.5, hz: 0.3 },
+    { x: s * 4.95, y: 1.3, z: s > 0 ? 0.62 : 0.58, hx: 0.24, hy: 1.3, hz: 0.24 },
+  ])
+  return { boxes: [...post(0.75, 3.1, 0.75), ...prisms], perches: [[-2.6, 6.54, 0], [2.4, 6.55, 0]] }
 }
 
 // 2 — The Old Mill: stone piers, a timber lychgate roof, a mill wheel, wheat sheaves
@@ -249,7 +254,9 @@ function spawn(b: Bake): GateOut {
     giftPile(b, 3, s > 0 ? 3 : 7)
     b.pop()
   }
-  return { boxes: [-1, 1].map((s) => ({ x: s * 6.0, y: 0.42, z: 0, hx: 2.3, hy: 0.42, hz: 0.45 })), perches: [] }
+  const hedges: LocalBox[] = [-1, 1].map((s) => ({ x: s * 6.0, y: 0.42, z: 0, hx: 2.3, hy: 0.42, hz: 0.45 }))
+  const bollards: LocalBox[] = [-1, 1].flatMap((s) => [-0.65, 0.65].map((z) => ({ x: s * 3.25, y: 0.45, z, hx: 0.12, hy: 0.45, hz: 0.12 })))
+  return { boxes: [...hedges, ...bollards], perches: [] }
 }
 
 // 7 — Hot Springs: a red torii with upswept black kasagi, stone lanterns, steam
@@ -329,7 +336,8 @@ function lighthouse(b: Bake): GateOut {
   b.cyl('snow', PAL.brass, [0, 0, 0], 0.1, 0.18, 8, [Math.PI / 2, 0, 0])
   b.pop()
   b.box('snow', wood, [0, 6.42, 0], [0.22, 0.25, 0.22])
-  return { boxes: post(0.78, 3.0, 0.78), perches: [[-4.4, 7.12, 0], [2.4, 6.4, 0]] }
+  // the towers stand at x = ±4.4, not on the shared post line, and taper from 0.8 to 0.55
+  return { boxes: [-1, 1].map((s) => ({ x: s * 4.4, y: 3.0, z: 0, hx: 0.6, hy: 3.0, hz: 0.6 })), perches: [[-4.4, 7.12, 0], [2.4, 6.4, 0]] }
 }
 
 // 9 — Observatory: indigo obelisks with brass bands and star glows, a brass arch, an armillary sphere
@@ -453,7 +461,14 @@ function castle(b: Bake): GateOut {
   b.box('snow', '#dde4ee', [0, 1.45, 0], [0.08, 0.5, 0.08])
   b.box('snow', '#dde4ee', [0, 1.5, 0], [0.3, 0.08, 0.08])
   b.pop()
-  return { boxes: post(0.75, 2.8, 0.7), perches: [[-2.8, 5.92, 0], [3.4, 5.92, 0]] }
+  // the outer crystal and the dark back crystal lean past the post box: a box inside each, the back one only
+  // over the upper part that pokes out (the two lean differently, so each has its own)
+  const lean: LocalBox[] = [
+    ...[-1, 1].map((s) => ({ x: s * 4.93, y: 1.8, z: s > 0 ? 0.22 : 0.16, hx: 0.28, hy: 1.8, hz: 0.28 })),
+    { x: -5.03, y: 2.025, z: -0.61, hx: 0.18, hy: 0.575, hz: 0.18 },
+    { x: 5.02, y: 1.9, z: -0.82, hx: 0.18, hy: 0.7, hz: 0.18 },
+  ]
+  return { boxes: [...post(0.75, 2.8, 0.7), ...lean], perches: [[-2.8, 5.92, 0], [3.4, 5.92, 0]] }
 }
 
 // 12 — Mount Rushmore: stacked granite blocks, a trilithon lintel, crossed pickaxes, ochre pennants
@@ -494,7 +509,7 @@ function rushmore(b: Bake): GateOut {
   for (const [x, z] of [[-0.35, 0.36], [0.35, 0.36], [-0.35, -0.36], [0.35, -0.36]]) b.cyl('snow', iron, [x, 0.2, z], 0.18, 0.06, 10, [Math.PI / 2, 0, 0])
   for (let i = 0; i < 5; i++) b.add('snow', G.dodec(), '#6a6670', [(i % 3) * 0.3 - 0.3, 0.98, (i % 2) * 0.2 - 0.1], [i, i, 0], 0.2)
   b.pop()
-  return { boxes: [...post(0.85, 2.6, 0.8), { x: 6.1, y: 0.5, z: 1.5, hx: 0.6, hy: 0.5, hz: 0.45 }], perches: [[-3.0, 6.23, 0], [2.0, 6.23, 0]] }
+  return { boxes: [...post(0.85, 2.6, 0.8), { x: 6.1, y: 0.55, z: 1.5, hx: 0.6, hy: 0.55, hz: 0.45 }], perches: [[-3.0, 6.23, 0], [2.0, 6.23, 0]] }
 }
 
 /** gateway builders per clock hour */
