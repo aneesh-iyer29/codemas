@@ -251,28 +251,34 @@ export function buildLayout() {
   /**
    * Wall/fence runs along polylines; line `exempt` (the sheepfold) only keeps off the spoke path. Each straight,
    * unbroken run gets boxes fitted inside its sections (`fit`: the top over each section's base in section heights,
-   * the half depth and its offset toward the front), each box topped at the lowest section top along it. A box ends
-   * where the ground varies by more than 0.4 m, or where it climbs so far that the box would stand under 0.8 m
-   * (MIN_H, the player's step, plus 0.1) at its high end; a steep section is cut into pieces short enough for that.
-   * So the boxes never rise above the stones or slats, and stand 0.8 m or more over the sections' bases.
+   * the half depth and its offset toward the front, and how far the drawn tops along a box may stand over its top),
+   * each box topped at the lowest section top along it. A box ends where the drawn tops along it differ by more than
+   * `fit.fill` (so it fills 85% or more of every section's height), where the ground varies by more than 0.4 m, where
+   * it would stand under 0.8 m (MIN_H, the player's step, plus 0.1) over a section's base, or where it would drop to a
+   * step over the ground at a face (the ground just past the stones, which on a cross-slope stands higher than the
+   * base on the uphill side) that the drawn section stands 0.8 m or more over; a steep section is cut into pieces
+   * short enough for all that. So the boxes never rise above the stones or slats, and block wherever they do.
    */
   const MIN_H = 0.7
-  const runs = (lines: [number, number][][], step: number, seed: number, fit: { top: number; hz: number; dz: number }, exempt = -1) => {
+  const runs = (lines: [number, number][][], step: number, seed: number, fit: { top: number; hz: number; dz: number; fill: number }, exempt = -1) => {
     const out: Item[] = []
     lines.forEach((line, li) => {
-      // the run's pieces: centre, half length, lowest and highest base, lowest drawn top
-      let run: { x: number; z: number; h: number; lo: number; hi: number; top: number }[] = []
+      // the run's pieces: centre, half length, lowest and highest base, lowest and highest drawn top, and the least
+      // the box's top may be (the step height over the higher ground at a face the section blocks, else -Infinity)
+      let run: { x: number; z: number; h: number; lo: number; hi: number; top: number; tmax: number; need: number }[] = []
       let ux = 1, uz = 0
       const flush = () => {
         for (let a = 0; a < run.length; ) {
-          let { lo, hi, top } = run[a], b = a
+          let { lo, hi, top, tmax, need } = run[a], b = a
           while (b + 1 < run.length) {
             const n = run[b + 1]
-            const lo2 = Math.min(lo, n.lo), hi2 = Math.max(hi, n.hi), top2 = Math.min(top, n.top)
-            if (hi2 - lo2 > 0.4 || top2 - hi2 < MIN_H + 0.1) break
+            const lo2 = Math.min(lo, n.lo), hi2 = Math.max(hi, n.hi), top2 = Math.min(top, n.top), tmax2 = Math.max(tmax, n.tmax), need2 = Math.max(need, n.need)
+            if (tmax2 - top2 > fit.fill || hi2 - lo2 > 0.4 || top2 - hi2 < MIN_H + 0.1 || top2 < need2) break
             lo = lo2
             hi = hi2
             top = top2
+            tmax = tmax2
+            need = need2
             b++
           }
           // the run's own ends stop 0.1 m inside the end stones; the boxes along a run meet
@@ -305,11 +311,24 @@ export function buildLayout() {
           const o = orient(ry, 0, roll)
           const sy = 0.92 + ((k * 7 + li * 3 + seed) % 5) * 0.03
           out.push({ x, y: (g0 + g1) / 2 - 0.1, z, sx: len / 3, sy, sz: 1, ...o })
-          const m = Math.max(1, Math.ceil(Math.abs(g1 - g0) / (fit.top * sy - MIN_H - 0.1)))
+          // the drawn section, rolled to the slope: its base line through its middle and its top that much higher
+          // (the stones' height over the base, measured upright, grows as the section tilts)
+          const slope = (g1 - g0) / step, rise = fit.top * sy * Math.hypot(1, slope)
+          const base = (X: number) => (g0 + g1) / 2 - 0.1 + X * slope
+          const m = Math.max(1, Math.ceil(Math.abs(slope * len) / Math.min(fit.fill / 3, rise - MIN_H - 0.1)))
           for (let p = 0; p < m; p++) {
-            const b0 = g0 - 0.1 + ((g1 - g0) * p) / m, b1 = g0 - 0.1 + ((g1 - g0) * (p + 1)) / m
-            const c = ((p + 0.5) / m - 0.5) * len
-            run.push({ x: x + ux * c, z: z + uz * c, h: len / m / 2, lo: Math.min(b0, b1), hi: Math.max(b0, b1), top: Math.min(b0, b1) + fit.top * sy })
+            const b0 = base(len * (p / m - 0.5)), b1 = base(len * ((p + 1) / m - 0.5))
+            const c = ((p + 0.5) / m - 0.5) * len, h = len / m / 2
+            const px = x + ux * c, pz = z + uz * c
+            // the ground at the faces, where a player stands against the stones or slats: wherever the drawn top
+            // stands a wall's height over it, the box must not drop to a step
+            let need = -Infinity
+            for (const e of [-h, 0, h])
+              for (const side of [-1, 1]) {
+                const face = groundHeight(px + ux * e - uz * side * (fit.hz + 0.4), pz + uz * e + ux * side * (fit.hz + 0.4))
+                if (base(c + e) + rise - face >= MIN_H + 0.1) need = Math.max(need, face + MIN_H + 0.05)
+              }
+            run.push({ x: px, z: pz, h, lo: Math.min(b0, b1), hi: Math.max(b0, b1), top: Math.min(b0, b1) + rise, tmax: Math.max(b0, b1) + rise, need })
           }
           keepAdds.push({ x, z, r: 1.6 })
         }
@@ -318,10 +337,10 @@ export function buildLayout() {
     })
     return out
   }
-  // walls: the coping stones stand 1.25 m over the base and the courses are 0.52–0.72 m deep; snow fences: slats to
-  // 1.3 m, 0.16 m from the posts' backs to the slats' fronts
-  const walls = runs(wallLines, 3, 1, { top: 1.25, hz: 0.25, dz: 0 }, 2)
-  const fences = runs(fenceLines, 3, 5, { top: 1.25, hz: 0.07, dz: 0.03 })
+  // walls: the coping stones stand 1.25 m over the base and the courses are 0.52–0.72 m deep, boxes to within 0.2 m of
+  // the coping; snow fences: slats to 1.3 m, 0.16 m from the posts' backs to the slats' fronts, boxes to within 0.25 m
+  const walls = runs(wallLines, 3, 1, { top: 1.25, hz: 0.25, dz: 0, fill: 0.2 }, 2)
+  const fences = runs(fenceLines, 3, 5, { top: 1.25, hz: 0.07, dz: 0.03, fill: 0.25 })
 
   // ---- trail cairns, path lamps, waymarks ------------------------------------------------------------------
   const cairns: Item[] = []
