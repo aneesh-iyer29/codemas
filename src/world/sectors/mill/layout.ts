@@ -245,12 +245,12 @@ export function buildLayout(): Layout {
     bale: ['cyl', 0.8, 1.5], baleDouble: ['cyl', 0.85, 2.6], trough: ['box', 1.1, 0.4, 0.7], feeder: ['box', 1.15, 0.55, 1.5],
     woodpile: ['box', 0.62, 1.3, 1.3], lamp: ['cyl', 0.14, 3], signpost: ['cyl', 0.12, 2.6], churns: ['box', 1.0, 0.5, 1.0], beehive: ['cyl', 0.45, 1.1],
     // T Mill 3 and 6-8: the cart's sides (open underneath, like the drawn cart) and two tiers inside its load of hay; a
-    // hurdle's panel; the gate's leaf (drawn ajar 0.32 rad on its hinge, so the latch gap stays open) and its posts; the
-    // plough's beam and its handles; the log (a step); the pumpkin on top of the pile; the barrow's tray; the bottom
-    // sacks and the one on top
+    // hurdle's panel; the gate's leaf (drawn ajar 0.32 rad on its hinge, so the latch gap stays open); the plough's beam
+    // and its handles; the log (a step); the pumpkin on top of the pile; the barrow's tray; the bottom sacks and the one
+    // on top
     cart: [['box', 0.95, 1.62, 1.35, 0, 0, 0.75], ['box', 0.85, 1.3, 2.0, 0, 0.1, 1.3], ['box', 0.6, 0.95, 2.2, 0, 0.1, 1.95]],
     hurdle: ['box', 0.95, 0.05, 0.92],
-    gate: [['box', 1.58, 0.06, 1.2, -0.153, 0.519, 0, -0.32], ['box', 0.12, 0.12, 1.4, -1.85, 0], ['box', 0.12, 0.12, 1.4, 1.85, 0]],
+    gate: ['box', 1.58, 0.06, 1.2, -0.153, 0.519, 0, -0.32],
     plough: [['box', 1.38, 0.1, 0.48, -0.24, 0], ['box', 0.24, 0.27, 0.95, 1.38, 0, 0.55]],
     log: ['box', 1.95, 0.3, 0.6],
     pumpkins: ['cyl', 0.34, 0.95, 0.15, 0.1],
