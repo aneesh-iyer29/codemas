@@ -338,7 +338,8 @@ export const L = (() => {
             out.cliffs.push({ x: fx, y: f.y, z: fz, sx: 7.6, sy: f.h, sz: 2.6, ry, color: WASH_TINT[Math.abs(Math.floor(fx * 7.3 + fz * 3.1)) % 3] })
             // its wall: a box turned with the rock, its face 0.5 m out from the rock's middle (the rock's face stands
             // 0.3-0.65 m out, up to 1.3 where it bulges) and its back 0.9 m in (the rock's is 0.6-0.9 m in)
-            C.push({ kind: 'box', x: fx - Math.sin(ry) * 0.2, y: f.bottom + f.h / 2, z: fz - Math.cos(ry) * 0.2, hx: 3.6, hy: f.h / 2, hz: 0.7, ry })
+            const bankX = fx - Math.sin(ry) * 0.2, bankZ = fz - Math.cos(ry) * 0.2
+            if (offRail(bankX, bankZ, Math.hypot(3.6, 0.7))) C.push({ kind: 'box', x: bankX, y: f.bottom + f.h / 2, z: bankZ, hx: 3.6, hy: f.h / 2, hz: 0.7, ry })
           }
         }
         if (R() < 0.3) return
@@ -405,7 +406,8 @@ export const L = (() => {
       out.cliffs.push({ x: cx, y: f.y, z: cz, sx: 9, sy: f.h, sz: 5, ry, color: BUTTE_TINT[Math.abs(Math.floor(cx * 7.3 + cz * 3.1)) % 4] })
       // its wall: a box turned with the rock, its face 1.0 m out from the rock's middle (the rock's face stands 0.7-1.5
       // m out at body height over the apron) and its back 1.3 m in (where the rock's back is, on the View Butte's top)
-      C.push({ kind: 'box', x: cx - Math.sin(ry) * 0.15, y: f.bottom + f.h / 2, z: cz - Math.cos(ry) * 0.15, hx: 4.6, hy: f.h / 2, hz: 1.15, ry })
+      const wallX = cx - Math.sin(ry) * 0.15, wallZ = cz - Math.cos(ry) * 0.15
+      if (offRail(wallX, wallZ, Math.hypot(4.6, 1.15))) C.push({ kind: 'box', x: wallX, y: f.bottom + f.h / 2, z: wallZ, hx: 4.6, hy: f.h / 2, hz: 1.15, ry })
       // on the View Butte a shelf fills the crack between the rim and the wall's back (a player walking off the rim slid
       // into it and could not climb out): its top 0.3 m under the wall's lowest drawn crest (the highest drawn ground
       // 0.5-7 m in from the wall's back; meshY, the walked mesh, a vertex every 4 m, so rough along the rim), its inner
@@ -977,7 +979,7 @@ export const L = (() => {
     const s = 0.9 + p.t * 0.6
     out.farPines.push(it(p.x, p.z, s, p.u * TAU, 0.2))
     // one inside the wall at r 594: its trunk (five-sided, 0.5 per unit at its foot), solid to 6 m
-    if (Math.hypot(p.x, p.z) < 594.5) C.push({ kind: 'cyl', x: p.x, y: gh(p.x, p.z) + 2.8, z: p.z, r: 0.45 * s, hh: 3.2 })
+    if (Math.hypot(p.x, p.z) < 594.5 && offRail(p.x, p.z, 0.45 * s)) C.push({ kind: 'cyl', x: p.x, y: gh(p.x, p.z) + 2.8, z: p.z, r: 0.45 * s, hh: 3.2 })
   })
   scatterWedge(HOUR, 1261, 26, {
     r0: 570, r1: 800, edge: 0.96, spacing: 26, ignoreBlocked: true,
@@ -1204,14 +1206,20 @@ export function buildPonds() {
   return mergeAll(parts)
 }
 
-/** Landmark colliders to world space. */
+/**
+ * Landmark colliders to world space, leaving out one marked `offRail` that is not clear of the rail corridor by 6 m
+ * past its reach (what `rail.conflicts(6)` checks).
+ */
 export function worldCols(p: Placed, cols: LShape[]): Shape[] {
-  return cols.map((c) => {
+  const out: Shape[] = []
+  for (const c of cols) {
     const [x, z] = toWorld(c.x, c.z, p.x, p.z, p.yaw)
-    if (c.kind === 'box') return { kind: 'box', x, y: p.y + c.y, z, hx: c.hx, hy: c.hy, hz: c.hz, ry: (c.ry ?? 0) + p.yaw }
-    if (c.kind === 'ball') return { kind: 'ball', x, y: p.y + c.y, z, r: c.r }
-    return { kind: 'cyl', x, y: p.y + c.y, z, r: c.r, hh: c.hh }
-  })
+    if (c.offRail && railBlocked(x, z, (c.kind === 'box' ? Math.hypot(c.hx, c.hz) : c.r) + 1.5)) continue
+    if (c.kind === 'box') out.push({ kind: 'box', x, y: p.y + c.y, z, hx: c.hx, hy: c.hy, hz: c.hz, ry: (c.ry ?? 0) + p.yaw })
+    else if (c.kind === 'ball') out.push({ kind: 'ball', x, y: p.y + c.y, z, r: c.r })
+    else out.push({ kind: 'cyl', x, y: p.y + c.y, z, r: c.r, hh: c.hh })
+  }
+  return out
 }
 
 export { D as DEG }

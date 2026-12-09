@@ -8,11 +8,15 @@ import { roughen } from '../../materials'
 import { graniteBlock, graniteFn } from './monument'
 import { PAL } from './props'
 
-/** Collider in a landmark's local frame (box: half-extents, optional yaw; cyl: radius + half-height). */
-export type LShape =
+/**
+ * Collider in a landmark's local frame (box: half-extents, optional yaw; cyl: radius + half-height). One marked
+ * `offRail` is left out unless clear of the rail corridor by 6 m past its reach (layout's worldCols).
+ */
+export type LShape = (
   | { kind: 'box'; x: number; y: number; z: number; hx: number; hy: number; hz: number; ry?: number }
   | { kind: 'cyl'; x: number; y: number; z: number; r: number; hh: number }
   | { kind: 'ball'; x: number; y: number; z: number; r: number }
+) & { offRail?: boolean }
 const box = (x: number, y: number, z: number, hx: number, hy: number, hz: number, ry = 0): LShape => ({ kind: 'box', x, y, z, hx, hy, hz, ry })
 const cyl = (x: number, y: number, z: number, r: number, hh: number): LShape => ({ kind: 'cyl', x, y, z, r, hh })
 const ball = (x: number, y: number, z: number, r: number): LShape => ({ kind: 'ball', x, y, z, r })
@@ -252,7 +256,7 @@ export function quarryRock() {
   })
   // (the knoll's back and flanks: boxes and two balls inside its 26 x 14 x 17 m dome, short of its rough flanks; the
   // low box fills between the balls and the back under body height)
-  cols.push(box(-17, 3, -12, 8.5, 3, 9.5), box(17, 3, -12, 8.5, 3, 9.5), box(0, 6, -24, 15, 6, 6), box(0, 3.5, -33, 11, 3.5, 5.5), box(0, 0, -33, 14.5, 1.5, 5.5), ball(-16, -0.4, -27, 8.5), ball(16, -0.4, -27, 8.5))
+  const knollCols: LShape[] = [box(-17, 3, -12, 8.5, 3, 9.5), box(17, 3, -12, 8.5, 3, 9.5), box(0, 6, -24, 15, 6, 6), box(0, 3.5, -33, 11, 3.5, 5.5), box(0, 0, -33, 14.5, 1.5, 5.5), ball(-16, -0.4, -27, 8.5), ball(16, -0.4, -27, 8.5)]
   // ... and round its back from flank to flank, 6 m deep boxes (x y z, half-extents, yaw) whose outer faces follow its
   // rough rock at body height, fitted to this mesh: about 0.3 m inside it, up to 1.9 m over the ground there (the rock
   // leans in as it rises). Short ones behind the right flank, clear of the rail's keep-out.
@@ -261,7 +265,9 @@ export function quarryRock() {
     [-15.75, -0.8, -39.05, 5.5, 1.8, 3, 0.402], [-1.46, -0.9, -40.12, 11.04, 1.7, 3, -0.066], [12.63, -1.05, -36.41, 6.15, 1.55, 3, -0.6],
     [20.43, -0.9, -30.96, 4.22, 1.7, 3, -0.686], [22.22, -0.9, -26.79, 4.25, 1.7, 3, -1.643],
   ]
-  for (const [x, y, z, hx, hy, hz, ry] of back) cols.push(box(x, y, z, hx, hy, hz, ry))
+  for (const [x, y, z, hx, hy, hz, ry] of back) knollCols.push(box(x, y, z, hx, hy, hz, ry))
+  // all of them kept clear of the rail corridor where the knoll stands (worldCols)
+  for (const c of knollCols) cols.push({ ...c, offRail: true })
   return { built: a.build(), cols }
 }
 
