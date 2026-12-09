@@ -31,6 +31,7 @@ import { loadSectors } from './sectors/load'
 import { Center } from './Center'
 import { Safe } from './Safe'
 import { GradeEffect } from './GradeEffect'
+import { guardBloomInput } from './bloomGuard'
 import { bindEnvTarget, EnvDriver } from './EnvDriver'
 import { buildRailMask } from './rail/conflicts'
 import { SHADOW_FOCUS, SHADOW_HALF } from './sunFocus'
@@ -311,7 +312,7 @@ function Scene({ tier, lowAtLoad }: { tier: Quality; lowAtLoad: boolean }) {
 
       <EffectComposer multisampling={lowAtLoad ? 0 : 4} enableNormalPass={false}>
         {tier === 'high' ? <N8AO aoRadius={2} intensity={1.1} distanceFalloff={0.8} halfRes quality="performance" color="#3b3f7a" /> : <></>}
-        <Bloom mipmapBlur intensity={0.9} luminanceThreshold={0.9} luminanceSmoothing={0.25} radius={0.8} />
+        <Bloom ref={guardBloomInput} mipmapBlur intensity={0.9} luminanceThreshold={0.9} luminanceSmoothing={0.25} radius={0.8} />
         <GradeEffect />
         <Vignette offset={0.3} darkness={0.42} />
         <ToneMapping mode={ToneMappingMode.ACES_FILMIC} />
