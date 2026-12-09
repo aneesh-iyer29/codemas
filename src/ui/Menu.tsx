@@ -3,7 +3,7 @@ import { create } from 'zustand'
 import { backend, onWorldJoined, worldJoined } from '../lib/backend'
 import { SOUND_ENABLED, startAudio } from '../lib/audio'
 import { formatCountdown, useClock } from '../lib/clock'
-import { currentDay, DAY_COUNT, nextRelease, REFERENCE_PDF } from '../lib/config'
+import { currentDay, DAY_COUNT, dayDateLabel, nextRelease, REFERENCE_PDF } from '../lib/config'
 import { useGame } from '../lib/store'
 import { touchLayerOn } from '../activity/input'
 import { activeDef } from '../activity/store'
@@ -131,7 +131,7 @@ function MenuStatus() {
   const total = Object.values(solves).reduce((a, s) => a + s.score, 0)
   return (
     <div className="menu-status" id="menu-status">
-      <div className="menu-day">{day ? `Day ${day} of ${DAY_COUNT}` : 'Starts Dec 14'}</div>
+      <div className="menu-day">{day ? `Day ${day} of ${DAY_COUNT}` : `Starts ${dayDateLabel(1)}`}</div>
       <div className="menu-next">
         {next ? `Day ${next.day} unwraps in ${formatCountdown(next.at.getTime() - date.getTime())}` : 'All twelve days are out'}
       </div>

@@ -88,13 +88,18 @@ export const POI_ACTIVITY: Readonly<Record<string, { line: string; feature: stri
 // Days. Questions release at noon US Eastern (EST = UTC-5 in December), Dec 14 to Dec 25.
 // ---------------------------------------------------------------------------------------------------------
 export const DAY_COUNT = 12
-export const releaseAt = (day: number) => new Date(Date.UTC(2026, 11, 13 + day, 17, 0, 0))
+/**
+ * Whole days the schedule moves by in a rehearsal build: the beta runs it 8 days early (VITE_SCHEDULE_SHIFT_DAYS=-8)
+ * against a test database whose questions.release_at moved by the same amount. Unset, so 0, in production.
+ */
+export const SCHEDULE_SHIFT_DAYS = Math.max(-30, Math.min(30, Math.trunc(Number(import.meta.env?.VITE_SCHEDULE_SHIFT_DAYS) || 0)))
+export const releaseAt = (day: number) => new Date(Date.UTC(2026, 11, 13 + day + SCHEDULE_SHIFT_DAYS, 17, 0, 0))
 export const DAYS = Array.from({ length: DAY_COUNT }, (_, i) => i + 1)
 
 export const dayDateLabel = (day: number) =>
   releaseAt(day).toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'America/New_York' })
 
-/** Latest released day at time `now` (0 before Dec 14). */
+/** Latest released day at time `now` (0 before Day 1). */
 export function currentDay(now: Date): number {
   let d = 0
   for (const day of DAYS) if (releaseAt(day).getTime() <= now.getTime()) d = day
