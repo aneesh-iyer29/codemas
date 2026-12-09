@@ -160,10 +160,12 @@ export function makeLayout() {
    * at least `top` where the disc allows; split at ±0.4·R (`bands`) so the middle one takes most of the disc's width. Each
    * is as wide as the disc at its narrower end, shifted along the lean to follow the disc and thinner the more it leans
    * (so its ends stay inside the faces), and kept out of any `bites` (in-plane centres across and up from the disc's
-   * centre, radius rb).
+   * centre, radius rb): a bite to one side shortens the band on that side only.
    */
   const discBoxes = (cx: number, cy: number, cz: number, n: THREE.Vector3, R: number, T: number, gLo: number, top: number, bands: boolean, bites: readonly (readonly [number, number])[] = [], rb = 0): Shape[] => {
     const yaw = Math.atan2(n.x, n.z), sp = -n.y, cp = Math.max(0.2, Math.hypot(n.x, n.z)), ux = Math.sin(yaw), uz = Math.cos(yaw)
+    // across the disc (horizontal, the boxes' own x), as the bites' first coordinate runs
+    const ax = Math.cos(yaw), az = -Math.sin(yaw)
     const chord = (b: number) => Math.sqrt(Math.max(0, R * R - b * b))
     // in-plane heights (up the disc from its centre) of the bottom (just under the ground) and the top
     const b0 = Math.max(-0.92 * R, (gLo - 0.1 - cy) / cp), b1 = Math.min(0.92 * R, Math.max(0.65 * R, (top - cy) / cp))
@@ -171,17 +173,21 @@ export function makeLayout() {
     const out: Shape[] = []
     for (let i = 0; i + 1 < cuts.length; i++) {
       let lo = cuts[i], hi = cuts[i + 1]
-      // a bite across the middle cuts the band short; one to the side narrows it
+      // a bite across the middle cuts the band short; one to the side shortens it on that side
       for (const [bu, bb] of bites) if (Math.abs(bu) < rb) bb > (lo + hi) / 2 ? (hi = Math.min(hi, bb - rb)) : (lo = Math.max(lo, bb + rb))
       if (hi - lo < 0.1 * R) continue
-      let hx = Math.min(chord(lo), chord(hi))
+      let uLo = -Math.min(chord(lo), chord(hi)), uHi = -uLo
       for (const [bu, bb] of bites) {
         const dy = bb < lo ? lo - bb : bb > hi ? bb - hi : 0
-        if (dy < rb && Math.abs(bu) >= rb) hx = Math.min(hx, Math.abs(bu) - Math.sqrt(rb * rb - dy * dy))
+        if (dy >= rb || Math.abs(bu) < rb) continue
+        const w = Math.sqrt(rb * rb - dy * dy)
+        if (bu > 0) uHi = Math.min(uHi, bu - w)
+        else uLo = Math.max(uLo, bu + w)
       }
+      const hx = (uHi - uLo) / 2, mid = (uHi + uLo) / 2
       if (hx < 0.1 * R) continue
       const yl = cy + lo * cp, yh = cy + hi * cp, off = ((lo + hi) / 2) * sp, hy = (yh - yl) / 2
-      out.push({ kind: 'box', x: cx + ux * off, y: (yl + yh) / 2, z: cz + uz * off, hx, hy, hz: Math.max(0.3 * T, (T - hy * Math.abs(sp)) / cp), ry: yaw })
+      out.push({ kind: 'box', x: cx + ux * off + ax * mid, y: (yl + yh) / 2, z: cz + uz * off + az * mid, hx, hy, hz: Math.max(0.3 * T, (T - hy * Math.abs(sp)) / cp), ry: yaw })
     }
     // never none (a placer counts on one): the middle of the disc, clear of any bite
     if (!out.length) out.push({ kind: 'box', x: cx, y: cy, z: cz, hx: 0.45 * R, hy: 0.3 * R * cp, hz: Math.max(0.3 * T, (T - 0.3 * R * Math.abs(sp)) / cp), ry: yaw })
