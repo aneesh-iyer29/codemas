@@ -1,7 +1,8 @@
 /**
  * A canvas text atlas (FEATURES.md §2.15): fixed-size cells of text drawn once into one CanvasTexture, so many labels
- * (remote name tags and their activity badges, feature labels) render as one instanced draw instead of a drei
- * `Text` each. Started in F2 for the name tags; F4 finishes it.
+ * (remote name tags and their activity badges, feature labels, halt boards) render as one instanced draw instead of
+ * a drei `Text` each. A cell redraws (and the texture uploads) only when its content changes: setting the same lines
+ * again costs nothing, so callers may set every cell on every change without diffing.
  *
  * The project's woff files load through FontFace under private names, so the page's own CSS fonts are never
  * touched, and every atlas redraws its cells once they arrive. Georgia and system-ui stand in until then.
@@ -62,7 +63,8 @@ export function atlasFontsReady(): boolean {
   return fontsReady
 }
 
-type Cell = { lines: AtlasLine[]; bg?: AtlasBg }
+type Cell = { lines: AtlasLine[]; bg?: AtlasBg; key: string }
+const cellKey = (lines: AtlasLine[], bg?: AtlasBg) => JSON.stringify([lines, bg ?? null])
 
 export class TextAtlas {
   readonly texture: THREE.CanvasTexture
@@ -76,7 +78,11 @@ export class TextAtlas {
   /** Whether the cells were last drawn with the atlas fonts (a disposed atlas misses the fonts' redraw). */
   private withFonts = false
 
-  constructor(o: { width: number; height: number; cellW: number; cellH: number }) {
+  /**
+   * A `width` × `height` canvas cut into `cellW` × `cellH` cells, numbered row by row from the top left. `mipmaps: false`
+   * for text read close up and square on (a departure board): sharper, and cheaper to upload.
+   */
+  constructor(o: { width: number; height: number; cellW: number; cellH: number; mipmaps?: boolean }) {
     this.canvas = document.createElement('canvas')
     this.canvas.width = o.width
     this.canvas.height = o.height
@@ -89,9 +95,10 @@ export class TextAtlas {
     this.rows = Math.max(1, Math.floor(o.height / o.cellH))
     this.texture = new THREE.CanvasTexture(this.canvas)
     this.texture.colorSpace = THREE.SRGBColorSpace
-    this.texture.generateMipmaps = true
-    this.texture.minFilter = THREE.LinearMipmapLinearFilter
-    this.texture.anisotropy = 4
+    const mips = o.mipmaps ?? true
+    this.texture.generateMipmaps = mips
+    this.texture.minFilter = mips ? THREE.LinearMipmapLinearFilter : THREE.LinearFilter
+    this.texture.anisotropy = mips ? 4 : 1
     atlases.add(this)
     void loadAtlasFonts()
   }
@@ -101,11 +108,16 @@ export class TextAtlas {
     return this.cols * this.rows
   }
 
-  /** Draws cell `i`: the lines stacked and centred, over an optional rounded background. */
+  /**
+   * Draws cell `i`: the lines stacked and centred, over an optional rounded background. A line too wide for the cell
+   * is scaled down to fit rather than clipped. The same content as the cell already has does nothing.
+   */
   set(i: number, lines: AtlasLine[], bg?: AtlasBg): void {
     if (i < 0 || i >= this.capacity) return
     atlases.add(this)
-    this.cells.set(i, { lines: lines.map((l) => ({ ...l })), bg: bg ? { ...bg } : undefined })
+    const key = cellKey(lines, bg)
+    if (this.cells.get(i)?.key === key && !(fontsReady && !this.withFonts)) return
+    this.cells.set(i, { lines: lines.map((l) => ({ ...l })), bg: bg ? { ...bg } : undefined, key })
     if (fontsReady && !this.withFonts) this.redraw()
     else this.draw(i)
     this.texture.needsUpdate = true

@@ -1,15 +1,17 @@
 /**
  * Line glyphs in the style of the owner's site (lucide): a 24px grid, 1.75 strokes, round caps and joins. They take
- * the text colour, so they follow hover and highlight states for free.
+ * the text colour, so they follow hover and highlight states for free. Features draw their own with `Glyph`
+ * (FEATURES.md §2.15); the shared set below covers the activities' capsules, chips and buttons.
  */
-type IconProps = {
+export type IconProps = {
   size?: number
   className?: string
   /** Heavier for the smallest marks, like a semibold symbol. */
   strokeWidth?: number
 }
 
-function Glyph({ size = 18, className, strokeWidth = 1.75, children }: IconProps & { children: React.ReactNode }) {
+/** The frame every glyph draws in: 24 × 24 units at `size` px, strokes in the text colour. Children are SVG shapes. */
+export function Glyph({ size = 18, className, strokeWidth = 1.75, children }: IconProps & { children: React.ReactNode }) {
   return (
     <svg
       viewBox="0 0 24 24"
@@ -103,5 +105,248 @@ export const PrintGlyph = (p: IconProps) => (
     <path d="M6 9V3.5h12V9" />
     <path d="M6 18H4.5A2.5 2.5 0 0 1 2 15.5v-4A2.5 2.5 0 0 1 4.5 9h15a2.5 2.5 0 0 1 2.5 2.5v4a2.5 2.5 0 0 1-2.5 2.5H18" />
     <path d="M6 14h12v7H6z" />
+  </Glyph>
+)
+
+// ---- the shared set (FEATURES.md §2.15) ---------------------------------------------------------------------------
+
+export const PauseGlyph = (p: IconProps) => (
+  <Glyph {...p}>
+    <rect x="6" y="5" width="4" height="14" rx="1" />
+    <rect x="14" y="5" width="4" height="14" rx="1" />
+  </Glyph>
+)
+
+export const PlayGlyph = (p: IconProps) => (
+  <Glyph {...p}>
+    <path d="M7 4.5v15l12-7.5z" />
+  </Glyph>
+)
+
+export const CameraGlyph = (p: IconProps) => (
+  <Glyph {...p}>
+    <path d="M4 7.5h3L8.5 5h7L17 7.5h3A1.5 1.5 0 0 1 21.5 9v9a1.5 1.5 0 0 1-1.5 1.5H4A1.5 1.5 0 0 1 2.5 18V9A1.5 1.5 0 0 1 4 7.5z" />
+    <circle cx="12" cy="13" r="3.5" />
+  </Glyph>
+)
+
+export const EyeGlyph = (p: IconProps) => (
+  <Glyph {...p}>
+    <path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12z" />
+    <circle cx="12" cy="12" r="3" />
+  </Glyph>
+)
+
+/** Skip ahead: a play mark against a bar. */
+export const SkipGlyph = (p: IconProps) => (
+  <Glyph {...p}>
+    <path d="M5 5v14l10-7z" />
+    <path d="M19 5v14" />
+  </Glyph>
+)
+
+export const TrainGlyph = (p: IconProps) => (
+  <Glyph {...p}>
+    <rect x="5" y="3" width="14" height="15" rx="3" />
+    <path d="M5 10h14M12 3v7" />
+    <path d="M8.5 14h.01M15.5 14h.01" strokeWidth={2.5} />
+    <path d="m8 18-2 3M16 18l2 3" />
+  </Glyph>
+)
+
+export const TicketGlyph = (p: IconProps) => (
+  <Glyph {...p}>
+    <path d="M3 8.5v-2A1.5 1.5 0 0 1 4.5 5h15A1.5 1.5 0 0 1 21 6.5v2a3.5 3.5 0 0 0 0 7v2a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 17.5v-2a3.5 3.5 0 0 0 0-7z" />
+    <path d="M14 5v2M14 11v2M14 17v2" />
+  </Glyph>
+)
+
+export const FishGlyph = (p: IconProps) => (
+  <Glyph {...p}>
+    <path d="M6 12c2-3.5 5-5.5 8-5.5 3.2 0 5.7 2.3 7 5.5-1.3 3.2-3.8 5.5-7 5.5-3 0-6-2-8-5.5z" />
+    <path d="M6 12 2.5 8.5v7z" />
+    <path d="M16.5 10.5h.01" strokeWidth={2.5} />
+  </Glyph>
+)
+
+/** A sled from the side: seat, struts and a runner curling up at the front. */
+export const SledGlyph = (p: IconProps) => (
+  <Glyph {...p}>
+    <path d="M5 11.5h12" />
+    <path d="M7.5 11.5V16M14.5 11.5V16" />
+    <path d="M3 16h14.5a3.5 3.5 0 0 0 3.5-3.5" />
+  </Glyph>
+)
+
+/** A pair of skis, tips up. */
+export const SkiGlyph = (p: IconProps) => (
+  <Glyph {...p}>
+    <path d="M3 15 14 4q2-2 3.5-.5" />
+    <path d="M7 19 18 8q2-2 3.5-.5" />
+    <path d="m7 9.5 2.5 2.5M11 13.5l2.5 2.5" />
+  </Glyph>
+)
+
+/** A chairlift chair on its cable. */
+export const LiftGlyph = (p: IconProps) => (
+  <Glyph {...p}>
+    <path d="M2 6 22 3" />
+    <path d="M12 4.5V10" />
+    <path d="M7.5 10h9M8.5 10v6h8.5v2.5" />
+  </Glyph>
+)
+
+export const TelescopeGlyph = (p: IconProps) => (
+  <Glyph {...p}>
+    <path d="m3.5 10.5 12-5.5 1.7 3.8-12 5.5z" />
+    <path d="m15.5 5 2.5-1.1 1.7 3.8-2.5 1.1" />
+    <path d="M10.5 12 7 21M10.5 12l3.5 9" />
+  </Glyph>
+)
+
+/** A hand-held telescope: three sections, widening to the lens. */
+export const SpyglassGlyph = (p: IconProps) => (
+  <Glyph {...p}>
+    <path d="m3 15 4-1.6 1 2.5-4 1.6z" />
+    <path d="m7.6 12.6 5-2 1.4 3.5-5 2z" />
+    <path d="m13.2 9.4 6.2-2.5 1.8 4.6-6.2 2.5z" />
+  </Glyph>
+)
+
+export const BookGlyph = (p: IconProps) => (
+  <Glyph {...p}>
+    <path d="M12 6.5C10 5 7 4.5 3 5v13c4-.5 7 0 9 1.5 2-1.5 5-2 9-1.5V5c-4-.5-7 0-9 1.5z" />
+    <path d="M12 6.5v13" />
+  </Glyph>
+)
+
+/** A quill. */
+export const FeatherGlyph = (p: IconProps) => (
+  <Glyph {...p}>
+    <path d="M19.5 4.5C14 5 9.5 9 8 15c6-1.5 10-6 11.5-10.5z" />
+    <path d="M4 20 13 11" />
+  </Glyph>
+)
+
+export const UndoGlyph = (p: IconProps) => (
+  <Glyph {...p}>
+    <path d="M9 14 4 9l5-5" />
+    <path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11" />
+  </Glyph>
+)
+
+export const RedoGlyph = (p: IconProps) => (
+  <Glyph {...p}>
+    <path d="m15 14 5-5-5-5" />
+    <path d="M20 9H9.5a5.5 5.5 0 0 0 0 11H13" />
+  </Glyph>
+)
+
+export const RotateGlyph = (p: IconProps) => (
+  <Glyph {...p}>
+    <path d="M20 12a8 8 0 1 1-2.3-5.6" />
+    <path d="M20 4v4.5h-4.5" />
+  </Glyph>
+)
+
+export const EraserGlyph = (p: IconProps) => (
+  <Glyph {...p}>
+    <path d="m7 20.5-3.4-3.4a2 2 0 0 1 0-2.8L13.8 4.1a2 2 0 0 1 2.8 0l3.3 3.3a2 2 0 0 1 0 2.8L10 20.5z" />
+    <path d="M7 20.5h13.5M9 11l5.5 5.5" />
+  </Glyph>
+)
+
+const HEART = 'M12 20s-7.5-4.6-9-9.2C1.9 7.4 4 4.5 7.2 4.5c2 0 3.6 1.1 4.8 2.8 1.2-1.7 2.8-2.8 4.8-2.8 3.2 0 5.3 2.9 4.2 6.3C19.5 15.4 12 20 12 20z'
+export const HeartGlyph = (p: IconProps) => (
+  <Glyph {...p}>
+    <path d={HEART} />
+  </Glyph>
+)
+
+/** The heart filled in (given, liked). */
+export const HeartFilledGlyph = (p: IconProps) => (
+  <Glyph {...p}>
+    <path d={HEART} fill="currentColor" />
+  </Glyph>
+)
+
+export const FlagGlyph = (p: IconProps) => (
+  <Glyph {...p}>
+    <path d="M5 21V4" />
+    <path d="M5 4.5c2.5-1.5 5-1.5 7 0s4.5 1.5 7 0v9c-2.5 1.5-5 1.5-7 0s-4.5-1.5-7 0" />
+  </Glyph>
+)
+
+export const DiceGlyph = (p: IconProps) => (
+  <Glyph {...p}>
+    <rect x="3.5" y="3.5" width="17" height="17" rx="3" />
+    <g fill="currentColor" stroke="none">
+      <circle cx="8.5" cy="8.5" r="1.2" />
+      <circle cx="15.5" cy="8.5" r="1.2" />
+      <circle cx="12" cy="12" r="1.2" />
+      <circle cx="8.5" cy="15.5" r="1.2" />
+      <circle cx="15.5" cy="15.5" r="1.2" />
+    </g>
+  </Glyph>
+)
+
+export const SearchGlyph = (p: IconProps) => (
+  <Glyph {...p}>
+    <circle cx="11" cy="11" r="6.5" />
+    <path d="m20.5 20.5-4.8-4.8" />
+  </Glyph>
+)
+
+/** A pin standing on the ground (a place on the map; `PinGlyph` is the bare pin). */
+export const MapPinGlyph = (p: IconProps) => (
+  <Glyph {...p}>
+    <path d="M12 18s5.5-4.9 5.5-9a5.5 5.5 0 0 0-11 0c0 4.1 5.5 9 5.5 9z" />
+    <circle cx="12" cy="9" r="2" />
+    <path d="M7.5 17.5C4.8 18 3 18.7 3 19.5c0 1.1 4 2 9 2s9-.9 9-2c0-.8-1.8-1.5-4.5-2" />
+  </Glyph>
+)
+
+export const SparklesGlyph = (p: IconProps) => (
+  <Glyph {...p}>
+    <path d="M12 3.5c.6 3.7 2.8 5.9 6.5 6.5-3.7.6-5.9 2.8-6.5 6.5-.6-3.7-2.8-5.9-6.5-6.5 3.7-.6 5.9-2.8 6.5-6.5z" />
+    <path d="M19 16v4M17 18h4M5 3.5v3M3.5 5h3" />
+  </Glyph>
+)
+
+/** A candy cane. */
+export const CandyGlyph = (p: IconProps) => (
+  <Glyph {...p}>
+    <path d="M9 21V8.5a4 4 0 0 1 8 0V10" />
+    <path d="m9 17.5 2.5-1.5M9 13l2.5-1.5M12 5.5l1.5 2.5M15.5 6l-1 2.5" />
+  </Glyph>
+)
+
+export const HouseGlyph = (p: IconProps) => (
+  <Glyph {...p}>
+    <path d="M3.5 10.5 12 3.5l8.5 7" />
+    <path d="M5.5 9v11h13V9" />
+    <path d="M10 20v-5.5h4V20" />
+  </Glyph>
+)
+
+export const ArrowUpGlyph = (p: IconProps) => (
+  <Glyph {...p}>
+    <path d="M12 19.5v-15M5.5 11 12 4.5l6.5 6.5" />
+  </Glyph>
+)
+
+export const ArrowDownGlyph = (p: IconProps) => (
+  <Glyph {...p}>
+    <path d="M12 4.5v15M5.5 13l6.5 6.5 6.5-6.5" />
+  </Glyph>
+)
+
+/** An open hand (grab, wave). */
+export const HandGlyph = (p: IconProps) => (
+  <Glyph {...p}>
+    <path d="M8 11.5V6a1.5 1.5 0 0 1 3 0v5" />
+    <path d="M11 10V4.5a1.5 1.5 0 0 1 3 0V10" />
+    <path d="M14 10.5V6a1.5 1.5 0 0 1 3 0v4.5" />
+    <path d="M17 10.5V9a1.5 1.5 0 0 1 3 0v6a6.5 6.5 0 0 1-6.5 6.5h-1.6a6.5 6.5 0 0 1-4.6-1.9L4 16.3a1.6 1.6 0 0 1 2.3-2.3L8 15.5v-4" />
   </Glyph>
 )
