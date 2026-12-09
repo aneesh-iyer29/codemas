@@ -389,8 +389,9 @@ function Fence({ locked }: { locked: boolean }) {
   })
   const gz = PLAZA.z - Math.sqrt(FENCE_R * FENCE_R - GATE_HALF * GATE_HALF)
   const gy = groundHeight(PLAZA.x, gz)
-  // the rail colliders' half-height and half-thickness: a 5 m wall while locked, the rails themselves after launch
-  const wall = locked ? { hh: 2.5, hz: 0.3 } : { hh: 0.66, hz: 0.12 }
+  // the rail colliders' half-height and half-thickness: a 5 m wall while locked, the rails themselves after launch (up
+  // to their top, and only just outside their faces, so a player fits between the fence and the outer gate lamps)
+  const wall = locked ? { hh: 2.5, hz: 0.3 } : { hh: 0.66, hz: 0.06 }
   const leaf = (
     <group>
       {[0.65, 1.25].map((h) => (
