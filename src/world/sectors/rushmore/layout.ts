@@ -268,6 +268,13 @@ export const L = (() => {
    * them stands. (`pad`: 0.15 m; 0.3 m on the four short lone spires, whose shallower flutes hide a wider one.)
    */
   const spires: [Item, number, Shape | null, number][] = []
+  /** How far (x, z) is from a collider's footprint (less than 0 inside it). */
+  const gapTo = (o: Shape, x: number, z: number) => {
+    if (o.kind !== 'box') return Math.hypot(x - o.x, z - o.z) - o.r
+    const c = Math.cos(o.ry ?? 0), sn = Math.sin(o.ry ?? 0), dx = x - o.x, dz = z - o.z
+    const u = Math.abs(dx * c - dz * sn) - o.hx, v = Math.abs(dx * sn + dz * c) - o.hz
+    return Math.hypot(Math.max(u, 0), Math.max(v, 0)) + Math.min(Math.max(u, v), 0)
+  }
   const spireCols = (sp: Item, kind: number, old: Shape | null, pad = 0.15) => spires.push([sp, kind, old, pad])
   const fitSpire = (sp: Item, kind: number, old: Shape | null, pad: number) => {
     const col = SPIRE_FEET[kind]
@@ -310,11 +317,20 @@ export const L = (() => {
     const c = Math.cos(sp.ry ?? 0), sn = Math.sin(sp.ry ?? 0)
     const at = (lx: number, lz: number) => [sp.x + lx * c + lz * sn, sp.z - lx * sn + lz * c]
     const feet = d < 0.15 ? [at(foot.cx, foot.cz)] : [-d, d].map((e) => (foot.longX ? at(foot.cx + e, foot.cz) : at(foot.cx, foot.cz + e)))
-    if (!(r > 0.3) || feet.some(([x, z]) => !(offRail(x, z, r) && Number.isFinite(x + z)))) {
+    // and no closer than a capsule's width (0.8 m) to anything at body height beside it that its old cylinder left room
+    // to walk past (0.9 m; anything at all, for one with none): the wider fit closes no way through
+    const rr = feet.map(() => r)
+    for (const o of C) {
+      const half = o.kind === 'ball' ? o.r : o.kind === 'cyl' ? o.hh : o.hy, og = gh(o.x, o.z)
+      if (o.y - half > og + 1.8 || o.y + half < og + 0.3) continue
+      if (old && old.kind === 'cyl' && gapTo(o, old.x, old.z) - old.r < 0.9) continue
+      feet.forEach(([x, z], k) => (rr[k] = Math.min(rr[k], gapTo(o, x, z) - 0.8)))
+    }
+    if (rr.some((v, k) => !(v > 0.3) || !(offRail(feet[k][0], feet[k][1], v) && Number.isFinite(feet[k][0] + feet[k][1])))) {
       if (old) C.push(old)
       return
     }
-    for (const [x, z] of feet) C.push({ kind: 'cyl', x, y: (base + top) / 2, z, r, hh: (top - base) / 2 })
+    feet.forEach(([x, z], k) => C.push({ kind: 'cyl', x, y: (base + top) / 2, z, r: rr[k], hh: (top - base) / 2 }))
   }
 
   // --- the wash: rock banks on its walls, junipers and dead wood on its rims, scree and driftwood on its floor -
