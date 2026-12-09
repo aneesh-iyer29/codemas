@@ -11,7 +11,6 @@
 import * as THREE from 'three'
 import { railBlocked, trackCoords } from '../../rail/route'
 import { groundHeight, rng } from '../../shape'
-import { meshHeight } from '../bakery/ribbon'
 import type { Item, Shape } from '../scatter'
 import {
   BACK_HOUSES,
@@ -200,50 +199,35 @@ export function buildLayout(): Layout {
    * One box per unbroken stretch of a straight fence or hedge run. `pts` are the pieces in order along the run (their
    * world centres and base heights; null where the run breaks: a gate, a lane, a piece not placed), each reaching
    * `half` m either side of its centre along `yaw` (its local x) and drawn `vis` m over its base. The box's top sits
-   * just under the lowest piece's drawn top, or higher where the ground beside the run rises, so that it stands 0.84 m
-   * over a player's feet on either side (the walker steps up 0.7), but never more than `cap` m over a piece's base; a
-   * stretch ends where its pieces' tops would differ by more than `split`. Pieces the rail's conflict check would flag
-   * get none, and a stretch it would flag as one long box gets a box per piece.
+   * just under the lowest piece's drawn top, and a stretch ends where its pieces' bases (so their tops) would differ by
+   * more than `split`. Pieces the rail's conflict check would flag get none, and a stretch it would flag as one long
+   * box gets a box per piece.
    */
   type RunPt = { x: number; y: number; z: number } | null
-  const runCols = (pts: RunPt[], yaw: number, half: number, hz: number, vis: number, cap: number, split: number) => {
-    const c = Math.cos(yaw), sn = Math.sin(yaw), n = Math.max(1, Math.ceil(half / 0.5))
-    /** the highest ground under a player touching the piece, from either side */
-    const feet = (p: { x: number; z: number }) => {
-      let g = -Infinity
-      for (let i = -n; i <= n; i++) {
-        const a = (i / n) * half
-        for (const b of [-hz - 0.38, 0, hz + 0.38]) g = Math.max(g, groundHeight(p.x + a * c + b * sn, p.z - a * sn + b * c))
-      }
-      return g
-    }
+  const runCols = (pts: RunPt[], yaw: number, half: number, hz: number, vis: number, split: number) => {
     let run: { x: number; z: number }[] = []
-    let lo = Infinity, fit = Infinity, need = -Infinity, t0 = Infinity, t1 = -Infinity
+    let lo = Infinity, hi = -Infinity
     const flush = () => {
       if (run.length) {
-        const a = run[0], b = run[run.length - 1], y0 = lo - 0.15, y1 = Math.min(Math.max(fit, need), lo + cap)
+        const a = run[0], b = run[run.length - 1], y0 = lo - 0.15, y1 = lo + vis - 0.03
         const x = (a.x + b.x) / 2, z = (a.z + b.z) / 2, hx = Math.hypot(b.x - a.x, b.z - a.z) / 2 + half
         if (run.length > 1 && nearRail(x, z, Math.hypot(hx, hz))) {
           for (const p of run) shapes.push({ kind: 'box', x: p.x, y: (y0 + y1) / 2, z: p.z, hx: half, hy: (y1 - y0) / 2, hz, ry: yaw })
         } else shapes.push({ kind: 'box', x, y: (y0 + y1) / 2, z, hx, hy: (y1 - y0) / 2, hz, ry: yaw })
       }
       run = []
-      lo = fit = t0 = Infinity
-      need = t1 = -Infinity
+      lo = Infinity
+      hi = -Infinity
     }
     for (const p of pts) {
       if (!p || nearRail(p.x, p.z, Math.hypot(half, hz))) {
         flush()
         continue
       }
-      const f = p.y + vis - 0.03, nd = feet(p) + 0.84, t = Math.min(Math.max(f, nd), p.y + cap)
-      if (Math.max(t1, t) - Math.min(t0, t) > split) flush()
+      if (Math.max(hi, p.y) - Math.min(lo, p.y) > split) flush()
       run.push(p)
       lo = Math.min(lo, p.y)
-      fit = Math.min(fit, f)
-      need = Math.max(need, nd)
-      t0 = Math.min(t0, t)
-      t1 = Math.max(t1, t)
+      hi = Math.max(hi, p.y)
     }
     flush()
   }
@@ -570,7 +554,7 @@ export function buildLayout(): Layout {
     // low holly hedges lining it (a collider per stretch between the crossings)
     const hedge: RunPt[] = []
     for (let u = 113; u <= 283; u += 2.1) hedge.push(!nearCross(u, 2.6) && put('hedges', u, side * 6.3, -Math.PI / 2, { free: true, sink: 0.04 }) ? lastOf('hedges') : null)
-    runCols(hedge, -Math.PI / 2, 1, 0.32, 0.83, 1.13, 0.15)
+    runCols(hedge, -Math.PI / 2, 1, 0.32, 0.83, 0.15)
     // snow lanterns just outside the hedges
     for (let u = 112 + (side > 0 ? 0 : 5); u <= 285; u += 10) if (!nearCross(u, 3)) put('snow-lanterns', u, side * 7.7, R() * 6, { free: true })
   }
@@ -657,12 +641,12 @@ export function buildLayout(): Layout {
       }
       front.push(put('pickets', u, s * fv, -Math.PI / 2, { free: true, sink: 0.03 }) ? lastOf('pickets') : null)
     }
-    runCols(front, -Math.PI / 2, 1, 0.06, 0.96, 1.11, 0.12)
+    runCols(front, -Math.PI / 2, 1, 0.06, 0.96, 0.12)
     // the side fences back to the house corners
     for (const e of [-1, 1]) {
       const sides: RunPt[] = []
       for (let dv = 1; dv <= 5.2; dv += 2) sides.push(put('pickets', h.u + e * half, s * (fv + dv), 0, { free: true, sink: 0.03, sx: 1 }) ? lastOf('pickets') : null)
-      runCols(sides, 0, 1, 0.06, 0.96, 1.11, 0.12)
+      runCols(sides, 0, 1, 0.06, 0.96, 0.12)
     }
     // the garden path from the door to the gate and on to the avenue
     lane([[doorU, s * (h.front - 0.2)], [doorU, s * fv], [doorU + (h.u > doorU ? 0.6 : -0.6), s * 3.2]], 1.4, '#ddd0b5', 0.1, false)
@@ -712,14 +696,14 @@ export function buildLayout(): Layout {
       const [u, v] = toUV(bh.u, bh.v, yaw, lx, fz)
       front.push(put('pickets', u, v, yaw, { free: true, sink: 0.03 }) ? lastOf('pickets') : null)
     }
-    runCols(front, yaw, 1, 0.06, 0.96, 1.11, 0.12)
+    runCols(front, yaw, 1, 0.06, 0.96, 0.12)
     for (const e of [-1, 1]) {
       const sides: RunPt[] = []
       for (let lz = bb.max.z + 0.6; lz < fz; lz += 2) {
         const [u, v] = toUV(bh.u, bh.v, yaw, e * half, lz + 1)
         sides.push(put('pickets', u, v, yaw + Math.PI / 2, { free: true, sink: 0.03 }) ? lastOf('pickets') : null)
       }
-      runCols(sides, yaw + Math.PI / 2, 1, 0.06, 0.96, 1.11, 0.12)
+      runCols(sides, yaw + Math.PI / 2, 1, 0.06, 0.96, 0.12)
     }
     const [du0, dv0] = toUV(bh.u, bh.v, yaw, hd.door, bb.max.z - 0.2)
     const [du1, dv1] = toUV(bh.u, bh.v, yaw, hd.door, fz + 7)
@@ -798,8 +782,8 @@ export function buildLayout(): Layout {
       }
       case 'square': {
         for (const e of [-1, 1]) {
-          if (put('hedges', ...o(e * 3.1, 0), 0, { free: true, sx: 2.6, sink: 0.04 })) runCols([lastOf('hedges')], 0, 2.6, 0.32, 0.83, 1.13, 0.15)
-          if (put('hedges', ...o(0, e * 3.1), -Math.PI / 2, { free: true, sx: 2.6, sink: 0.04 })) runCols([lastOf('hedges')], -Math.PI / 2, 2.6, 0.32, 0.83, 1.13, 0.15)
+          if (put('hedges', ...o(e * 3.1, 0), 0, { free: true, sx: 2.6, sink: 0.04 })) runCols([lastOf('hedges')], 0, 2.6, 0.32, 0.83, 0.15)
+          if (put('hedges', ...o(0, e * 3.1), -Math.PI / 2, { free: true, sx: 2.6, sink: 0.04 })) runCols([lastOf('hedges')], -Math.PI / 2, 2.6, 0.32, 0.83, 0.15)
         }
         put(r() < 0.5 ? 'wreath-beds' : 'giant-gifts', u, v, face, { free: true, s: 0.75, sink: 0 })
         for (const [du, dv] of [[3.2, 3.2], [-3.2, 3.2], [3.2, -3.2], [-3.2, -3.2]]) put('snow-lanterns', ...o(du, dv), 0, { free: true, s: 0.8 })
@@ -869,7 +853,7 @@ export function buildLayout(): Layout {
     for (let i = 0; i < 24; i++) {
       if (i === 0 || i === 12) continue
       const t = (i / 24) * Math.PI * 2
-      if (put('pickets', ...ru(t, rink.r + 0.7), Math.PI - t, { free: true, sink: 0.04, color: i % 2 ? '#c8383c' : undefined })) runCols([lastOf('pickets')], Math.PI - t, 1, 0.06, 0.96, 1.11, 0.12)
+      if (put('pickets', ...ru(t, rink.r + 0.7), Math.PI - t, { free: true, sink: 0.04, color: i % 2 ? '#c8383c' : undefined })) runCols([lastOf('pickets')], Math.PI - t, 1, 0.06, 0.96, 0.12)
     }
     for (const t of [-0.16, 0.16, Math.PI - 0.16, Math.PI + 0.16]) put('candy-canes', ...ru(t, rink.r + 0.75), t, { free: true, s: 1.05 })
     for (let i = 0; i < 14; i++) {
@@ -918,7 +902,7 @@ export function buildLayout(): Layout {
         const du = a0 + (a1 - a0) * t, dv = b0 + (b1 - b0) * t
         wall.push(put('hedges', mu + du, mv + dv, yaw, { free: true, sx: len / n / 2 + 0.05, sink: 0.04 }) ? lastOf('hedges') : null)
       }
-      runCols(wall, yaw, len / n / 2 + 0.05, 0.32, 0.83, 1.13, 0.15)
+      runCols(wall, yaw, len / n / 2 + 0.05, 0.32, 0.83, 0.15)
     }
     put('giant-gifts', mu + 1.2, mv + 1.1, 0.5, { free: true, s: 0.55 })
     for (const [du, dv] of [[-7, 7], [7, 7], [-7, -7], [7, -7]]) put('snow-lanterns', mu + du, mv + dv, 0, { free: true })
@@ -991,7 +975,7 @@ export function buildLayout(): Layout {
           const t = (c0 + piece * (i + 0.5)) / len
           stretch.push(put('hedges', a[0] + du * t, a[1] + dv * t, yaw, { free: true, sx: piece / 2.1, sink: 0.04 }) ? lastOf('hedges') : null)
         }
-        runCols(stretch, yaw, piece / 2.1, 0.32, 0.83, 1.13, 0.15)
+        runCols(stretch, yaw, piece / 2.1, 0.32, 0.83, 0.15)
       }
     }
     const BED: [Fam, number][] = [['red-bushes', 1], ['holly-bushes', 0.9], ['gift-piles', 0.85], ['gumdrops', 1.0], ['snowballs', 1], ['wreath-beds', 0.5], ['red-bushes', 1.1]]
@@ -1093,7 +1077,7 @@ export function buildLayout(): Layout {
     if (u < 336) {
       // low: hedge arcs with lanterns (a collider each: a chord of three would stand 0.85 m off the arc)
       if (i % 4 === 2) put('snow-lanterns', u, v, 0, { free: true })
-      else if (!onLane(u, v, 0.8) && put('hedges', u, v, Math.PI - t, { free: true, sx: 2.7, sink: 0.04 })) runCols([lastOf('hedges')], Math.PI - t, 2.7, 0.32, 0.83, 1.13, 0.15)
+      else if (!onLane(u, v, 0.8) && put('hedges', u, v, Math.PI - t, { free: true, sx: 2.7, sink: 0.04 })) runCols([lastOf('hedges')], Math.PI - t, 2.7, 0.32, 0.83, 0.15)
     } else if (i % 2 === 0) {
       const lu = PLAZA.u + Math.cos(t) * 45, lv = Math.sin(t) * 45
       if (!hits(lu, lv, 0.6) && put('lamp-posts', lu, lv, yawTo(lu, lv, PLAZA.u, 0), { occ: 0.6 })) colCyl(lu, lv, gh(lu, lv), 0.22, 2.2)
@@ -1424,9 +1408,9 @@ export function buildLayout(): Layout {
       }
       if (!pts.some((p) => p)) return
       // (drawn tops over the base: hedgerows 1.32 m, the walls' snow 1.08, the rails' top rail 0.9 and posts 1.15)
-      if (kind === 'hedge') runCols(pts, yaw, len / n / 2, 0.55, 1.32, 1.47, 0.3)
-      else if (kind === 'wall') runCols(pts, yaw, len / n / 2, 0.32, 1.08, 1.23, 0.15)
-      else runCols(pts, yaw, len / n / 2, 0.08, 0.9, 1.15, 0.15)
+      if (kind === 'hedge') runCols(pts, yaw, len / n / 2, 0.55, 1.32, 0.3)
+      else if (kind === 'wall') runCols(pts, yaw, len / n / 2, 0.32, 1.08, 0.15)
+      else runCols(pts, yaw, len / n / 2, 0.08, 0.9, 0.15)
       const mu = (a[0] + b[0]) / 2, mv = (a[1] + b[1]) / 2
       occupy(mu, mv, yaw, len / 2, 1.0)
     }
@@ -2019,20 +2003,7 @@ export function buildLayout(): Layout {
       }
     }
     cand.sort((a, b) => a[0] - b[0] || a[1] - b[1])
-    // (a collider stands from the item's base to its drawn top, or higher where the ground round it rises: 0.84 m over
-    // the highest ground a walker could stand on against it, as the fences do, so that low clutter on a slope can't be
-    // stepped onto from its uphill side; the walker stands on the drawn ground's 4 m triangles, which ride over the
-    // true ground's hollows, so that counts the mesh's height too; never more than 0.3 m over the drawn top)
-    const topOver = (y0: number, h: number, x: number, z: number, hx: number, hz: number, ry: number) => {
-      const c = Math.cos(ry), sn = Math.sin(ry)
-      let g = -Infinity
-      for (const a of [-1, 0, 1])
-        for (const b of [-1, 0, 1]) {
-          const lx = a * (hx + 0.38), lz = b * (hz + 0.38), px = x + lx * c + lz * sn, pz = z - lx * sn + lz * c
-          g = Math.max(g, groundHeight(px, pz), meshHeight(px, pz))
-        }
-      return Math.max(y0 + h, Math.min(g + 0.84, y0 + h + 0.3))
-    }
+    // (a collider stands from the item's base to its drawn top)
     for (const [, , f, it] of cand) {
       if (shapes.length >= CAP) break
       if (covered(it.x, it.z, 0.1)) continue
@@ -2046,8 +2017,8 @@ export function buildLayout(): Layout {
         continue
       }
       if (body) {
-        const r = body * (it.s ?? 1), h = (topOver(it.y, 2 * hh, it.x, it.z, r, r, 0) - it.y) / 2
-        if (!nearRail(it.x, it.z, r)) shapes.push({ kind: 'cyl', x: it.x, y: it.y + h, z: it.z, r, hh: h })
+        const r = body * (it.s ?? 1)
+        if (!nearRail(it.x, it.z, r)) shapes.push({ kind: 'cyl', x: it.x, y: it.y + hh, z: it.z, r, hh })
         continue
       }
       const hx = Math.max(0.12, ((bb.max.x - bb.min.x) / 2) * sx * 0.85), hz = Math.max(0.12, ((bb.max.z - bb.min.z) / 2) * sz * 0.85)
@@ -2055,12 +2026,9 @@ export function buildLayout(): Layout {
       const ry = it.ry ?? 0, c = Math.cos(ry), sn = Math.sin(ry)
       const x = it.x + cx * c + cz * sn, z = it.z - cx * sn + cz * c
       if (!BOXY.has(f) && Math.max(hx, hz) < 1.5 * Math.min(hx, hz)) {
-        const r = Math.max(hx, hz), h = (topOver(it.y, 2 * hh, x, z, r, r, 0) - it.y) / 2
-        if (!nearRail(x, z, r)) shapes.push({ kind: 'cyl', x, y: it.y + h, z, r, hh: h })
-      } else if (!nearRail(x, z, Math.hypot(hx, hz))) {
-        const h = (topOver(it.y, 2 * hh, x, z, hx, hz, ry) - it.y) / 2
-        shapes.push({ kind: 'box', x, y: it.y + h, z, hx, hy: h, hz, ry })
-      }
+        const r = Math.max(hx, hz)
+        if (!nearRail(x, z, r)) shapes.push({ kind: 'cyl', x, y: it.y + hh, z, r, hh })
+      } else if (!nearRail(x, z, Math.hypot(hx, hz))) shapes.push({ kind: 'box', x, y: it.y + hh, z, hx, hy: hh, hz, ry })
     }
   }
 
