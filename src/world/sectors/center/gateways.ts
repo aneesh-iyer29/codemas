@@ -254,9 +254,8 @@ function spawn(b: Bake): GateOut {
     giftPile(b, 3, s > 0 ? 3 : 7)
     b.pop()
   }
-  const hedges: LocalBox[] = [-1, 1].map((s) => ({ x: s * 6.0, y: 0.42, z: 0, hx: 2.3, hy: 0.42, hz: 0.45 }))
-  const bollards: LocalBox[] = [-1, 1].flatMap((s) => [-0.65, 0.65].map((z) => ({ x: s * 3.25, y: 0.45, z, hx: 0.12, hy: 0.45, hz: 0.12 })))
-  return { boxes: [...hedges, ...bollards], perches: [] }
+  // the lit bollards stand only 0.72-0.77 m over the ground here, under the 0.8 m line, so they stay walk-through
+  return { boxes: [-1, 1].map((s) => ({ x: s * 6.0, y: 0.42, z: 0, hx: 2.3, hy: 0.42, hz: 0.45 })), perches: [] }
 }
 
 // 7 — Hot Springs: a red torii with upswept black kasagi, stone lanterns, steam
