@@ -103,7 +103,19 @@ function build(): Layout {
     if (Math.hypot(it.x, it.z) >= 594 || it.y + f.top * s - gy(it.x, it.z) < 0.8 || railBlocked(it.x, it.z, f.pad * s)) return
     const px = (lx: number, lz: number) => it.x + (c * lx + sn * lz) * s
     const pz = (lx: number, lz: number) => it.z + (c * lz - sn * lx) * s
-    for (const [lx, lz, r, y0, y1] of f.cyl ?? []) shapes.push({ kind: 'cyl', x: px(lx, lz), y: it.y + ((y0 + y1) / 2) * s, z: pz(lx, lz), r: r * s, hh: ((y1 - y0) / 2) * s })
+    // a leaning item (the wreck's barrels lean up to 0.25 rad): each cylinder is stood upright inside the leaning one,
+    // round its leaning centre, narrower and shorter as the lean grows (r' + h' tan a <= r, and h' under the tipped lid)
+    const euler = it.rx || it.rz ? new THREE.Euler(it.rx ?? 0, ry, it.rz ?? 0) : null
+    const a = euler ? Math.acos(Math.min(1, new THREE.Vector3(0, 1, 0).applyEuler(euler).y)) : 0
+    for (const [lx, lz, r, y0, y1] of f.cyl ?? []) {
+      if (!euler) {
+        shapes.push({ kind: 'cyl', x: px(lx, lz), y: it.y + ((y0 + y1) / 2) * s, z: pz(lx, lz), r: r * s, hh: ((y1 - y0) / 2) * s })
+        continue
+      }
+      const m = new THREE.Vector3(lx, (y0 + y1) / 2, lz).multiplyScalar(s).applyEuler(euler)
+      const hh = (((y1 - y0) / 2) * s - r * s * Math.sin(a)) * Math.cos(a) / Math.cos(2 * a), rr = r * s - hh * Math.tan(a)
+      if (hh > 0 && rr > 0) shapes.push({ kind: 'cyl', x: it.x + m.x, y: it.y + m.y, z: it.z + m.z, r: rr, hh })
+    }
     for (const [lx, lz, hx, hz, turn, y0, y1] of f.box ?? []) shapes.push({ kind: 'box', x: px(lx, lz), y: it.y + ((y0 + y1) / 2) * s, z: pz(lx, lz), hx: hx * s, hy: ((y1 - y0) / 2) * s, hz: hz * s, ry: ry + turn })
   }
   const keep: { x: number; z: number; r: number }[] = []
