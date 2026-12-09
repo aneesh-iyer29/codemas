@@ -569,7 +569,11 @@ function scaledVertices(v: Float32Array, s: THREE.Vector3): Float32Array {
   return out
 }
 
-let hullWarned = false
+/** The first name up from o (a part's group, such as 'sector-7'), to say where a collider was left out. */
+function placeOf(o: THREE.Object3D | null): string {
+  for (; o; o = o.parent) if (o.name) return o.name
+  return 'an unnamed body'
+}
 
 /**
  * Colliders made straight in Rapier, all on one fixed rigid body, in one effect: one collider component (and the empty
@@ -593,7 +597,8 @@ export function FixedColliders({ colliders, tag, children }: { colliders: readon
     _cInv.copy(owner.matrixWorld).invert()
     owner.getWorldScale(_cBodyScale)
     const made: RapierCollider[] = []
-    for (const d of colliders) {
+    const lost: string[] = []
+    for (const [i, d] of colliders.entries()) {
       let parentWorld = owner.matrixWorld, parentScale = _cBodyScale
       if (d.frame) {
         _cFrame.multiplyMatrices(owner.matrixWorld, propMatrix(_cLocal, d.frame.position, d.frame.rotation))
@@ -613,16 +618,16 @@ export function FixedColliders({ colliders, tag, children }: { colliders: readon
       // Rapier builds a hull or trimesh only in createCollider, and throws there when the points can't make one (too
       // few, or all on a line): leave that collider out and keep the rest, with their cleanup
       let c: RapierCollider | null = null
+      let why = ''
       try {
         if (desc) c = world.createCollider(desc, b)
-      } catch {
-        // left out below
+      } catch (e) {
+        // kept for the message: points that can't make a shape fail Rapier's class check, while a bad trimesh index
+        // traps inside its wasm, and the two point at different bugs
+        why = e instanceof Error ? e.message : String(e)
       }
       if (!c) {
-        if (import.meta.env.DEV && !hullWarned) {
-          hullWarned = true
-          console.warn('[FixedColliders] a convex hull or trimesh could not be built and was left out')
-        }
+        lost.push(`#${i} ${d.shape}${why ? ` (${why.slice(0, 80)})` : ''}`)
         continue
       }
       _cWorld.premultiply(_cInv).decompose(_cT, _cR, _cV)
@@ -631,6 +636,11 @@ export function FixedColliders({ colliders, tag, children }: { colliders: readon
       colliderStates.set(c.handle, { collider: c, object: o, worldParent: owner })
       if (tag) tagCollider(c.handle, tag)
       made.push(c)
+    }
+    // each one left out is a hole in the collisions: say where, once a build, in production too so it gets noticed
+    if (lost.length) {
+      const what = lost.length > 5 ? `${lost.slice(0, 5).join(', ')} and ${lost.length - 5} more` : lost.join(', ')
+      console.error(`[FixedColliders] ${placeOf(owner)}${tag ? ` (tag ${tag})` : ''}: Rapier could not build ${what}, left out`)
     }
     return () => {
       for (const c of made) {
