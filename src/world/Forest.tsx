@@ -12,7 +12,7 @@ import { makeSnowyMaterial, roughen } from './materials'
 import { PINE_UV, pineAtlas } from './textures'
 import { SHADOW_FOCUS, SHADOW_REACH } from './sunFocus'
 import { loadQuality } from '../lib/quality'
-import { railBlocked } from './rail/route'
+import { railBlocked, trackCoords } from './rail/route'
 import { envNow } from '../activity/env'
 
 const tmpN = new THREE.Vector3()
@@ -410,6 +410,7 @@ const _q = new THREE.Quaternion()
 const _e = new THREE.Euler()
 const _p = new THREE.Vector3()
 const _s = new THREE.Vector3()
+const _tc = { s: 0, d: 0 }
 const UP = new THREE.Vector3(0, 1, 0)
 
 /** Matrices, world bounding spheres and biome tints of the placed trees. */
@@ -518,6 +519,7 @@ export function Forest() {
   const colliders = trees.filter((t) => Math.hypot(t.x, t.z) < PLAY_RADIUS + 36)
   // Rocks from s 0.9 (0.4 m tall and up) collide as the convex hull of the drawn rock (its near level), so the collider
   // neither stands proud of the rock nor leaves it hollow; you walk up any face of 52° or less and over the top.
+  // A rock with any point in the rail's keep-out or within 6 m of its centreline (the band of rail/conflicts.ts) gets none.
   const rockHulls = useMemo(() => {
     const pos = boulders.levels[0].geometries[0].attributes.position
     return rocks.flatMap((r, i) => {
@@ -527,6 +529,8 @@ export function Forest() {
       const points = new Float32Array(pos.count * 3)
       for (let k = 0; k < pos.count; k++) {
         _p.fromBufferAttribute(pos, k).applyMatrix4(_m)
+        trackCoords(_p.x, _p.z, _tc)
+        if (Math.abs(_tc.d) < 6 || railBlocked(_p.x, _p.z)) return []
         points.set([_p.x - r.x, _p.y - y, _p.z - r.z], k * 3)
       }
       return [{ points, position: [r.x, y, r.z] as [number, number, number] }]
