@@ -7,15 +7,13 @@
  * Built from data modules under ./ski/: each hands back a bag of instances by prop key plus colliders, and
  * this component draws each prop key once for the whole wedge and puts every collider in one fixed body.
  */
-import { useEffect, useMemo, useRef } from 'react'
+import { useMemo } from 'react'
 import { Text } from '@react-three/drei'
-import { BallCollider, CuboidCollider, CylinderCollider, RigidBody, type RapierRigidBody } from '@react-three/rapier'
 import * as THREE from 'three'
 import { FONT_DISPLAY } from '../places/kit'
-import { tagCollider } from '../../activity/colliders'
 import { glowMaterial, InstancedProps, type Item, type Prop, PropInstances, PropMesh } from './scatter'
 import { Animator } from './ski/anim'
-import { SkiColliders, type SkiShape } from './ski/colliders'
+import { SkiColliders } from './ski/colliders'
 import { itemColliders, rideColliders } from './ski/solid'
 import { mergeBags } from './ski/bag'
 import { bake } from './ski/bake'
@@ -229,39 +227,6 @@ function useSectorData() {
   }, [])
 }
 
-/**
- * The park's rideable shapes (rails, the hand kicker) in a fixed body of their own, every collider tagged
- * 'rideable' (activity/colliders.ts) as StaticColliders tags its own; unlike it, this takes tilted boxes too.
- */
-function RideColliders({ shapes }: { shapes: SkiShape[] }) {
-  const body = useRef<RapierRigidBody>(null)
-  useEffect(() => {
-    const b = body.current
-    if (!b) return
-    const handles: number[] = []
-    for (let i = 0; i < b.numColliders(); i++) handles.push(b.collider(i).handle)
-    for (const h of handles) tagCollider(h, 'rideable')
-    return () => {
-      for (const h of handles) tagCollider(h, '')
-    }
-  }, [shapes])
-  return (
-    <RigidBody ref={body} type="fixed" colliders={false}>
-      {shapes.map((s, i) =>
-        s.kind === 'tbox' ? (
-          <CuboidCollider key={i} args={[s.hx, s.hy, s.hz]} position={[s.x, s.y, s.z]} quaternion={s.q} />
-        ) : s.kind === 'box' ? (
-          <CuboidCollider key={i} args={[s.hx, s.hy, s.hz]} position={[s.x, s.y, s.z]} rotation={[0, s.ry ?? 0, 0]} />
-        ) : s.kind === 'cyl' ? (
-          <CylinderCollider key={i} args={[s.hh, s.r]} position={[s.x, s.y, s.z]} />
-        ) : (
-          <BallCollider key={i} args={[s.r]} position={[s.x, s.y, s.z]} />
-        ),
-      )}
-    </RigidBody>
-  )
-}
-
 export function SkiSector() {
   const data = useSectorData()
   return (
@@ -287,7 +252,8 @@ export function SkiSector() {
         <Signs />
         <Alive />
         <SkiColliders shapes={data.colliders} />
-        <RideColliders shapes={data.rails} />
+        {/* the park's rideable shapes (rails, the hand kicker) in a body of their own, every collider tagged 'rideable' */}
+        <SkiColliders shapes={data.rails} tag="rideable" />
       </group>
     </Animator>
   )

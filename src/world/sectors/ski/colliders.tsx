@@ -3,9 +3,9 @@
  * tilted any way, so ramps, kickers, the half-pipe's transitions and fences on a slope can follow the
  * surfaces you see instead of standing as invisible walls. All of them live in one fixed rigid body.
  */
-import { BallCollider, CuboidCollider, CylinderCollider, RigidBody } from '@react-three/rapier'
+import { useMemo } from 'react'
 import * as THREE from 'three'
-import type { Shape } from '../scatter'
+import { type ColliderDef, FixedColliders, type Shape } from '../scatter'
 import type { V3 } from './parts'
 
 /** A box turned by a quaternion (x, y, z, w); x/y/z is its centre. */
@@ -46,20 +46,19 @@ export function fenceWall(ax: number, az: number, bx: number, bz: number, ground
   return bar([ax, ha + lift + (h - 0.3) / 2, az], [bx, hb + lift + (h - 0.3) / 2, bz], hw, (h + 0.3) / 2)
 }
 
-export function SkiColliders({ shapes }: { shapes: SkiShape[] }) {
-  return (
-    <RigidBody type="fixed" colliders={false}>
-      {shapes.map((s, i) =>
-        s.kind === 'tbox' ? (
-          <CuboidCollider key={i} args={[s.hx, s.hy, s.hz]} position={[s.x, s.y, s.z]} quaternion={s.q} />
-        ) : s.kind === 'box' ? (
-          <CuboidCollider key={i} args={[s.hx, s.hy, s.hz]} position={[s.x, s.y, s.z]} rotation={[0, s.ry ?? 0, 0]} />
-        ) : s.kind === 'cyl' ? (
-          <CylinderCollider key={i} args={[s.hh, s.r]} position={[s.x, s.y, s.z]} />
-        ) : (
-          <BallCollider key={i} args={[s.r]} position={[s.x, s.y, s.z]} />
-        ),
-      )}
-    </RigidBody>
-  )
+/** A ski shape as collider props: a tilted box by its quaternion, a plain box turned about Y. */
+function skiDef(s: SkiShape): ColliderDef {
+  if (s.kind === 'tbox') return { shape: 'cuboid', args: [s.hx, s.hy, s.hz], position: [s.x, s.y, s.z], quaternion: s.q }
+  if (s.kind === 'box') return { shape: 'cuboid', args: [s.hx, s.hy, s.hz], position: [s.x, s.y, s.z], rotation: [0, s.ry ?? 0, 0] }
+  if (s.kind === 'cyl') return { shape: 'cylinder', args: [s.hh, s.r], position: [s.x, s.y, s.z] }
+  return { shape: 'ball', args: [s.r], position: [s.x, s.y, s.z] }
+}
+
+/**
+ * The shapes in one fixed body (scatter.tsx's FixedColliders), every collider tagged `tag` when given
+ * (activity/colliders.ts). `shapes` must be the same array on every render.
+ */
+export function SkiColliders({ shapes, tag }: { shapes: SkiShape[]; tag?: string }) {
+  const defs = useMemo(() => shapes.map(skiDef), [shapes])
+  return <FixedColliders colliders={defs} tag={tag} />
 }
