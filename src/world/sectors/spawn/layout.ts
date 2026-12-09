@@ -9,6 +9,7 @@
  * already placed, and the lanes. Rejected placements are counted in `rejects` (for the dev harness).
  */
 import * as THREE from 'three'
+import { railBlocked } from '../../rail/route'
 import { groundHeight, rng } from '../../shape'
 import type { Item, Shape } from '../scatter'
 import {
@@ -183,6 +184,53 @@ export function buildLayout(): Layout {
     shapes.push({ kind: 'box', x, y: y0 + ly, z, hx, hy, hz, ry: yaw + ry })
   }
   const colCyl = (u: number, v: number, y0: number, r: number, hh: number) => shapes.push({ kind: 'cyl', x: -v, y: y0 + hh, z: u, r, hh })
+  /**
+   * One box per unbroken stretch of a straight fence or hedge run. `pts` are the pieces in order along the run (their
+   * world centres and base heights; null where the run breaks: a gate, a lane, a piece not placed), each reaching
+   * `half` m either side of its centre along `yaw` (its local x) and drawn `vis` m over its base. The box's top sits
+   * just under the lowest piece's drawn top, or higher where the ground beside the run rises, so that it stands 0.84 m
+   * over a player's feet on either side (the walker steps up 0.7), but never more than `cap` m over a piece's base; a
+   * stretch ends where its pieces' tops would differ by more than `split`. Pieces in the rail corridor get none.
+   */
+  type RunPt = { x: number; y: number; z: number } | null
+  const runCols = (pts: RunPt[], yaw: number, half: number, hz: number, vis: number, cap: number, split: number) => {
+    const c = Math.cos(yaw), sn = Math.sin(yaw), n = Math.max(1, Math.ceil(half / 0.5))
+    /** the highest ground under a player touching the piece, from either side */
+    const feet = (p: { x: number; z: number }) => {
+      let g = -Infinity
+      for (let i = -n; i <= n; i++) {
+        const a = (i / n) * half
+        for (const b of [-hz - 0.38, 0, hz + 0.38]) g = Math.max(g, groundHeight(p.x + a * c + b * sn, p.z - a * sn + b * c))
+      }
+      return g
+    }
+    let run: { x: number; z: number }[] = []
+    let lo = Infinity, fit = Infinity, need = -Infinity, t0 = Infinity, t1 = -Infinity
+    const flush = () => {
+      if (run.length) {
+        const a = run[0], b = run[run.length - 1], y0 = lo - 0.15, y1 = Math.min(Math.max(fit, need), lo + cap)
+        shapes.push({ kind: 'box', x: (a.x + b.x) / 2, y: (y0 + y1) / 2, z: (a.z + b.z) / 2, hx: Math.hypot(b.x - a.x, b.z - a.z) / 2 + half, hy: (y1 - y0) / 2, hz, ry: yaw })
+      }
+      run = []
+      lo = fit = t0 = Infinity
+      need = t1 = -Infinity
+    }
+    for (const p of pts) {
+      if (!p || railBlocked(p.x, p.z, half)) {
+        flush()
+        continue
+      }
+      const f = p.y + vis - 0.03, nd = feet(p) + 0.84, t = Math.min(Math.max(f, nd), p.y + cap)
+      if (Math.max(t1, t) - Math.min(t0, t) > split) flush()
+      run.push(p)
+      lo = Math.min(lo, p.y)
+      fit = Math.min(fit, f)
+      need = Math.max(need, nd)
+      t0 = Math.min(t0, t)
+      t1 = Math.max(t1, t)
+    }
+    flush()
+  }
 
   // ---- instanced items
   type PutOpt = { s?: number; sx?: number; sy?: number; sz?: number; rx?: number; rz?: number; y?: number; sink?: number; color?: string; free?: boolean; occ?: number; tilt?: boolean }
@@ -219,6 +267,8 @@ export function buildLayout(): Layout {
     if (o.occ) occupyCircle(u, v, o.occ)
     return true
   }
+  /** the item of a family put last */
+  const lastOf = (f: Fam): Item => items[f]![items[f]!.length - 1]
   /** put only if the spot is free of footprints and lanes */
   const putFree = (f: Fam, u: number, v: number, yaw = 0, r = 0.8, o: PutOpt = {}) => {
     if (hits(u, v, r) || onLane(u, v, r * 0.6)) return false
@@ -249,7 +299,15 @@ export function buildLayout(): Layout {
     const h = HOUSE[f]
     if (h) {
       colBox(u, v, yaw, y, 0, h.walls[1] / 2, 0, h.walls[0], h.walls[1] / 2 + 0.3, h.walls[2])
-      if (f === 'cottage-d') colBox(u, v, yaw, y, -1.15, 1.3, 4.45, 1.6, 1.3, 0.8)
+      if (f === 'cottage-d') {
+        // the open porch: its two posts, the bench, and the deck as a step to stand on
+        for (const lx of [-2.4, 0.1]) {
+          const [pu, pv] = toUV(u, v, yaw, lx, 4.95)
+          colCyl(pu, pv, y, 0.1, 1.25)
+        }
+        colBox(u, v, yaw, y, -1.9, 0.32, 4.5, 0.45, 0.32, 0.18)
+        colBox(u, v, yaw, y, -1.15, -0.165, 4.4, 1.42, 0.435, 0.72)
+      }
       if (f === 'cottage-e') colBox(u, v, yaw, y, 4.0, 1.1, 0, 0.9, 1.1, 1.9)
       for (const c of h.chim) {
         const [x, z] = toWorld(u, v, yaw, c[0], c[2])
@@ -571,17 +629,21 @@ export function buildLayout(): Layout {
     const fv = h.front - 5.8 // fence line (|v|)
     const s = h.side
     const half = (bb.max.x - bb.min.x) / 2 + 0.6
-    // fence segments along u, leaving a gate at the door
+    // fence segments along u, leaving a gate at the door (a collider either side of it)
+    const front: RunPt[] = []
     for (let du = -half + 1; du <= half - 1 + 1e-6; du += 2) {
       const u = h.u + du
-      if (Math.abs(u - doorU) < 1.4) continue
-      put('pickets', u, s * fv, -Math.PI / 2, { free: true, sink: 0.03 })
+      if (Math.abs(u - doorU) < 1.4) {
+        front.push(null)
+        continue
+      }
+      front.push(put('pickets', u, s * fv, -Math.PI / 2, { free: true, sink: 0.03 }) ? lastOf('pickets') : null)
     }
+    runCols(front, -Math.PI / 2, 1, 0.06, 0.96, 1.11, 0.12)
     // the side fences back to the house corners
     for (const e of [-1, 1]) {
       for (let dv = 1; dv <= 5.2; dv += 2) put('pickets', h.u + e * half, s * (fv + dv), 0, { free: true, sink: 0.03, sx: 1 })
     }
-    shapes.push({ kind: 'box', x: -s * fv, y: h.y + 0.5, z: h.u, hx: 0.08, hy: 0.5, hz: half })
     // the garden path from the door to the gate and on to the avenue
     lane([[doorU, s * (h.front - 0.2)], [doorU, s * fv], [doorU + (h.u > doorU ? 0.6 : -0.6), s * 3.2]], 1.4, '#ddd0b5', 0.1, false)
     segs.push({ au: doorU, av: s * h.front, bu: doorU, bv: s * 3.2, hw: 0.8 })
@@ -618,18 +680,22 @@ export function buildLayout(): Layout {
     const bb = famBox(f)
     const fz = bb.max.z + 3.6 // fence line in front
     const half = (bb.max.x - bb.min.x) / 2 + 0.4
+    const front: RunPt[] = []
     for (let lx = -half + 1; lx <= half - 1 + 1e-6; lx += 2) {
-      if (Math.abs(lx - hd.door) < 1.3) continue
+      if (Math.abs(lx - hd.door) < 1.3) {
+        front.push(null)
+        continue
+      }
       const [u, v] = toUV(bh.u, bh.v, yaw, lx, fz)
-      put('pickets', u, v, yaw, { free: true, sink: 0.03 })
+      front.push(put('pickets', u, v, yaw, { free: true, sink: 0.03 }) ? lastOf('pickets') : null)
     }
+    runCols(front, yaw, 1, 0.06, 0.96, 1.11, 0.12)
     for (const e of [-1, 1]) {
       for (let lz = bb.max.z + 0.6; lz < fz; lz += 2) {
         const [u, v] = toUV(bh.u, bh.v, yaw, e * half, lz + 1)
         put('pickets', u, v, yaw + Math.PI / 2, { free: true, sink: 0.03 })
       }
     }
-    colBox(bh.u, bh.v, yaw, y, 0, 0.5, fz, half, 0.5, 0.1)
     const [du0, dv0] = toUV(bh.u, bh.v, yaw, hd.door, bb.max.z - 0.2)
     const [du1, dv1] = toUV(bh.u, bh.v, yaw, hd.door, fz + 7)
     lane([[du0, dv0], [du1, dv1]], 1.5, '#ddd0b6', 0.1, false)
@@ -1145,11 +1211,12 @@ export function buildLayout(): Layout {
       let d = phi - gate
       while (d > Math.PI) d -= Math.PI * 2
       while (d < -Math.PI) d += Math.PI * 2
-      if (Math.abs(d) < 0.12) {
+      const u = Pd.u + Math.cos(phi) * rr, v = Pd.v + Math.sin(phi) * rr
+      // the gate toward the barn, and a gap where the lane from the green comes in
+      if (Math.abs(d) < 0.12 || onLane(u, v, 0.6)) {
         chord()
         continue
       }
-      const u = Pd.u + Math.cos(phi) * rr, v = Pd.v + Math.sin(phi) * rr
       const yaw = Math.PI - phi
       put('split-rails', u, v, yaw, { free: true, sink: 0.02 })
       run.push(i)
@@ -1304,7 +1371,7 @@ export function buildLayout(): Layout {
 
   {
     const or = rng(5151)
-    /** one straight run of field boundary from a to b (sector points), with one collider along it */
+    /** one straight run of field boundary from a to b (sector points), with a collider along each placed stretch */
     const run = (a: V2, b: V2, kind: 'hedge' | 'wall' | 'rail') => {
       const du = b[0] - a[0], dv = b[1] - a[1], len = Math.hypot(du, dv)
       if (len < 1.5) return
@@ -1312,19 +1379,24 @@ export function buildLayout(): Layout {
       const seg = kind === 'rail' ? 3 : 4
       const n = Math.max(1, Math.round(len / seg))
       const yaw = yawDir(du, dv) + Math.PI / 2
-      let placed = 0
+      const pts: RunPt[] = []
       for (let k = 0; k < n; k++) {
         const t = (k + 0.5) / n
         const u = a[0] + du * t, v = a[1] + dv * t
-        if (onLane(u, v, 1.2)) continue
-        if (put(f, u, v, yaw + (kind === 'hedge' ? (or() - 0.5) * 0.06 : 0), { free: true, sx: len / n / seg + 0.04, sink: kind === 'wall' ? 0.12 : 0.06, color: kind === 'hedge' && or() < 0.3 ? '#e4ecdf' : undefined })) placed++
+        if (onLane(u, v, 1.2)) {
+          pts.push(null)
+          continue
+        }
+        pts.push(put(f, u, v, yaw + (kind === 'hedge' ? (or() - 0.5) * 0.06 : 0), { free: true, sx: len / n / seg + 0.04, sink: kind === 'wall' ? 0.12 : 0.06, color: kind === 'hedge' && or() < 0.3 ? '#e4ecdf' : undefined }) ? lastOf(f) : null)
         // now and then a snowy tree grows out of a hedgerow (inside its collider)
         if (kind === 'hedge' && or() < 0.14 && !onLane(u, v, 3)) put(or() < 0.6 ? 'snow-firs' : 'birches', u, v, or() * 6, { free: true, s: 0.55 + or() * 0.25 })
       }
-      if (!placed) return
+      if (!pts.some((p) => p)) return
+      // (drawn tops over the base: hedgerows 1.32 m, the walls' snow 1.08, the rails' top rail 0.9 and posts 1.15)
+      if (kind === 'hedge') runCols(pts, yaw, len / n / 2, 0.55, 1.32, 1.47, 0.3)
+      else if (kind === 'wall') runCols(pts, yaw, len / n / 2, 0.32, 1.08, 1.23, 0.15)
+      else runCols(pts, yaw, len / n / 2, 0.08, 0.9, 1.15, 0.15)
       const mu = (a[0] + b[0]) / 2, mv = (a[1] + b[1]) / 2
-      const hh = kind === 'hedge' ? 0.7 : kind === 'wall' ? 0.6 : 0.62
-      colBox(mu, mv, yaw, gh(mu, mv) - 0.1, 0, hh, 0, len / 2, hh, kind === 'hedge' ? 0.6 : kind === 'wall' ? 0.32 : 0.12)
       occupy(mu, mv, yaw, len / 2, 1.0)
     }
     /** a field boundary from a to b with gates (fractions along it, 4.5 m wide) */
@@ -1866,7 +1938,8 @@ export function buildLayout(): Layout {
   // sector's budget goes (the slalom pennants on the hill and the fliers stay ghosts)
 
   {
-    const CAP = 446
+    // (the budget counts every shape: 446, plus the 79 the gates, porches and field runs above added)
+    const CAP = 525
     const covered = (x: number, z: number, rad: number) => {
       for (const s of shapes) {
         if (s.kind !== 'box') {
