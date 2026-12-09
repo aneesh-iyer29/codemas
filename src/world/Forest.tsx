@@ -1,11 +1,11 @@
 import { sectorOf, sectorOffset } from './sectors/frame'
 import { BIOMES } from './sectors/biomes'
 import { densityAt } from './sectors/biomes/util'
+import { type ColliderDef, FixedColliders } from './sectors/scatter'
 import { useEffect, useMemo } from 'react'
 import { useFrame } from '@react-three/fiber'
 import * as THREE from 'three'
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js'
-import { ConvexHullCollider, CylinderCollider, RigidBody } from '@react-three/rapier'
 import { CLEARING_RADIUS, clockPos, PLAY_RADIUS, POIS, POI_RING, SPAWN } from '../lib/config'
 import { RING_PATH, groundHeight, pathMask, rng } from './shape'
 import { makeSnowyMaterial, roughen } from './materials'
@@ -515,8 +515,6 @@ export function Forest() {
     }),
     [trees, rocks, pines, boulders],
   )
-  // a trunk for every pine a player can reach: the wall stands at r 594
-  const colliders = trees.filter((t) => Math.hypot(t.x, t.z) < PLAY_RADIUS + 36)
   // Rocks from s 0.9 (0.4 m tall and up) collide as the convex hull of the drawn rock (its near level), so the collider
   // neither stands proud of the rock nor leaves it hollow; you walk up any face of 52° or less and over the top.
   // A rock with any point in the rail's keep-out or within 6 m of its centreline (the band of rail/conflicts.ts) gets none.
@@ -536,19 +534,20 @@ export function Forest() {
       return [{ points, position: [r.x, y, r.z] as [number, number, number] }]
     })
   }, [rocks, boulders])
+  // one fixed body: a trunk for every pine a player can reach (the wall stands at r 594), then the rock hulls
+  const colliders = useMemo(
+    () => [
+      ...trees.filter((t) => Math.hypot(t.x, t.z) < PLAY_RADIUS + 36).map((t): ColliderDef => ({ shape: 'cylinder', args: [3, 0.6 * t.s], position: [t.x, groundHeight(t.x, t.z) + 3, t.z] })),
+      ...rockHulls.map((h): ColliderDef => ({ shape: 'convexHull', args: [h.points], position: h.position })),
+    ],
+    [trees, rockHulls],
+  )
 
   return (
     <group name="forest" userData={userData}>
       <CulledInstances name="pines" material={pineMaterial} levels={pines.levels} matrices={pines.matrices} spheres={pines.spheres} colors={pines.colors} index={pines.index} envLod />
       <CulledInstances name="rocks" material={rockMaterial} levels={boulders.levels} matrices={boulders.matrices} spheres={boulders.spheres} envLod />
-      <RigidBody type="fixed" colliders={false}>
-        {colliders.map((t, i) => (
-          <CylinderCollider key={i} args={[3, 0.6 * t.s]} position={[t.x, groundHeight(t.x, t.z) + 3, t.z]} />
-        ))}
-        {rockHulls.map((h, i) => (
-          <ConvexHullCollider key={`r${i}`} args={[h.points]} position={h.position} />
-        ))}
-      </RigidBody>
+      <FixedColliders colliders={colliders} />
     </group>
   )
 }
