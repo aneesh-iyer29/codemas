@@ -142,6 +142,12 @@ export function makeLayout() {
   /** The surface a prop stands on: the ice on the frozen river (the drawn ground plus the ribbon's lift), else the ground. */
   const surface = (x: number, z: number) => (riverAt(x, z) && RQ.d < RQ.w ? Math.max(groundHeight(x, z), meshHeight(x, z) + 0.06) : groundHeight(x, z))
   /**
+   * The ground a prop's height is measured from (does it stand 0.8 m or more over it?): the ice on the frozen river, else
+   * the drawn ground the player walks on (meshHeight, its 4 m grid cuts below the height field on a rise) or the height
+   * field where that is lower.
+   */
+  const floor = (x: number, z: number) => (riverAt(x, z) && RQ.d < RQ.w ? surface(x, z) : Math.min(groundHeight(x, z), meshHeight(x, z)))
+  /**
    * The lowest top a small prop's collider may have: 0.9 m over the highest surface where a player meets a collider
    * reaching `rad` from (x, z) (the controller steps a little over 0.8 m, more up a slope).
    */
@@ -197,7 +203,7 @@ export function makeLayout() {
   /**
    * T Bakery 2: a cookie's boxes, from its item: the disc's centre is 0.9·s up the prop, its radius 1.0·s (inside the 1.05
    * rim) and its faces 0.13·s either side; three bands once it is big enough. A bitten cookie's three bites (cookieShape:
-   * circles of 0.3 at 1.06, 0.24 to 0.96 rad round from its +x) turn with it. Also its drawn top and the ground under it.
+   * circles of 0.3 at 1.06, 0.24 to 0.96 rad round from its +x) turn with it. Also its drawn top and the floor under it.
    */
   const cookieBoxes = (it: Item, s: number, bitten: boolean) => {
     _ce.set(it.rx ?? 0, it.ry ?? 0, it.rz ?? 0)
@@ -216,7 +222,7 @@ export function makeLayout() {
           return [d.x * hx + d.z * hz, d.x * wx + d.y * cp + d.z * wz]
         })
       : []
-    return { boxes: discBoxes(cx, cy, cz, _cn, s, 0.12 * s, gLo, minTop(cx, cz, 0.6 * s), s > 0.9, bites, 0.32 * s), drawn: cy + 1.05 * s * cp, g }
+    return { boxes: discBoxes(cx, cy, cz, _cn, s, 0.12 * s, gLo, minTop(cx, cz, 0.6 * s), s > 0.9, bites, 0.32 * s), drawn: cy + 1.05 * s * cp, g: floor(cx, cz) }
   }
   /**
    * Would a prop `h` tall stand in a sightline? Near the viewer only tall things block (the line to the target's foot
@@ -1334,7 +1340,7 @@ export function makeLayout() {
      * bottom layer, a low step, then the top one, which blocks: a body near step height would let a player step up and
      * over a short post). From `base` up where the sweet narrows to its foot (truffles). Macarons inside the narrow waists
      * where the four are stacked. Canes at the flat sides of their six-sided stick (Q2's 0.075 is its corners) up to the
-     * crook. Only props drawn 0.8 m or more over the ground.
+     * crook. Only props drawn 0.8 m or more over the floor (the drawn ground) at their foot.
      */
     const ROUND: Record<string, { drawn: number; fill: number; steps: readonly (readonly [number, number])[]; body?: number; base?: number }> = {
       cupcakes: { drawn: 2.31, fill: 1.33, steps: [[1.33, 0.58], [1.37, 0.55], [1.53, 0.45], [1.57, 0.4], [1.61, 0.35], [1.65, 0.27], [1.77, 0.19], [1.81, 0.13], [1.85, 0.09], [2.11, 0.07]] },
@@ -1349,7 +1355,7 @@ export function makeLayout() {
     const radiusAt = (steps: readonly (readonly [number, number])[], t: number) => steps.find(([h]) => t <= h + 1e-6)?.[1] ?? 0
     for (const [fam, f] of Object.entries(ROUND))
       for (const it of items[fam] ?? []) {
-        const s = it.s ?? 1, g = surface(it.x, it.z)
+        const s = it.s ?? 1, g = floor(it.x, it.z)
         if (solid.has(it) || it.y + f.drawn * s - g < 0.8) continue
         const foot = radiusAt(f.steps, f.body ?? f.fill)
         if (!room(it.x, it.z, foot * s)) continue
@@ -1377,7 +1383,7 @@ export function makeLayout() {
     }
     for (const it of items.gingers ?? []) {
       if (solid.has(it)) continue
-      const s = it.s ?? 1, g = surface(it.x, it.z)
+      const s = it.s ?? 1, g = floor(it.x, it.z)
       e.set(it.rx ?? 0, it.ry ?? 0, it.rz ?? 0)
       u.set(0, 1, 0).applyEuler(e)
       n.set(0, 0, 1).applyEuler(e)
@@ -1387,9 +1393,9 @@ export function makeLayout() {
     }
     // mint discs on their edge: a box inside the disc (the big ones keep theirs)
     for (const it of items.mintDiscs ?? []) {
-      const s = it.s ?? 1, g = surface(it.x, it.z), cy = it.y + 0.86 * s
-      if (solid.has(it) || cy + s - g < 0.8 || !room(it.x, it.z, s)) continue
-      shapes.push(...discBoxes(it.x, cy, it.z, n.set(Math.sin(it.ry ?? 0), 0, Math.cos(it.ry ?? 0)), 0.95 * s, 0.15 * s, g, minTop(it.x, it.z, 0.6 * s), false))
+      const s = it.s ?? 1, cy = it.y + 0.86 * s
+      if (solid.has(it) || cy + s - floor(it.x, it.z) < 0.8 || !room(it.x, it.z, s)) continue
+      shapes.push(...discBoxes(it.x, cy, it.z, n.set(Math.sin(it.ry ?? 0), 0, Math.cos(it.ry ?? 0)), 0.95 * s, 0.15 * s, surface(it.x, it.z), minTop(it.x, it.z, 0.6 * s), false))
     }
     // cookies: the big ones' other bands; the rest get theirs whole
     for (const [fam, bitten] of [['cookies', false], ['cookieBitten', true]] as const)
