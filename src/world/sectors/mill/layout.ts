@@ -385,7 +385,8 @@ export function buildLayout(): Layout {
       if (k0 === 0 && ext && open(xa, za)) [xa, za, ba] = [xa - ux * ext, za - uz * ext, ba - gr * ext]
       if (k1 === ends.length - 1 && ext && open(xb, zb)) [xb, zb, bb] = [xb + ux * ext, zb + uz * ext, bb + gr * ext]
       const dx = xb - xa, dz = zb - za, len = hypot(dx, dz)
-      if (len > 1 && hypot((xa + xb) / 2, (za + zb) / 2) < 594) {
+      // (a piece reaching past the edge wall keeps its box if it starts inside it)
+      if (len > 1 && min(hypot(xa, za), hypot(xb, zb)) < 594) {
         // local z runs up the slope; the centre sits (H − 0.2) / 2 up the box's own tilted y from its base line
         const th = atan2(bb - ba, len), mid = (H - 0.2) / 2
         const box = {
