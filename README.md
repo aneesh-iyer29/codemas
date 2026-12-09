@@ -72,6 +72,11 @@ painted on canvases at startup (`src/world/textures.ts`), and all sound is synth
 3. Authentication → URL configuration: site URL `https://codemas.aneeshiyer.com`; also allow `http://localhost:5199`.
 4. Copy the project URL and anon key into `.env.local` (see `.env.example`) and into Vercel's environment variables.
 
+A rehearsal site can run the whole calendar early: set `VITE_SCHEDULE_SHIFT_DAYS` (the beta uses `-8`) on that site's
+Vercel project only, and move its test database's `questions.release_at` by the same number of days. The client's
+countdowns follow the variable; every server gate follows `release_at`, so the two must agree. Never set it on the
+public site or copy a shifted `release_at` into the production project.
+
 ### How a day plays
 
 1. At noon ET the day's present under the tree opens. It holds only a **clue**.
