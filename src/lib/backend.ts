@@ -14,10 +14,15 @@ const SUPABASE_URL = import.meta.env.VITE_SUPABASE_URL as string | undefined
 const SUPABASE_ANON_KEY = import.meta.env.VITE_SUPABASE_ANON_KEY as string | undefined
 const query = typeof location !== 'undefined' ? new URLSearchParams(location.search) : null
 /**
- * Demo content (fake players, names, seeds and board rows): dev builds, or `?demo=1` in any build. In dev, `?demo=0`
- * previews production's local mode (add `&bots=0` for the presence bots).
+ * A demo build: `VITE_DEMO=1`, set on the public site's Vercel project until sign-in opens (delete it at go-live). It
+ * behaves like dev for demo content and pins the clock to Day 3, so visitors find Days 1 to 3 open.
  */
-const DEMO = import.meta.env.DEV ? query?.get('demo') !== '0' : query?.get('demo') === '1'
+const DEMO_BUILD = import.meta.env.VITE_DEMO === '1'
+/**
+ * Demo content (fake players, names, seeds and board rows): dev and demo builds, or `?demo=1` in any build. In dev,
+ * `?demo=0` previews production's local mode (add `&bots=0` for the presence bots).
+ */
+const DEMO = import.meta.env.DEV || DEMO_BUILD ? query?.get('demo') !== '0' : query?.get('demo') === '1'
 
 /** Every solve earns the base; solving early adds a bonus that starts at BONUS_POINTS and drops 1 point a minute. */
 export const BASE_POINTS = 1000
@@ -653,7 +658,8 @@ function supabaseBackend(sb: SupabaseClient): Backend {
 // Local demo: no server needed. Progress lives in localStorage, and other browser tabs show up as other
 // players (BroadcastChannel), so the whole world can be tried before Supabase is set up.
 // Dev builds pretend it's another day with ?asof=2026-12-18T18:00:00Z (the demo defaults to Day 3, Dec 16 1pm ET;
-// ?demo=0 keeps the real date); production builds keep the real clock.
+// ?demo=0 keeps the real date); demo builds (VITE_DEMO=1) pin Day 3 too, and other production builds keep the real
+// clock.
 // Each tab is one player, captured at boot: ?as=name (kept in sessionStorage, so a reload stays that player), else this
 // tab's player from before a reload, else the last player signed in on this device.
 // ---------------------------------------------------------------------------------------------------------
@@ -682,12 +688,11 @@ const DEMO_QUESTIONS: Record<number, { title: string; clue: string; hide: HideSp
 }
 
 function localBackend(): Backend {
-  // dev builds only: ?asof pins the clock, else the demo pins Day 3; ?demo=0 keeps the real date, as production does
-  if (import.meta.env.DEV) {
-    const asof = query?.get('asof')
-    if (asof) setNow(new Date(asof))
-    else if (DEMO) setNow(new Date('2026-12-16T18:00:00Z'))
-  }
+  // dev builds: ?asof pins the clock. Dev and demo builds pin Day 3 for the demo; ?demo=0 keeps the real date, as
+  // production does
+  const asof = import.meta.env.DEV ? query?.get('asof') : null
+  if (asof) setNow(new Date(asof))
+  else if (DEMO && (import.meta.env.DEV || DEMO_BUILD)) setNow(new Date('2026-12-16T18:00:00Z'))
 
   const read = <T,>(k: string, d: T): T => kv.read<T>(k, d)
   const write = (k: string, v: unknown) => kv.write(k, v)
@@ -961,7 +966,7 @@ export const backend: Backend = client ? supabaseBackend(client) : localBackend(
 // ---------------------------------------------------------------------------------------------------------
 export interface Kernel {
   mode: 'supabase' | 'local'
-  /** Dev builds or `?demo=1`: fake players, names, seeds and board rows. Production's local mode invents nobody. */
+  /** Dev and demo builds, or `?demo=1`: fake players, names, seeds and board rows. Production's local mode invents nobody. */
   demo: boolean
   /** The Supabase client (null in local mode), for `postgres_changes` and storage. Prefer `rpc` for calls. */
   sb: SupabaseClient | null
