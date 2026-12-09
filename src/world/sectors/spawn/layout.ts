@@ -9,7 +9,7 @@
  * already placed, and the lanes. Rejected placements are counted in `rejects` (for the dev harness).
  */
 import * as THREE from 'three'
-import { railBlocked } from '../../rail/route'
+import { railBlocked, trackCoords } from '../../rail/route'
 import { groundHeight, rng } from '../../shape'
 import type { Item, Shape } from '../scatter'
 import {
@@ -185,12 +185,24 @@ export function buildLayout(): Layout {
   }
   const colCyl = (u: number, v: number, y0: number, r: number, hh: number) => shapes.push({ kind: 'cyl', x: -v, y: y0 + hh, z: u, r, hh })
   /**
+   * Whether the rail's conflict check (`__codemas.rail.conflicts(6)`) would flag a shape reaching `ext` m round world
+   * (x, z): within 6 m of the line, or in its keep-out. New colliders stay out of both.
+   */
+  const tc = { s: 0, d: 0 }
+  const nearRail = (x: number, z: number, ext: number) => {
+    const r = Math.hypot(x, z)
+    if (r + ext < 170 || r - ext > 340) return false
+    trackCoords(x, z, tc)
+    return Math.abs(tc.d) - ext < 6 || railBlocked(x, z, ext)
+  }
+  /**
    * One box per unbroken stretch of a straight fence or hedge run. `pts` are the pieces in order along the run (their
    * world centres and base heights; null where the run breaks: a gate, a lane, a piece not placed), each reaching
    * `half` m either side of its centre along `yaw` (its local x) and drawn `vis` m over its base. The box's top sits
    * just under the lowest piece's drawn top, or higher where the ground beside the run rises, so that it stands 0.84 m
    * over a player's feet on either side (the walker steps up 0.7), but never more than `cap` m over a piece's base; a
-   * stretch ends where its pieces' tops would differ by more than `split`. Pieces in the rail corridor get none.
+   * stretch ends where its pieces' tops would differ by more than `split`. Pieces the rail's conflict check would flag
+   * get none, and a stretch it would flag as one long box gets a box per piece.
    */
   type RunPt = { x: number; y: number; z: number } | null
   const runCols = (pts: RunPt[], yaw: number, half: number, hz: number, vis: number, cap: number, split: number) => {
@@ -209,14 +221,17 @@ export function buildLayout(): Layout {
     const flush = () => {
       if (run.length) {
         const a = run[0], b = run[run.length - 1], y0 = lo - 0.15, y1 = Math.min(Math.max(fit, need), lo + cap)
-        shapes.push({ kind: 'box', x: (a.x + b.x) / 2, y: (y0 + y1) / 2, z: (a.z + b.z) / 2, hx: Math.hypot(b.x - a.x, b.z - a.z) / 2 + half, hy: (y1 - y0) / 2, hz, ry: yaw })
+        const x = (a.x + b.x) / 2, z = (a.z + b.z) / 2, hx = Math.hypot(b.x - a.x, b.z - a.z) / 2 + half
+        if (run.length > 1 && nearRail(x, z, Math.hypot(hx, hz))) {
+          for (const p of run) shapes.push({ kind: 'box', x: p.x, y: (y0 + y1) / 2, z: p.z, hx: half, hy: (y1 - y0) / 2, hz, ry: yaw })
+        } else shapes.push({ kind: 'box', x, y: (y0 + y1) / 2, z, hx, hy: (y1 - y0) / 2, hz, ry: yaw })
       }
       run = []
       lo = fit = t0 = Infinity
       need = t1 = -Infinity
     }
     for (const p of pts) {
-      if (!p || railBlocked(p.x, p.z, half)) {
+      if (!p || nearRail(p.x, p.z, Math.hypot(half, hz))) {
         flush()
         continue
       }
@@ -551,8 +566,10 @@ export function buildLayout(): Layout {
     for (let u = 105; u <= 286; u += 4) if (!nearCross(u, 1.1)) put('ground-lights', u, side * 3.4, 0, { free: true, sink: 0.02 })
     // candy-cane bollards with their hooks toward the path
     for (let u = 108 + (side > 0 ? 0 : 4); u <= 284; u += 8) if (!nearCross(u, 1.5)) put('candy-canes', u, side * 4.4, side > 0 ? 0 : Math.PI, { free: true, sink: 0.02 })
-    // low holly hedges lining it
-    for (let u = 113; u <= 283; u += 2.1) if (!nearCross(u, 2.6)) put('hedges', u, side * 6.3, -Math.PI / 2, { free: true, sink: 0.04 })
+    // low holly hedges lining it (a collider per stretch between the crossings)
+    const hedge: RunPt[] = []
+    for (let u = 113; u <= 283; u += 2.1) hedge.push(!nearCross(u, 2.6) && put('hedges', u, side * 6.3, -Math.PI / 2, { free: true, sink: 0.04 }) ? lastOf('hedges') : null)
+    runCols(hedge, -Math.PI / 2, 1, 0.32, 0.83, 1.13, 0.15)
     // snow lanterns just outside the hedges
     for (let u = 112 + (side > 0 ? 0 : 5); u <= 285; u += 10) if (!nearCross(u, 3)) put('snow-lanterns', u, side * 7.7, R() * 6, { free: true })
   }
@@ -642,7 +659,9 @@ export function buildLayout(): Layout {
     runCols(front, -Math.PI / 2, 1, 0.06, 0.96, 1.11, 0.12)
     // the side fences back to the house corners
     for (const e of [-1, 1]) {
-      for (let dv = 1; dv <= 5.2; dv += 2) put('pickets', h.u + e * half, s * (fv + dv), 0, { free: true, sink: 0.03, sx: 1 })
+      const sides: RunPt[] = []
+      for (let dv = 1; dv <= 5.2; dv += 2) sides.push(put('pickets', h.u + e * half, s * (fv + dv), 0, { free: true, sink: 0.03, sx: 1 }) ? lastOf('pickets') : null)
+      runCols(sides, 0, 1, 0.06, 0.96, 1.11, 0.12)
     }
     // the garden path from the door to the gate and on to the avenue
     lane([[doorU, s * (h.front - 0.2)], [doorU, s * fv], [doorU + (h.u > doorU ? 0.6 : -0.6), s * 3.2]], 1.4, '#ddd0b5', 0.1, false)
@@ -663,7 +682,10 @@ export function buildLayout(): Layout {
     const h = rowHouses.find((r) => r.side < 0 && Math.abs(r.u - 163) < 1)
     if (h) {
       const fv = h.front - 5.8
-      put('pickets', h.u + 3.2, -(fv - 0.4), -Math.PI / 2 + 0.25, { free: true, rx: 0.42, sink: 0.05 })
+      if (put('pickets', h.u + 3.2, -(fv - 0.4), -Math.PI / 2 + 0.25, { free: true, rx: 0.42, sink: 0.05 })) {
+        // (it leans 0.42 rad over toward its local +z: 0.88 m tall, its top 0.4 m out)
+        colBox(h.u + 3.2, -(fv - 0.4), -Math.PI / 2 + 0.25, lastOf('pickets').y, 0, 0.425, 0.19, 1.0, 0.425, 0.21)
+      }
       put('sleds', h.u + 3.0, -(fv - 1.3), yawDir(0, 1) + 0.4, { free: true, rx: -0.55, y: gh(h.u + 3, -(fv - 1.3)) + 0.12 })
       put('snowballs', h.u + 5.0, -(fv - 2.4), 0, { free: true })
     }
@@ -691,10 +713,12 @@ export function buildLayout(): Layout {
     }
     runCols(front, yaw, 1, 0.06, 0.96, 1.11, 0.12)
     for (const e of [-1, 1]) {
+      const sides: RunPt[] = []
       for (let lz = bb.max.z + 0.6; lz < fz; lz += 2) {
         const [u, v] = toUV(bh.u, bh.v, yaw, e * half, lz + 1)
-        put('pickets', u, v, yaw + Math.PI / 2, { free: true, sink: 0.03 })
+        sides.push(put('pickets', u, v, yaw + Math.PI / 2, { free: true, sink: 0.03 }) ? lastOf('pickets') : null)
       }
+      runCols(sides, yaw + Math.PI / 2, 1, 0.06, 0.96, 1.11, 0.12)
     }
     const [du0, dv0] = toUV(bh.u, bh.v, yaw, hd.door, bb.max.z - 0.2)
     const [du1, dv1] = toUV(bh.u, bh.v, yaw, hd.door, fz + 7)
@@ -773,8 +797,8 @@ export function buildLayout(): Layout {
       }
       case 'square': {
         for (const e of [-1, 1]) {
-          put('hedges', ...o(e * 3.1, 0), 0, { free: true, sx: 2.6, sink: 0.04 })
-          put('hedges', ...o(0, e * 3.1), -Math.PI / 2, { free: true, sx: 2.6, sink: 0.04 })
+          if (put('hedges', ...o(e * 3.1, 0), 0, { free: true, sx: 2.6, sink: 0.04 })) runCols([lastOf('hedges')], 0, 2.6, 0.32, 0.83, 1.13, 0.15)
+          if (put('hedges', ...o(0, e * 3.1), -Math.PI / 2, { free: true, sx: 2.6, sink: 0.04 })) runCols([lastOf('hedges')], -Math.PI / 2, 2.6, 0.32, 0.83, 1.13, 0.15)
         }
         put(r() < 0.5 ? 'wreath-beds' : 'giant-gifts', u, v, face, { free: true, s: 0.75, sink: 0 })
         for (const [du, dv] of [[3.2, 3.2], [-3.2, 3.2], [3.2, -3.2], [-3.2, -3.2]]) put('snow-lanterns', ...o(du, dv), 0, { free: true, s: 0.8 })
@@ -839,11 +863,12 @@ export function buildLayout(): Layout {
   {
     ice.push({ x: -rink.v, z: rink.u, r: rink.r, color: '#bcdcf2', lift: 0.05, flatY: rinkY, wobble: 0.05 })
     const ru = (t: number, d: number): V2 => [rink.u + Math.cos(t) * d, rink.v + Math.sin(t) * d]
-    // candy-striped boards (red and white pickets) round the ice, open to the avenue and to the plaza side
+    // candy-striped boards (red and white pickets) round the ice, open to the avenue and to the plaza side (a collider
+    // each: on this tight ring a chord of three would stand 0.6 m off the boards)
     for (let i = 0; i < 24; i++) {
       if (i === 0 || i === 12) continue
       const t = (i / 24) * Math.PI * 2
-      put('pickets', ...ru(t, rink.r + 0.7), Math.PI - t, { free: true, sink: 0.04, color: i % 2 ? '#c8383c' : undefined })
+      if (put('pickets', ...ru(t, rink.r + 0.7), Math.PI - t, { free: true, sink: 0.04, color: i % 2 ? '#c8383c' : undefined })) runCols([lastOf('pickets')], Math.PI - t, 1, 0.06, 0.96, 1.11, 0.12)
     }
     for (const t of [-0.16, 0.16, Math.PI - 0.16, Math.PI + 0.16]) put('candy-canes', ...ru(t, rink.r + 0.75), t, { free: true, s: 1.05 })
     for (let i = 0; i < 14; i++) {
@@ -885,11 +910,14 @@ export function buildLayout(): Layout {
     for (const [a0, b0, a1, b1] of walls) {
       const len = Math.hypot(a1 - a0, b1 - b0)
       const n = Math.max(1, Math.round(len / 2))
+      const yaw = a0 === a1 ? 0 : -Math.PI / 2
+      const wall: RunPt[] = []
       for (let i = 0; i < n; i++) {
         const t = (i + 0.5) / n
         const du = a0 + (a1 - a0) * t, dv = b0 + (b1 - b0) * t
-        put('hedges', mu + du, mv + dv, a0 === a1 ? 0 : -Math.PI / 2, { free: true, sx: len / n / 2 + 0.05, sink: 0.04 })
+        wall.push(put('hedges', mu + du, mv + dv, yaw, { free: true, sx: len / n / 2 + 0.05, sink: 0.04 }) ? lastOf('hedges') : null)
       }
+      runCols(wall, yaw, len / n / 2 + 0.05, 0.32, 0.83, 1.13, 0.15)
     }
     put('giant-gifts', mu + 1.2, mv + 1.1, 0.5, { free: true, s: 0.55 })
     for (const [du, dv] of [[-7, 7], [7, 7], [-7, -7], [7, -7]]) put('snow-lanterns', mu + du, mv + dv, 0, { free: true })
@@ -957,10 +985,12 @@ export function buildLayout(): Layout {
         const n = Math.max(1, Math.ceil((c1 - c0) / 3.4))
         const piece = (c1 - c0) / n
         if (piece < 0.6) continue
+        const stretch: RunPt[] = []
         for (let i = 0; i < n; i++) {
           const t = (c0 + piece * (i + 0.5)) / len
-          put('hedges', a[0] + du * t, a[1] + dv * t, yaw, { free: true, sx: piece / 2.1, sink: 0.04 })
+          stretch.push(put('hedges', a[0] + du * t, a[1] + dv * t, yaw, { free: true, sx: piece / 2.1, sink: 0.04 }) ? lastOf('hedges') : null)
         }
+        runCols(stretch, yaw, piece / 2.1, 0.32, 0.83, 1.13, 0.15)
       }
     }
     const BED: [Fam, number][] = [['red-bushes', 1], ['holly-bushes', 0.9], ['gift-piles', 0.85], ['gumdrops', 1.0], ['snowballs', 1], ['wreath-beds', 0.5], ['red-bushes', 1.1]]
@@ -1060,9 +1090,9 @@ export function buildLayout(): Layout {
     const u = PLAZA.u + Math.cos(t) * r0, v = Math.sin(t) * r0
     if (Math.abs(v) < 6 && u < PLAZA.u) continue // the avenue meets the gate here
     if (u < 336) {
-      // low: hedge arcs with lanterns
+      // low: hedge arcs with lanterns (a collider each: a chord of three would stand 0.85 m off the arc)
       if (i % 4 === 2) put('snow-lanterns', u, v, 0, { free: true })
-      else if (!onLane(u, v, 0.8)) put('hedges', u, v, Math.PI - t, { free: true, sx: 2.7, sink: 0.04 })
+      else if (!onLane(u, v, 0.8) && put('hedges', u, v, Math.PI - t, { free: true, sx: 2.7, sink: 0.04 })) runCols([lastOf('hedges')], Math.PI - t, 2.7, 0.32, 0.83, 1.13, 0.15)
     } else if (i % 2 === 0) {
       const lu = PLAZA.u + Math.cos(t) * 45, lv = Math.sin(t) * 45
       if (!hits(lu, lv, 0.6) && put('lamp-posts', lu, lv, yawTo(lu, lv, PLAZA.u, 0), { occ: 0.6 })) colCyl(lu, lv, gh(lu, lv), 0.22, 2.2)
@@ -1938,8 +1968,9 @@ export function buildLayout(): Layout {
   // sector's budget goes (the slalom pennants on the hill and the fliers stay ghosts)
 
   {
-    // (the budget counts every shape: 446, plus the 79 the gates, porches and field runs above added)
-    const CAP = 525
+    // (the budget counts every shape: 446, plus the 79 the gates, porches and field runs and the 277 the hedges and
+    // picket fences above added)
+    const CAP = 802
     const covered = (x: number, z: number, rad: number) => {
       for (const s of shapes) {
         if (s.kind !== 'box') {
