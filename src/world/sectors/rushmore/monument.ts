@@ -181,9 +181,9 @@ export const shelfGeometries = () => (_shelfGeos ??= { pine: P.ponderosa(777).pr
  * the fan, each on whole cells of the grid with its top 5 cm under the lowest vertex it covers (the top is flat
  * between vertices, so no box is ever above it) and close enough under it that no hollow a player fits in opens
  * beneath. Behind the crest a filler closes the gap between the fan and the cliff up to the crest: without it a
- * player walking up the fan dropped into that gap and couldn't jump out.
+ * player walking up the fan dropped into that gap and couldn't jump out. Returns the drawn top, as a function of x, z.
  */
-function fanColliders(fan: THREE.BufferGeometry, cols: MCol[]) {
+function fanColliders(fan: THREE.BufferGeometry, cols: MCol[]): (x: number, z: number) => number {
   const top = fan.groups.find((g) => g.materialIndex === 2)! // BoxGeometry's +y face
   const index = fan.index!.array, fp = fan.attributes.position
   const verts: number[] = [], tris: number[] = [], at = new Map<number, number>()
@@ -232,6 +232,14 @@ function fanColliders(fan: THREE.BufferGeometry, cols: MCol[]) {
   for (const [j0, j1] of [[0, 1], [1, 2], [2, 3], [3, 4], [4, 6]]) boxes(j0, j1, gz(j0), gz(j1), (_lo, hi) => hi >= 1.9)
   // the filler behind the crest, back into the cliff's collider, wherever the crest is more than a step up from the ground
   boxes(0, 0, -1.6, gz(0), (lo) => lo >= 1.2)
+  // the drawn top at (x, z) (held to the fan's edges), on the face's two triangles per cell (split from (i, j + 1) to (i + 1, j))
+  return (x, z) => {
+    const fi = Math.min(24.999, Math.max(0, (x + 26) / 2)), fj = Math.min(8.999, Math.max(0, ((z - 0.2) * 9) / 12))
+    const i = Math.floor(fi), j = Math.floor(fj), u = fi - i, v = fj - j
+    return u + v <= 1
+      ? H[j][i] + u * (H[j][i + 1] - H[j][i]) + v * (H[j + 1][i] - H[j][i])
+      : H[j + 1][i + 1] + (1 - u) * (H[j + 1][i] - H[j + 1][i + 1]) + (1 - v) * (H[j][i + 1] - H[j + 1][i + 1])
+  }
 }
 
 /**
@@ -392,7 +400,7 @@ export function buildMonument(f: Frame): Monument {
     fan.computeVertexNormals()
   }
   a.add(fan, graniteFn(9, 0.25), { pos: [-1, 0, 6.2] })
-  fanColliders(fan, cols)
+  const fanTopAt = fanColliders(fan, cols)
   const fanTop = (x: number, z: number) => {
     const t = (z - 0.2) / 12
     if (t < 0 || t > 1) return 0.5
@@ -408,8 +416,23 @@ export function buildMonument(f: Frame): Monument {
     const onFan = Math.abs(x + 1) < 23 && z > 0.6
     const s = (onFan ? 0.35 : 0.45) + Math.pow(R(), 2.2) * (onFan ? 1.1 : 2.1)
     const y = (onFan ? fanTop(x, z) : gy(x, z)) - s * 0.3
-    a.add(rockGeo(1 + (i % 9), 1), rockCol, { pos: [x, y, z], rot: [R() * 0.6, R() * 6.3, R() * 0.6], scale: [s * (0.9 + R() * 0.5), s * (0.6 + R() * 0.3), s * (0.9 + R() * 0.4)] })
+    const rot: [number, number, number] = [R() * 0.6, R() * 6.3, R() * 0.6]
+    const scale: [number, number, number] = [s * (0.9 + R() * 0.5), s * (0.6 + R() * 0.3), s * (0.9 + R() * 0.4)]
+    const rock = rockGeo(1 + (i % 9), 1)
+    a.add(rock, rockCol, { pos: [x, y, z], rot, scale })
     if (s > 1.45 && !onFan) cols.push({ kind: 'cyl', x, y: y + s * 0.4, z, r: s * 0.85, hh: s * 0.55 })
+    // one on the fan whose drawn top stands 0.8 m or more over the fan is solid: its own drawn triangles collide
+    if (onFan) {
+      const m = new THREE.Matrix4().compose(new THREE.Vector3(x, y, z), new THREE.Quaternion().setFromEuler(new THREE.Euler(...rot, 'YXZ')), new THREE.Vector3(...scale))
+      const p = rock.attributes.position, v = new THREE.Vector3(), vertices = new Float32Array(p.count * 3)
+      let over = -Infinity
+      for (let k = 0; k < p.count; k++) {
+        v.fromBufferAttribute(p, k).applyMatrix4(m)
+        vertices.set([v.x, v.y, v.z], k * 3)
+        over = Math.max(over, v.y - fanTopAt(v.x, v.z))
+      }
+      if (over >= 0.8) cols.push({ kind: 'mesh', vertices, indices: Uint32Array.from({ length: p.count }, (_, k) => k), flags: TRIMESH_FIX_INTERNAL_EDGES })
+    }
   }
   // the east-end boulder (a hiding spot sits beside it)
   {
