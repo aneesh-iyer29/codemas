@@ -15,11 +15,13 @@
  * (pink sugar crystals toward the highlands, ice crystals toward the frost kingdom).
  *
  * Colliders: anything taller than ~1.2 m within reach gets one, inside the sector's budget. A prop that can't have
- * one (budget, too close to the path or the wedge's edge) is placed smaller instead, or not at all. Tall things
- * stay out of the two sightlines (clearing → giant cupcake, behind the bakery → the falls).
+ * one (budget, too close to the path or the wedge's edge) is placed smaller instead, or not at all. After the placing,
+ * the sweets drawn 0.8 m or more over the ground get theirs too, fitted inside them and outside the budget (so no prop
+ * changes size). Tall things stay out of the two sightlines (clearing → giant cupcake, behind the bakery → the falls).
  */
 import * as THREE from 'three'
 import { groundHeight, rng } from '../../shape'
+import { railBlocked } from '../../rail/route'
 import { blocked, polar, sectorAngle, SECTOR_INNER, SECTOR_OUTER, sectorOffset } from '../frame'
 import { scatterDisc, scatterWedge, yawToward, yawToTree, type Item, type Shape } from '../scatter'
 import {
@@ -38,6 +40,8 @@ const P = (r: number, offDeg: number) => polar(HOUR, r, offDeg * DEG)
 const BUDGET = 424
 /** The giant cupcake's scale (its prop is ~25 m tall at 1). */
 export const CUPCAKE_SCALE = 1.2
+/** The cookie with a bite's scale (BakerySector draws `bigCookie` at it). */
+const BIG_COOKIE_S = 2.1
 
 // ---- palettes -------------------------------------------------------------------------------------------------------
 export const PAL = {
@@ -135,6 +139,79 @@ export function makeLayout() {
   }
   const cyl = (x: number, y: number, z: number, r: number, h: number) => shapes.push({ kind: 'cyl', x, y: y + h / 2, z, r, hh: h / 2 })
   const boxC = (x: number, y: number, z: number, hx: number, hy: number, hz: number, ry = 0) => shapes.push({ kind: 'box', x, y: y + hy, z, hx, hy, hz, ry })
+  /** The surface a prop stands on: the ice on the frozen river (the drawn ground plus the ribbon's lift), else the ground. */
+  const surface = (x: number, z: number) => (riverAt(x, z) && RQ.d < RQ.w ? Math.max(groundHeight(x, z), meshHeight(x, z) + 0.06) : groundHeight(x, z))
+  /**
+   * The lowest top a small prop's collider may have: 0.9 m over the highest surface where a player meets a collider
+   * reaching `rad` from (x, z) (the controller steps a little over 0.8 m, more up a slope).
+   */
+  const minTop = (x: number, z: number, rad: number) => {
+    let y = surface(x, z)
+    for (let k = 0; k < 8; k++) y = Math.max(y, surface(x + Math.cos((k * Math.PI) / 4) * (rad + 0.4), z + Math.sin((k * Math.PI) / 4) * (rad + 0.4)))
+    return y + 0.9
+  }
+  /** Props the placers gave a collider (inside the budget); the rest of their families get theirs at the end (T Bakery 1). */
+  const solid = new Set<Item>()
+  /** Shapes made along the way that go in after the budget-bound placing (so no prop changes size). */
+  const late: Shape[] = []
+  /**
+   * Upright boxes inside a disc standing on its edge (cookies, mint discs): centre (cx, cy, cz), facing n (a unit vector;
+   * the disc may lean), radius R, half-thickness T. Bands up the disc from just under the lowest ground beside it (gLo) to
+   * at least `top` where the disc allows; split at ±0.4·R (`bands`) so the middle one takes most of the disc's width. Each
+   * is as wide as the disc at its narrower end, shifted along the lean to follow the disc and thinner the more it leans
+   * (so its ends stay inside the faces), and kept out of any `bites` (in-plane centres across and up from the disc's
+   * centre, radius rb).
+   */
+  const discBoxes = (cx: number, cy: number, cz: number, n: THREE.Vector3, R: number, T: number, gLo: number, top: number, bands: boolean, bites: readonly (readonly [number, number])[] = [], rb = 0): Shape[] => {
+    const yaw = Math.atan2(n.x, n.z), sp = -n.y, cp = Math.max(0.2, Math.hypot(n.x, n.z)), ux = Math.sin(yaw), uz = Math.cos(yaw)
+    const chord = (b: number) => Math.sqrt(Math.max(0, R * R - b * b))
+    // in-plane heights (up the disc from its centre) of the bottom (just under the ground) and the top
+    const b0 = Math.max(-0.92 * R, (gLo - 0.1 - cy) / cp), b1 = Math.min(0.92 * R, Math.max(0.65 * R, (top - cy) / cp))
+    const cuts = [b0, ...(bands ? [-0.4 * R, 0.4 * R].filter((b) => b > b0 + 0.15 * R && b < b1 - 0.15 * R) : []), b1]
+    const out: Shape[] = []
+    for (let i = 0; i + 1 < cuts.length; i++) {
+      let lo = cuts[i], hi = cuts[i + 1]
+      // a bite across the middle cuts the band short; one to the side narrows it
+      for (const [bu, bb] of bites) if (Math.abs(bu) < rb) bb > (lo + hi) / 2 ? (hi = Math.min(hi, bb - rb)) : (lo = Math.max(lo, bb + rb))
+      if (hi - lo < 0.1 * R) continue
+      let hx = Math.min(chord(lo), chord(hi))
+      for (const [bu, bb] of bites) {
+        const dy = bb < lo ? lo - bb : bb > hi ? bb - hi : 0
+        if (dy < rb && Math.abs(bu) >= rb) hx = Math.min(hx, Math.abs(bu) - Math.sqrt(rb * rb - dy * dy))
+      }
+      if (hx < 0.1 * R) continue
+      const yl = cy + lo * cp, yh = cy + hi * cp, off = ((lo + hi) / 2) * sp, hy = (yh - yl) / 2
+      out.push({ kind: 'box', x: cx + ux * off, y: (yl + yh) / 2, z: cz + uz * off, hx, hy, hz: Math.max(0.3 * T, (T - hy * Math.abs(sp)) / cp), ry: yaw })
+    }
+    // never none (a placer counts on one): the middle of the disc, clear of any bite
+    if (!out.length) out.push({ kind: 'box', x: cx, y: cy, z: cz, hx: 0.45 * R, hy: 0.3 * R * cp, hz: Math.max(0.3 * T, (T - 0.3 * R * Math.abs(sp)) / cp), ry: yaw })
+    return out
+  }
+  const _ce = new THREE.Euler(), _cv = new THREE.Vector3(), _cn = new THREE.Vector3(), _cb = new THREE.Vector3()
+  /**
+   * T Bakery 2: a cookie's boxes, from its item: the disc's centre is 0.9·s up the prop, its radius 1.0·s (inside the 1.05
+   * rim) and its faces 0.13·s either side; three bands once it is big enough. A bitten cookie's three bites (cookieShape:
+   * circles of 0.3 at 1.06, 0.24 to 0.96 rad round from its +x) turn with it. Also its drawn top and the ground under it.
+   */
+  const cookieBoxes = (it: Item, s: number, bitten: boolean) => {
+    _ce.set(it.rx ?? 0, it.ry ?? 0, it.rz ?? 0)
+    const c = _cv.set(0, 0.9 * s, 0).applyEuler(_ce)
+    const cx = it.x + c.x, cy = it.y + c.y, cz = it.z + c.z, g = surface(cx, cz)
+    _cn.set(0, 0, 1).applyEuler(_ce)
+    // across the disc (horizontal) and up it, as discBoxes measures them
+    const yaw = Math.atan2(_cn.x, _cn.z), sp = -_cn.y, cp = Math.hypot(_cn.x, _cn.z)
+    const hx = Math.cos(yaw), hz = -Math.sin(yaw), wx = sp * Math.sin(yaw), wz = sp * Math.cos(yaw)
+    // the lowest ground beside it: its foot runs downhill on a slope
+    let gLo = g
+    for (const k of [-0.8, 0.8]) gLo = Math.min(gLo, surface(cx + hx * k * s, cz + hz * k * s))
+    const bites = bitten
+      ? [0.24, 0.6, 0.96].map((a): [number, number] => {
+          const d = _cb.set(Math.cos(a) * 1.06 * s, Math.sin(a) * 1.06 * s, 0).applyEuler(_ce)
+          return [d.x * hx + d.z * hz, d.x * wx + d.y * cp + d.z * wz]
+        })
+      : []
+    return { boxes: discBoxes(cx, cy, cz, _cn, s, 0.12 * s, gLo, minTop(cx, cz, 0.6 * s), s > 0.9, bites, 0.32 * s), drawn: cy + 1.05 * s * cp, g }
+  }
   /**
    * Would a prop `h` tall stand in a sightline? Near the viewer only tall things block (the line to the target's foot
    * climbs as it goes: ~3.5 m above the ground at the start, ~12 m at the end).
@@ -164,63 +241,100 @@ export function makeLayout() {
     const s = fit(x, z, s0, 0.53, 0.82, 2.31, 0.5)
     const it = placed(x, z, s, ry, color, 0.04, 0.7)
     add('cupcakes', it)
-    if (s > 0.53) cyl(x, it.y, z, 0.8 * s, 1.9 * s)
+    if (s > 0.53) {
+      solid.add(it)
+      cyl(x, it.y, z, 0.8 * s, 1.9 * s)
+    }
   }
   const macaronAt = (x: number, z: number, s0: number, ry: number, color: string) => {
     const s = fit(x, z, s0, 0.67, 0.48, 1.8, 0.65)
     const it = placed(x, z, s, ry, color, 0.02, 0.45)
     add('macarons', it)
-    if (s > 0.67) cyl(x, it.y, z, 0.48 * s, 1.8 * s)
+    if (s > 0.67) {
+      solid.add(it)
+      cyl(x, it.y, z, 0.48 * s, 1.8 * s)
+    }
   }
   const mintAt = (x: number, z: number, s0: number, ry: number, color: string) => {
     const s = fit(x, z, s0, 1.05, 0.92, 1.0, 1.05)
     const it = placed(x, z, s, ry, color, 0.09, 0.9)
     add('mints', it)
-    if (s > 1.05) cyl(x, it.y, z, 0.92 * s, 0.85 * s)
+    if (s > 1.05) {
+      solid.add(it)
+      cyl(x, it.y, z, 0.92 * s, 0.85 * s)
+    }
   }
   const mintDiscAt = (x: number, z: number, s0: number, ry: number, color: string) => {
     const s = fit(x, z, s0, 0.69, 0.95, 1.86, 0.66)
     const it = placed(x, z, s, ry, color, 0.13, 0.35)
     add('mintDiscs', it)
-    if (s > 0.69) boxC(x, it.y, z, 0.95 * s, 0.85 * s, 0.2 * s, ry)
+    if (s > 0.69) {
+      solid.add(it)
+      boxC(x, it.y, z, 0.95 * s, 0.85 * s, 0.2 * s, ry)
+    }
   }
   const crystalAt = (x: number, z: number, s0: number, ry: number, color: string) => {
     const s = fit(x, z, s0, 0.69, 0.42, 1.84, 0.66)
     const it = placed(x, z, s, ry, color, 0.1, 0.25)
     add('crystals', it)
-    if (s > 0.69) cyl(x, it.y, z, 0.42 * s, 1.5 * s)
+    if (s > 0.69) {
+      solid.add(it)
+      cyl(x, it.y, z, 0.42 * s, 1.5 * s)
+    }
   }
   const mallowAt = (x: number, z: number, s0: number, ry: number, color: string) => {
     const s = fit(x, z, s0, 1.1, 0.66, 1.13, 1.08)
     const it = placed(x, z, s, ry, color, 0.05, 0.5)
     add('marshmallows', it)
-    if (s > 1.1) cyl(x, it.y, z, 0.66 * s, 1.0 * s)
+    if (s > 1.1) {
+      solid.add(it)
+      cyl(x, it.y, z, 0.66 * s, 1.0 * s)
+    }
   }
   const truffleAt = (x: number, z: number, s0: number, ry: number, color: string, kind: 'truffles' | 'chunks') => {
     const s = kind === 'truffles' ? fit(x, z, s0, 1.38, 0.5, 1.0, 1.36) : s0
     const it = placed(x, z, s, ry, color, 0.15, 0.45)
     add(kind, it)
-    if (kind === 'truffles' && s > 1.38) cyl(x, it.y, z, 0.5 * s, 0.85 * s)
+    if (kind === 'truffles' && s > 1.38) {
+      solid.add(it)
+      cyl(x, it.y, z, 0.5 * s, 0.85 * s)
+    }
   }
   const donutAt = (x: number, z: number, s0: number, ry: number, color: string) => {
     const s = fit(x, z, s0, 1.65, 0.95, 0.7, 1.6)
     const it = placed(x, z, s, ry, color, 0.04, 0.9)
     add('donuts', it)
-    if (s > 1.65) cyl(x, it.y, z, 0.95 * s, 0.62 * s)
+    if (s > 1.65) {
+      solid.add(it)
+      cyl(x, it.y, z, 0.95 * s, 0.62 * s)
+    }
   }
   /** A leaning cookie (1.95 m at scale 1, sunk 0.3·s). */
   const cookieAt = (x: number, z: number, s0: number, ry: number, pitch: number, roll: number, bitten: boolean) => {
     const s = fit(x, z, s0, 0.72, 0.95, 1.95, 0.7)
-    add(bitten ? 'cookieBitten' : 'cookies', { x, y: settle(x, z, 0.6) - 0.3 * s, z, s, ...orient(ry, pitch, roll) })
-    if (s > 0.72) boxC(x, groundHeight(x, z), z, 0.95 * s, 0.82 * s, 0.35 * s, ry)
+    // T Bakery 2: the disc turns about its centre, 0.9·s up the prop, so the roll spins it in place (it used to swing the
+    // disc round its foot: into the ground and off its box)
+    const o = orient(ry, pitch, roll)
+    const v = _cv.set(0, 0.9 * s, 0).applyEuler(_ce.set(o.rx, o.ry, o.rz))
+    const it: Item = { x: x - v.x, y: settle(x, z, 0.6) - 0.3 * s + 0.9 * s - v.y, z: z - v.z, s, ...o }
+    add(bitten ? 'cookieBitten' : 'cookies', it)
+    // one box inside the disc here, as before (the budget counts it); a big cookie's second box goes in at the end
+    if (s > 0.72) {
+      solid.add(it)
+      shapes.push(cookieBoxes(it, s, bitten).boxes[0])
+    }
   }
   /** A gingerbread figure (1.75 m at scale 1), sunk `sink` m; small ones (≤ 1.2 m showing) need no collider. */
   const gingerAt = (x: number, z: number, s0: number, sink: number, yaw: number, pitch: number, roll: number, color: string, y0?: number) => {
     const need = (1.2 + sink) / 1.75
     const s = fit(x, z, s0, need, 0.55, 1.75, need - 0.02)
     const y = (y0 ?? settle(x, z, 0.4)) - sink
-    add('gingers', { x, y, z, s, ...orient(yaw, pitch, roll), color })
-    if (s > need) boxC(x, y, z, 0.55 * s, 0.85 * s, 0.18 * s, yaw)
+    const it: Item = { x, y, z, s, ...orient(yaw, pitch, roll), color }
+    add('gingers', it)
+    if (s > need) {
+      solid.add(it)
+      boxC(x, y, z, 0.55 * s, 0.85 * s, 0.18 * s, yaw)
+    }
   }
   /** Big things that always need a collider: skipped (false) where one can't go. */
   const caneTreeAt = (x: number, z: number, s: number, ry: number, color: string) => {
@@ -272,8 +386,12 @@ export function makeLayout() {
 
   const cup = { x: CUPCAKE.x, z: CUPCAKE.z }
   const cupcake: Place & { s: number } = { x: cup.x, y: settle(cup.x, cup.z, 9) - 0.2, z: cup.z, ry: yawToTree(cup.x, cup.z) + 0.4, s: CUPCAKE_SCALE }
-  // one cylinder for the wrapper and cake band (the frosting above is out of reach)
-  cyl(cup.x, cupcake.y, cup.z, 10.4 * (CUPCAKE_SCALE / 1.2), 11 * CUPCAKE_SCALE)
+  // one cylinder for the wrapper and cake band (the frosting above is out of reach); T Bakery 3: inside the wrapper. Its 22
+  // pleats reach 8.88 m from the middle at the foot (8.26 m in the folds) and flare out 0.22 m a metre, so up to 1.8 m,
+  // where a player meets it, three short cylinders sit between the folds and the tips instead (in `late`, after the placing)
+  const cupK = CUPCAKE_SCALE / 1.2
+  cyl(cup.x, cupcake.y + 1.8 * cupK, cup.z, 9.0 * cupK, 11 * CUPCAKE_SCALE - 1.8 * cupK)
+  for (const [lo, r] of [[0, 8.63], [0.6, 8.76], [1.2, 8.89]]) late.push({ kind: 'cyl', x: cup.x, y: cupcake.y + (lo + 0.3) * cupK, z: cup.z, r: r * cupK, hh: 0.3 * cupK })
   keep(cup.x, cup.z, 16)
 
   const grotto: Place = { x: GROTTO.x, y: groundHeight(GROTTO.x, GROTTO.z), z: GROTTO.z, ry: yawToTree(GROTTO.x, GROTTO.z) }
@@ -284,7 +402,13 @@ export function makeLayout() {
     const tp = P(262, 0)
     gumball.ry = yawToward(GUMBALL.x, GUMBALL.z, tp.x, tp.z)
   }
-  cyl(gumball.x, gumball.y, gumball.z, 3.5, 5.3)
+  // T Bakery 4: the stand (its lathe: 3.1 m round over the 0.45 m plinth, narrowing to 2.7 at 2.4 m and 2.35 at 4.2 m):
+  // 2.95 up to 1.75 m (at most 0.09 m proud of the taper), 0.9 m over the ground on the stand's high side so that its top
+  // is no step, then 2.57 to the top, 6 m clear of the rail; and the coin box and tray on the front, which stand out past
+  // it (both after the placing)
+  cyl(gumball.x, gumball.y, gumball.z, 2.95, 1.75)
+  late.push({ kind: 'cyl', x: gumball.x, y: gumball.y + 3.5, z: gumball.z, r: 2.57, hh: 1.75 })
+  late.push({ kind: 'box', x: gumball.x + Math.sin(gumball.ry) * 2.95, y: gumball.y + 1.23, z: gumball.z + Math.cos(gumball.ry) * 2.95, hx: 0.75, hy: 0.47, hz: 0.55, ry: gumball.ry })
   shapes.push({ kind: 'ball', x: gumball.x, y: gumball.y + GUMBALL_GLOBE.y, z: gumball.z, r: GUMBALL_GLOBE.r })
   keep(gumball.x, gumball.z, 7)
 
@@ -683,12 +807,17 @@ export function makeLayout() {
     const p = P(158, -4.6)
     const ry = yawToTree(p.x, p.z) + 1.1
     keep(p.x, p.z, 4)
-    boxC(p.x, groundHeight(p.x, p.z), p.z, 2.0, 1.6, 0.6, ry)
+    const it: Item = { x: p.x, y: groundHeight(p.x, p.z) - 0.35, z: p.z, ...orient(ry, 0.3, 0.5) }
+    // boxes inside the disc where it is drawn (BakerySector draws it at s 2.1, turned about its foot): the first in the
+    // landmark box's place, the second after the placing
+    const [first, ...rest] = cookieBoxes(it, BIG_COOKIE_S, true).boxes
+    shapes.push(first)
+    late.push(...rest)
     for (let k = 0; k < 14; k++) {
       const a = k * 2.4, d = 1.8 + (k % 4) * 0.7
       add('pebbles', { x: p.x + Math.cos(a) * d, y: groundHeight(p.x + Math.cos(a) * d, p.z + Math.sin(a) * d) - 0.05, z: p.z + Math.sin(a) * d, s: 0.16 + (k % 3) * 0.06, ry: a, color: k % 3 ? '#c8894c' : '#5a3220' })
     }
-    return { x: p.x, y: groundHeight(p.x, p.z) - 0.35, z: p.z, ...orient(ry, 0.3, 0.5) }
+    return it
   })()
   // the cupcake patch near the entrance
   {
@@ -1182,6 +1311,88 @@ export function makeLayout() {
   for (const k of [3, 11]) {
     const f = caneFence[k]
     if (f) critters.perches.push({ x: f.x, y: f.y + 0.62, z: f.z, ry: (f.ry ?? 0) + Math.PI / 2, color: k === 3 ? '#c8813f' : '#ff9fc0' })
+  }
+
+  // ---- T Bakery 1: colliders for the sweets placed without one, after the budget-bound placing (so no prop changes size) -----
+  {
+    const e = new THREE.Euler(), n = new THREE.Vector3(), u = new THREE.Vector3()
+    /** May a collider reaching `rad` from (x, z) go here: clear of the caramel, the rail and the world's edge. */
+    const room = (x: number, z: number, rad: number) => spokeLat(x, z) > 2.3 + rad && !railBlocked(x, z, rad) && Math.hypot(x, z) + rad <= 592
+    /**
+     * Upright sweets, fitted to the drawn props (prop units, from the foot): `steps` [up to height, radius] is the widest
+     * cylinder that stays inside the sweet up to each height, `fill` the height its collider reaches unless it must go
+     * higher. It goes up to minTop where the sweet is tall enough (so it can't be stepped onto), narrowing to stay inside:
+     * a small cupcake's is a slim post up its frosting, as one wide enough to block would stick out of it, and one stopping
+     * short of minTop gets walked onto. Never short of the drawn top by more than it must be, and never a ball (the player
+     * climbs a round top). With a `body`, a wide foot up to that height and a slim post above it (marshmallow piles: the
+     * bottom layer, a low step, then the top one, which blocks: a body near step height would let a player step up and
+     * over a short post). From `base` up where the sweet narrows to its foot (truffles). Macarons inside the narrow waists
+     * where the four are stacked. Canes at the flat sides of their six-sided stick (Q2's 0.075 is its corners) up to the
+     * crook. Only props drawn 0.8 m or more over the ground.
+     */
+    const ROUND: Record<string, { drawn: number; fill: number; steps: readonly (readonly [number, number])[]; body?: number; base?: number }> = {
+      cupcakes: { drawn: 2.31, fill: 1.33, steps: [[1.33, 0.58], [1.37, 0.55], [1.53, 0.45], [1.57, 0.4], [1.61, 0.35], [1.65, 0.27], [1.77, 0.19], [1.81, 0.13], [1.85, 0.09], [2.11, 0.07]] },
+      macarons: { drawn: 1.8, fill: 1.7, steps: [[1.75, 0.22]] },
+      mints: { drawn: 1.02, fill: 0.84, steps: [[0.84, 0.69], [0.88, 0.62], [0.9, 0.57], [0.92, 0.53], [0.96, 0.4], [1.01, 0.38]] },
+      crystals: { drawn: 1.84, fill: 1.24, steps: [[1.24, 0.22], [1.32, 0.19], [1.4, 0.16], [1.48, 0.13], [1.56, 0.1], [1.64, 0.07]] },
+      marshmallows: { drawn: 1.13, fill: 1.0, body: 0.48, steps: [[0.48, 0.38], [1.04, 0.17]] },
+      truffles: { drawn: 1.0, fill: 0.8, base: 0.17, steps: [[0.8, 0.4], [0.88, 0.29]] },
+      donuts: { drawn: 0.7, fill: 0.62, steps: [[0.62, 0.9]] },
+      canes: { drawn: 1.31, fill: 1.0, steps: [[1.03, 0.065], [1.07, 0.055]] },
+    }
+    const radiusAt = (steps: readonly (readonly [number, number])[], t: number) => steps.find(([h]) => t <= h + 1e-6)?.[1] ?? 0
+    for (const [fam, f] of Object.entries(ROUND))
+      for (const it of items[fam] ?? []) {
+        const s = it.s ?? 1, g = surface(it.x, it.z)
+        if (solid.has(it) || it.y + f.drawn * s - g < 0.8) continue
+        const foot = radiusAt(f.steps, f.body ?? f.fill)
+        if (!room(it.x, it.z, foot * s)) continue
+        const t = Math.min(f.steps[f.steps.length - 1][0], Math.max(f.fill, (minTop(it.x, it.z, foot * s) - it.y) / s))
+        const r = radiusAt(f.steps, t), b = (f.base ?? 0) * s
+        if (f.body === undefined) cyl(it.x, it.y + b, it.z, r * s, t * s - b)
+        else {
+          cyl(it.x, it.y + b, it.z, foot * s, f.body * s - b)
+          if (t > f.body + 0.02) cyl(it.x, it.y + f.body * s, it.z, r * s, (t - f.body) * s)
+        }
+      }
+    // gingerbread figures (gingerShape: ±0.13 thick, legs parting below 0.42, body and arms 0.3 to 0.7 wide up to the
+    // shoulders at 1.13, neck 0.13 wide at 1.2, head a circle of 0.27 round 1.44): a box up the figure's middle (it may
+    // lean) from the hips to the shoulders, and where it must reach higher (so it can't be stepped over) one in the head,
+    // above the neck (too short a gap for a player to pass). Each thinner the more the figure leans, so its ends stay
+    // inside it.
+    const gingerBoxes = (x: number, y: number, z: number, s: number, up: THREE.Vector3, yaw: number, t: number): Shape[] => {
+      const uy = Math.max(0.5, up.y), across = Math.abs(up.x * Math.cos(yaw) - up.z * Math.sin(yaw)) / uy, through = Math.abs(up.x * Math.sin(yaw) + up.z * Math.cos(yaw)) / uy
+      const part = (lo: number, hi: number, w: number): Shape => {
+        const hy = ((hi - lo) * s * uy) / 2, k = ((hi + lo) / 2) * s
+        return { kind: 'box', x: x + up.x * k, y: y + up.y * k, z: z + up.z * k, hx: Math.max(0.04 * s, w * s - hy * across), hy, hz: Math.max(0.04 * s, 0.12 * s - hy * through), ry: yaw }
+      }
+      const head = Math.max(t, 1.34), w = Math.min(0.2, Math.sqrt(Math.max(0, 0.27 * 0.27 - Math.max(0, head - 1.44) ** 2)))
+      return t > 1.15 ? [part(0.45, 1.13, 0.29), part(1.26, head, w)] : [part(0.45, t, 0.29)]
+    }
+    for (const it of items.gingers ?? []) {
+      if (solid.has(it)) continue
+      const s = it.s ?? 1, g = surface(it.x, it.z)
+      e.set(it.rx ?? 0, it.ry ?? 0, it.rz ?? 0)
+      u.set(0, 1, 0).applyEuler(e)
+      n.set(0, 0, 1).applyEuler(e)
+      const uy = Math.max(0.5, u.y)
+      if (it.y + 1.75 * s * uy - g < 0.8 || !room(it.x, it.z, 0.3 * s)) continue
+      shapes.push(...gingerBoxes(it.x, it.y, it.z, s, u, Math.atan2(n.x, n.z), Math.min(1.68, Math.max(1.13, (minTop(it.x, it.z, 0.3 * s) - it.y) / (s * uy)))))
+    }
+    // mint discs on their edge: a box inside the disc (the big ones keep theirs)
+    for (const it of items.mintDiscs ?? []) {
+      const s = it.s ?? 1, g = surface(it.x, it.z), cy = it.y + 0.86 * s
+      if (solid.has(it) || cy + s - g < 0.8 || !room(it.x, it.z, s)) continue
+      shapes.push(...discBoxes(it.x, cy, it.z, n.set(Math.sin(it.ry ?? 0), 0, Math.cos(it.ry ?? 0)), 0.95 * s, 0.15 * s, g, minTop(it.x, it.z, 0.6 * s), false))
+    }
+    // cookies: the big ones' other bands; the rest get theirs whole
+    for (const [fam, bitten] of [['cookies', false], ['cookieBitten', true]] as const)
+      for (const it of items[fam] ?? []) {
+        const s = it.s ?? 1, { boxes, drawn, g } = cookieBoxes(it, s, bitten)
+        if (solid.has(it)) shapes.push(...boxes.slice(1))
+        else if (drawn - g >= 0.8 && room(it.x, it.z, s)) shapes.push(...boxes)
+      }
+    shapes.push(...late)
   }
 
   return {

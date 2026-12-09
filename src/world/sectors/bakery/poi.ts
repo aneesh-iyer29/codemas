@@ -1181,46 +1181,29 @@ export function inside(): { prop: Prop; glass: THREE.BufferGeometry } {
 }
 
 // ---- the garden, the fences and the small candies round the pad (near only) ----------------------------------------
-export function garden(): { candy: Prop; soft: Prop } {
-  const candy: CPart[] = []
-  const soft: CPart[] = []
-  const G = GARDEN
-  // the candy-cane fences: round the garden (open at the gate) and round the plaza
-  caneFenceArc(candy, G.x, G.z, G.r, 0.42, Math.PI * 2 - 0.42, 0)
-  for (const [a0, a1, r] of FENCE_ARCS) caneFenceArc(candy, PLAZA.x, PLAZA.z, r, a0, a1, 1)
-  // the garden: a lollipop tree, rings of lollipop flowers, gumdrop bushes, candy corn and meringue mushrooms
-  put(candy, 'lolly', lollyProp(), '#ff4f86', [G.x + 0.3, -0.12, G.z + 0.2], 0.4, 1.0)
-  for (let i = 0; i < 7; i++) {
-    const a = (i / 7) * Math.PI * 2 + 0.4
-    put(candy, 'lf', lollyFlowerProp(), GUMS[(i * 2) % GUMS.length], [G.x + Math.cos(a) * 1.7, -0.04, G.z + Math.sin(a) * 1.7], a, 1.05 + (i % 3) * 0.12)
-  }
+/** The garden ring between the lollipop flowers and the fence: slot, angle and spot (the walk in from the gate stays clear). */
+function gardenRing() {
+  const out: { i: number; a: number; x: number; z: number }[] = []
   for (let i = 0; i < 14; i++) {
     const a = (i / 14) * Math.PI * 2 + 0.2
     if (Math.cos(a) > 0.82) continue // the walk in from the gate
-    const x = G.x + Math.cos(a) * 2.95, z = G.z + Math.sin(a) * 2.95
-    const k = i % 4
-    if (k === 0 || k === 2) put(candy, 'gum', gumdropProp(), GUMS[(i * 3) % GUMS.length], [x, -0.03, z], a, 0.55 + (i % 3) * 0.1)
-    else if (k === 1) put(candy, 'corn', candyCornProp(), '#ffffff', [x, -0.02, z], a, 1.2)
-    else put(candy, 'mush', mushroomProp(), ['#ff7fb0', '#9b6bff', '#3fbf6f'][i % 3], [x, -0.02, z], a, 1.6)
+    out.push({ i, a, x: GARDEN.x + Math.cos(a) * 2.95, z: GARDEN.z + Math.sin(a) * 2.95 })
   }
-  put(soft, 'shrub', shrubProp(), '#9fe6c4', [G.x - 2.9, -0.1, G.z - 1.2], 0.3, 1.0)
-  put(soft, 'shrub', shrubProp(), '#ffc2d8', [G.x - 2.6, -0.1, G.z + 1.9], 1.3, 0.9)
-  put(candy, 'mint', mintProp(), '#e8344e', [G.x - 0.6, -0.08, G.z + 3.0], 0.5, 0.42)
-  // a watering can by the gate
-  {
-    const yaw = -0.5
-    const at = frameAt(G.x + 2.4, G.z - 1.9, yaw)
-    candy.push({ geo: cyl(0.2, 0.23, 0.36, 12), color: '#ff9fc0', pos: at(0, 0.18, 0), rot: [0, yaw, 0] })
-    candy.push({ geo: cyl(0.03, 0.04, 0.45, 6), color: '#ff9fc0', pos: at(0.3, 0.3, 0), rot: [0, yaw, -0.9] })
-    candy.push({ geo: new THREE.TorusGeometry(0.14, 0.03, 4, 10, Math.PI), color: '#e8344e', pos: at(-0.02, 0.36, 0), rot: [0, yaw, 0] })
-  }
-  // gingerbread children by the garden fence
-  put(soft, 'ginger', gingerProp(), '#e8344e', [G.x + 4.4, -0.05, G.z + 3.6], -0.8, 0.75)
-  put(soft, 'ginger', gingerProp(), '#3fbf6f', [G.x + 3.6, -0.05, G.z - 4.2], -1.6, 0.6, 0.06)
-  // wafer benches facing the fountain
-  const benchGeo = bench().solid!
-  for (const [x, z] of BENCHES) soft.push({ geo: benchGeo, pos: [x, 0, z], rot: [0, Math.atan2(FOUNTAIN.x - x, FOUNTAIN.z - z), 0] })
-  // little candies round the pad (deterministic scatter)
+  return out
+}
+/** The garden's lollipop tree. */
+const GARDEN_LOLLY = { x: GARDEN.x + 0.3, z: GARDEN.z + 0.2 }
+/** Gingerbread children by the garden fence: x and z from the garden's centre, yaw, scale, colour, lean. */
+const KIDS: [number, number, number, number, string, number][] = [
+  [4.4, 3.6, -0.8, 0.75, '#e8344e', 0],
+  [3.6, -4.2, -1.6, 0.6, '#3fbf6f', 0.06],
+]
+type Bit = { kind: 'shrub' | 'gum' | 'lf' | 'mint' | 'mallow' | 'corn' | 'mush'; x: number; z: number; ry: number; s: number; color: string }
+let BITS: Bit[] | null = null
+/** The little candies round the pad, a deterministic scatter: garden() draws them and colliders() boxes the tall ones. */
+function bits(): Bit[] {
+  if (BITS) return BITS
+  const G = GARDEN
   const rand = grng(1210)
   const clear = (x: number, z: number) => {
     if (Math.hypot(x - PLAZA.x, z - PLAZA.z) < PLAZA.r + 1.6) return false
@@ -1241,20 +1224,64 @@ export function garden(): { candy: Prop; soft: Prop } {
     for (const [, bx, bz, s] of BIG) if (Math.hypot(x - bx, z - bz) < 1.6 + s * (s > 2 ? 0.08 : 0.9)) return false
     return true
   }
-  let placed = 0
-  for (let tries = 0; tries < 900 && placed < 96; tries++) {
+  const out: Bit[] = []
+  for (let tries = 0; tries < 900 && out.length < 96; tries++) {
     const a = rand() * Math.PI * 2, d = 12 + Math.sqrt(rand()) * 28
     const x = Math.cos(a) * d, z = Math.sin(a) * d
     if (!clear(x, z)) continue
     const t = rand(), ry = rand() * 6.28
-    if (t < 0.3) put(soft, 'shrub', shrubProp(), ['#9fe6c4', '#ffc2d8', '#c9b2ff', '#ffe08a', '#a6dcff'][Math.floor(rand() * 5)], [x, -0.1, z], ry, 0.8 + rand() * 0.6)
-    else if (t < 0.55) put(candy, 'gum', gumdropProp(), GUMS[Math.floor(rand() * GUMS.length)], [x, -0.04, z], ry, 0.45 + rand() * 0.5)
-    else if (t < 0.7) put(candy, 'lf', lollyFlowerProp(), GUMS[Math.floor(rand() * GUMS.length)], [x, -0.04, z], ry, 0.9 + rand() * 0.5)
-    else if (t < 0.78) put(candy, 'mint', mintProp(), ['#e8344e', '#2fb36a', '#ff5c9a'][Math.floor(rand() * 3)], [x, -0.12, z], ry, 0.4 + rand() * 0.35)
-    else if (t < 0.87) put(soft, 'mallow', marshmallowProp(), ['#ffc2d8', '#c4f0dc', '#ffe8a8', '#d9c6ff'][Math.floor(rand() * 4)], [x, -0.04, z], ry, 0.8 + rand() * 0.4)
-    else if (t < 0.94) put(candy, 'corn', candyCornProp(), '#ffffff', [x, -0.03, z], ry, 1.1 + rand() * 0.4)
-    else put(candy, 'mush', mushroomProp(), ['#ff7fb0', '#9b6bff', '#3fbf6f', '#ffd23f'][Math.floor(rand() * 4)], [x, -0.02, z], ry, 1.4 + rand() * 0.6)
-    placed++
+    // (the colour is drawn before the scale, as the scatter always has)
+    const bit = (kind: Bit['kind'], color: string, s: number) => void out.push({ kind, x, z, ry, s, color })
+    if (t < 0.3) bit('shrub', ['#9fe6c4', '#ffc2d8', '#c9b2ff', '#ffe08a', '#a6dcff'][Math.floor(rand() * 5)], 0.8 + rand() * 0.6)
+    else if (t < 0.55) bit('gum', GUMS[Math.floor(rand() * GUMS.length)], 0.45 + rand() * 0.5)
+    else if (t < 0.7) bit('lf', GUMS[Math.floor(rand() * GUMS.length)], 0.9 + rand() * 0.5)
+    else if (t < 0.78) bit('mint', ['#e8344e', '#2fb36a', '#ff5c9a'][Math.floor(rand() * 3)], 0.4 + rand() * 0.35)
+    else if (t < 0.87) bit('mallow', ['#ffc2d8', '#c4f0dc', '#ffe8a8', '#d9c6ff'][Math.floor(rand() * 4)], 0.8 + rand() * 0.4)
+    else if (t < 0.94) bit('corn', '#ffffff', 1.1 + rand() * 0.4)
+    else bit('mush', ['#ff7fb0', '#9b6bff', '#3fbf6f', '#ffd23f'][Math.floor(rand() * 4)], 1.4 + rand() * 0.6)
+  }
+  return (BITS = out)
+}
+export function garden(): { candy: Prop; soft: Prop } {
+  const candy: CPart[] = []
+  const soft: CPart[] = []
+  const G = GARDEN
+  // the candy-cane fences: round the garden (open at the gate) and round the plaza
+  caneFenceArc(candy, G.x, G.z, G.r, 0.42, Math.PI * 2 - 0.42, 0)
+  for (const [a0, a1, r] of FENCE_ARCS) caneFenceArc(candy, PLAZA.x, PLAZA.z, r, a0, a1, 1)
+  // the garden: a lollipop tree, rings of lollipop flowers, gumdrop bushes, candy corn and meringue mushrooms
+  put(candy, 'lolly', lollyProp(), '#ff4f86', [GARDEN_LOLLY.x, -0.12, GARDEN_LOLLY.z], 0.4, 1.0)
+  for (let i = 0; i < 7; i++) {
+    const a = (i / 7) * Math.PI * 2 + 0.4
+    put(candy, 'lf', lollyFlowerProp(), GUMS[(i * 2) % GUMS.length], [G.x + Math.cos(a) * 1.7, -0.04, G.z + Math.sin(a) * 1.7], a, 1.05 + (i % 3) * 0.12)
+  }
+  for (const { i, a, x, z } of gardenRing()) {
+    const k = i % 4
+    if (k === 0 || k === 2) put(candy, 'gum', gumdropProp(), GUMS[(i * 3) % GUMS.length], [x, -0.03, z], a, 0.55 + (i % 3) * 0.1)
+    else if (k === 1) put(candy, 'corn', candyCornProp(), '#ffffff', [x, -0.02, z], a, 1.2)
+    else put(candy, 'mush', mushroomProp(), ['#ff7fb0', '#9b6bff', '#3fbf6f'][i % 3], [x, -0.02, z], a, 1.6)
+  }
+  put(soft, 'shrub', shrubProp(), '#9fe6c4', [G.x - 2.9, -0.1, G.z - 1.2], 0.3, 1.0)
+  put(soft, 'shrub', shrubProp(), '#ffc2d8', [G.x - 2.6, -0.1, G.z + 1.9], 1.3, 0.9)
+  put(candy, 'mint', mintProp(), '#e8344e', [G.x - 0.6, -0.08, G.z + 3.0], 0.5, 0.42)
+  // a watering can by the gate
+  {
+    const yaw = -0.5
+    const at = frameAt(G.x + 2.4, G.z - 1.9, yaw)
+    candy.push({ geo: cyl(0.2, 0.23, 0.36, 12), color: '#ff9fc0', pos: at(0, 0.18, 0), rot: [0, yaw, 0] })
+    candy.push({ geo: cyl(0.03, 0.04, 0.45, 6), color: '#ff9fc0', pos: at(0.3, 0.3, 0), rot: [0, yaw, -0.9] })
+    candy.push({ geo: new THREE.TorusGeometry(0.14, 0.03, 4, 10, Math.PI), color: '#e8344e', pos: at(-0.02, 0.36, 0), rot: [0, yaw, 0] })
+  }
+  // gingerbread children by the garden fence
+  for (const [dx, dz, ry, sc, color, lean] of KIDS) put(soft, 'ginger', gingerProp(), color, [G.x + dx, -0.05, G.z + dz], ry, sc, lean)
+  // wafer benches facing the fountain
+  const benchGeo = bench().solid!
+  for (const [x, z] of BENCHES) soft.push({ geo: benchGeo, pos: [x, 0, z], rot: [0, Math.atan2(FOUNTAIN.x - x, FOUNTAIN.z - z), 0] })
+  // little candies round the pad (deterministic scatter: bits())
+  const KINDS = { shrub: [soft, shrubProp, -0.1], gum: [candy, gumdropProp, -0.04], lf: [candy, lollyFlowerProp, -0.04], mint: [candy, mintProp, -0.12], mallow: [soft, marshmallowProp, -0.04], corn: [candy, candyCornProp, -0.03], mush: [candy, mushroomProp, -0.02] } as const
+  for (const b of bits()) {
+    const [list, prop, y] = KINDS[b.kind]
+    put(list as CPart[], b.kind, prop(), b.color, [b.x, y, b.z], b.ry, b.s)
   }
   return { candy: build(candy), soft: build(soft) }
 }
@@ -1325,6 +1352,31 @@ export function colliders(): Shape[] {
     else if (kind === 'cane') cy(x, sc / 2, z, 0.06 * sc + 0.08, sc / 2)
     else if (kind === 'lolly') cy(x, 1.7 * sc, z, 0.12 * sc + 0.05, 1.7 * sc)
     else cy(x, 0.95 * sc, z, 0.85 * sc, 0.95 * sc)
+  }
+  // T Bakery 5: the marshmallow piles and the meringue mushrooms drawn 0.8 m or more tall, fitted to the drawn props as in
+  // layout.ts: a pile's bottom layer, then a slim post up its top marshmallow; a slim post up a mushroom's stalk into its
+  // cap. Then the garden's own mushrooms, its lollipop tree and the gingerbread children by its fence (as layout.ts's
+  // gingerbread figures: a box up the figure's middle from the hips to the shoulders, then one in the head above the neck,
+  // to 0.9 m; each thinner by its in-plane lean, so its ends stay inside the figure).
+  const mush = (x: number, z: number, sc: number) => {
+    if (0.58 * sc - 0.02 >= 0.8) cy(x, (0.55 * sc - 0.02) / 2, z, 0.06 * sc, (0.55 * sc - 0.02) / 2)
+  }
+  for (const b of bits()) {
+    if (b.kind === 'mallow') {
+      const foot = 0.48 * b.s - 0.04, top = Math.min(1.04 * b.s, Math.max(1.0 * b.s, 0.94)) - 0.04
+      cy(b.x, foot / 2, b.z, 0.38 * b.s, foot / 2)
+      cy(b.x, (foot + top) / 2, b.z, 0.17 * b.s, (top - foot) / 2)
+    } else if (b.kind === 'mush') mush(b.x, b.z, b.s)
+  }
+  for (const { i, x, z } of gardenRing()) if (i % 4 === 3) mush(x, z, 1.6)
+  cy(GARDEN_LOLLY.x, 1.6 - 0.12, GARDEN_LOLLY.z, 0.16, 1.6)
+  for (const [dx, dz, ry, sc, , lean] of KIDS) {
+    const ux = -Math.sin(lean) * Math.cos(ry), uy = Math.cos(lean), uz = Math.sin(lean) * Math.sin(ry), t = Math.min(1.68, Math.max(1.13, 0.95 / (sc * uy)))
+    const head = Math.max(t, 1.34), w = Math.min(0.2, Math.sqrt(Math.max(0, 0.27 * 0.27 - Math.max(0, head - 1.44) ** 2)))
+    for (const [lo, hi, w2] of t > 1.15 ? [[0.45, 1.13, 0.29], [1.26, head, w]] : [[0.45, t, 0.29]]) {
+      const hy = ((hi - lo) * sc * uy) / 2, k = ((hi + lo) / 2) * sc
+      bx(GARDEN.x + dx + ux * k, -0.05 + uy * k, GARDEN.z + dz + uz * k, Math.max(0.04 * sc, w2 * sc - hy * Math.tan(Math.abs(lean))), hy, 0.12 * sc, ry)
+    }
   }
   return s
 }
