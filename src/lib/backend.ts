@@ -569,6 +569,22 @@ function supabaseBackend(sb: SupabaseClient): Backend {
       /** Subscribed: sends go over the socket. Before that (and after a drop) they're skipped, never sent over REST. */
       let joined = false
       let left = false
+      /** The wait before the next fresh channel: doubles per failure up to a minute, back to 2 s once a join holds 30 s. */
+      let retryMs = 2000
+      /** When the current channel joined (0 if it hasn't), so a server that closes every join can't loop us at 2 s. */
+      let upAt = 0
+      /** Drops a channel the server closed or refused and opens a fresh one after a jittered, growing wait. */
+      const reopen = (c: ReturnType<SupabaseClient['channel']>) => {
+        ch = null // first: removing a closed channel can fire CLOSED again, and the `ch !== c` guard drops that
+        leaving = sb.removeChannel(c).catch(() => {})
+        if (upAt && performance.now() - upAt > 30_000) retryMs = 2000
+        upAt = 0
+        const wait = retryMs * (0.75 + Math.random() / 2)
+        retryMs = Math.min(retryMs * 2, 60_000)
+        setTimeout(() => {
+          if (!left) void leaving.then(open, open)
+        }, wait)
+      }
       const open = () => {
         if (left) return
         // Private: only signed-in players may join, send and receive (the realtime.messages policies in 0002).
@@ -603,15 +619,17 @@ function supabaseBackend(sb: SupabaseClient): Backend {
           if (!ev || !from(ev.f) || !gate(ev.f, performance.now())) return
           hub.fire(ev.n, ev.p, ev.f)
         })
-        // Phoenix rejoins by itself after a join error, a join timeout or a channel error (1, 2, 5, 10 s, then every
-        // 10 s) and when the socket reopens; subscribe() does nothing on a channel that isn't closed, so nothing here
-        // retries the join. Every status but SUBSCRIBED clears `joined`: send() on an unjoined channel would fall back
-        // to a billed REST POST.
+        // Phoenix rejoins by itself after a join timeout or a channel error (1, 2, 5, 10 s, then every 10 s) and when
+        // the socket reopens, so those statuses need nothing here. It never rejoins a channel the server closed (an
+        // expired token, a rate limit), and a refused join it would retry every 10 s for good: both get a fresh channel
+        // after a growing wait (reopen). Every status but SUBSCRIBED clears `joined`: send() on an unjoined channel
+        // would fall back to a billed REST POST.
         c.subscribe((status, err) => {
           if (left || ch !== c) return
           joined = status === 'SUBSCRIBED'
           noteWorld(joined)
           if (joined) {
+            upAt = performance.now()
             // presence metadata: on join (and rejoin) and when the name or avatar changes, never per move. A track the
             // server didn't answer in time goes once more a second later (until then nobody counts our packets).
             void c.track(meta).then((r) => {
@@ -621,12 +639,10 @@ function supabaseBackend(sb: SupabaseClient): Backend {
                 }, 1000)
             })
           } else if (status === 'CHANNEL_ERROR' && /unauthori[sz]ed|permission/i.test(err?.message ?? '')) {
-            // refused (no profile yet, or 0002 isn't applied): stop, rather than let Phoenix ask again every 10 s for
-            // the rest of the session. The next joinWorld (a new player, a remount) tries again.
-            console.warn('[codemas] presence: the world channel refused this player, so other players stay hidden:', err?.message)
-            ch = null
-            leaving = sb.removeChannel(c).catch(() => {})
-          }
+            // refused (an expired or anonymous token, no profile yet, or 0002 isn't applied)
+            console.warn('[codemas] presence: the world channel refused this player, so other players stay hidden for now:', err?.message)
+            reopen(c)
+          } else if (status === 'CLOSED') reopen(c)
         })
       }
       void leaving.then(open, open)
