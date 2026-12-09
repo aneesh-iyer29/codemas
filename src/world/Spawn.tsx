@@ -542,7 +542,9 @@ function Campfire({ x, z }: { x: number; z: number }) {
         </mesh>
       ))}
       <RigidBody type="fixed" colliders={false}>
-        <CylinderCollider args={[0.5, 0.9]} position={[0, 0.5, 0]} />
+        {/* the fire, 1.6 m tall: 1.0 m above the log seats, too high to step up onto from them, so walking along a log
+            stops at it */}
+        <CylinderCollider args={[0.8, 0.9]} position={[0, 0.8, 0]} />
         {/* each log bench, inside the log and 0.6 m tall, so players step up onto it */}
         {SEATS.map((a, i) => (
           <CuboidCollider key={i} args={[1.15, 0.3, 0.3]} position={[Math.cos(a) * 2.6, 0.3, Math.sin(a) * 2.6]} rotation={[0, -a, 0]} />
