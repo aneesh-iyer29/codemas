@@ -514,9 +514,9 @@ export function StaticColliders({ shapes, tag }: { shapes: Shape[]; tag?: string
 type EulerProp = readonly [number, number, number] | readonly [number, number, number, THREE.EulerOrder]
 
 /**
- * One collider as a react-three-rapier collider component takes it: the shape, its args, and the position and
- * rotation (an Euler, order XYZ unless given) or quaternion of the component. `frame` is a group the component sat in
- * inside the body, when it did.
+ * One collider as a react-three-rapier collider component takes it: the shape, its args (a trimesh's may carry its
+ * flags), and the position and rotation (an Euler, order XYZ unless given) or quaternion of the component. `frame` is a
+ * group the component sat in inside the body, when it did.
  */
 export type ColliderDef = {
   position?: V3
@@ -528,7 +528,7 @@ export type ColliderDef = {
   | { shape: 'cylinder'; args: readonly [number, number] }
   | { shape: 'ball'; args: readonly [number] }
   | { shape: 'convexHull'; args: readonly [Float32Array] }
-  | { shape: 'trimesh'; args: readonly [Float32Array, Uint32Array] }
+  | { shape: 'trimesh'; args: readonly [Float32Array, Uint32Array, number?] }
 )
 
 const ONE = new THREE.Vector3(1, 1, 1)
@@ -609,7 +609,7 @@ export function FixedColliders({ colliders, tag, children }: { colliders: readon
       else if (d.shape === 'cylinder') desc = rapier.ColliderDesc.cylinder(s.x * d.args[0], s.y * d.args[1])
       else if (d.shape === 'ball') desc = rapier.ColliderDesc.ball(s.x * d.args[0])
       else if (d.shape === 'convexHull') desc = rapier.ColliderDesc.convexHull(scaledVertices(d.args[0], s))
-      else desc = rapier.ColliderDesc.trimesh(scaledVertices(d.args[0], s), d.args[1])
+      else desc = rapier.ColliderDesc.trimesh(scaledVertices(d.args[0], s), d.args[1], d.args[2])
       if (!desc) {
         // Rapier could not build the hull (too few or degenerate points): leave it out
         if (import.meta.env.DEV && !hullWarned) {
