@@ -10,6 +10,7 @@ import { CREV_WALL, crevasseQuery, CREVASSES, type Crevasse, CW, SITES } from '.
 import { type Bag, bag, block, box, column, cone, crystal, cyl, dome, extrude, icicles, lathe, lump, octa, sphere, sweep, torus, tube } from './geo'
 import { PAL, PALE } from './props'
 import { local, meshY, rng, YAW_OUT, yawTo } from './util'
+import { railBlocked } from '../../rail/route'
 
 /** Everything the layout collects while building landmarks. */
 export type Ctx = {
@@ -33,6 +34,8 @@ const _tip = new THREE.Vector3()
 const _tipE = new THREE.Euler()
 const mixHex = (a: string, b: string, t: number) => '#' + _c.set(a).lerp(new THREE.Color(b), Math.min(1, Math.max(0, t))).getHexString()
 const cyl0 = (cx: Ctx, x: number, y: number, z: number, r: number, h: number) => cx.shapes.push({ kind: 'cyl', x, y: y + h / 2, z, r, hh: h / 2 })
+/** Clear of the rail corridor by 6 m past a collider's reach (what `rail.conflicts(6)` checks). */
+const offRail = (x: number, z: number, reach: number) => !railBlocked(x, z, reach + 1.5)
 const box0 = (cx: Ctx, x: number, y: number, z: number, hx: number, hy: number, hz: number, ry: number) => cx.shapes.push({ kind: 'box', x, y: y + hy, z, hx, hy, hz, ry })
 
 /**
@@ -172,7 +175,7 @@ export function crystalSpireCluster(cx: Ctx, x0: number, z0: number, seed: numbe
       for (let k = 0; k < n; k++) {
         const lo = lo0 + ((hi0 - lo0) * k) / n, hi = lo0 + ((hi0 - lo0) * (k + 1)) / n, foot = k ? lo : y
         _tip.set(0, ((lo + hi) / 2 - y) / Math.cos(c.tilt), 0).applyEuler(_tipE.set(...rot))
-        cyl0(cx, x + _tip.x, foot, z + _tip.z, fit(lo, hi), hi - foot)
+        if (offRail(x + _tip.x, z + _tip.z, fit(lo, hi))) cyl0(cx, x + _tip.x, foot, z + _tip.z, fit(lo, hi), hi - foot)
       }
     }
   }
@@ -488,11 +491,12 @@ export function labyrinth(cx: Ctx) {
       const y = meshY(q[0], q[2])
       if (walls === 3) {
         push(cx, dk % 2 ? 'crystalsA' : 'flowersBig', { x: q[0], y: y - 0.05, z: q[2], ry: dk * 1.7, s: dk % 2 ? 1.1 : 0.9, color: dk % 2 ? undefined : dk % 4 === 0 ? '#bff4ff' : '#d8c6ff' })
-        if (dk % 2) cx.shapes.push(crystalCore('A', q[0], y - 0.05, q[2], 1.1, dk * 1.7))
+        const core = crystalCore('A', q[0], y - 0.05, q[2], 1.1, dk * 1.7)
+        if (dk % 2 && offRail(core.x, core.z, core.r)) cx.shapes.push(core)
         dk++
       } else if (walls === 2 && (i + j * 3) % 5 === 0) {
         push(cx, 'lantern', { x: q[0], y: y - 0.04, z: q[2], ry: i + j })
-        cyl0(cx, q[0], y - 0.2, q[2], 0.2, 1.06)
+        if (offRail(q[0], q[2], 0.2)) cyl0(cx, q[0], y - 0.2, q[2], 0.2, 1.06)
       }
     }
   // lanterns at both entrances, crystal clusters on the outer corners

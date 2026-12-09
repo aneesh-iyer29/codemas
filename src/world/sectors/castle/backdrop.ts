@@ -11,6 +11,7 @@ import { type Bag, cone, dome, lump } from './geo'
 import { type Ctx, crystalSpireCluster } from './landmarks'
 import { PAL } from './props'
 import { at, D2R, meshY, rng } from './util'
+import { railBlocked } from '../../rail/route'
 
 // ---------------------------------------------------------------------------------------------------------
 // A fractured slab of glacier ice: a 1 × 1 × 1 box (base at y = 0) with its vertices jittered (shared corners
@@ -171,7 +172,9 @@ export function iceCliffs(far: Bag, shapes: Shape[]) {
       const geo = lump(1, 0, 0.28, 1.5, Math.floor(r)), y = meshY(x, z) - s * 0.2
       const deep = rand() < 0.5, rot: [number, number, number] = [rand() * 3, rand() * 3, rand() * 3], scale: [number, number, number] = [s * 1.3, s * 0.8, s]
       far.add(geo, deep ? PAL.deep : PAL.glacier, { pos: [x, y, z], rot, scale, top: PAL.iceLite, flat: true })
-      if (Math.hypot(x, z) < 596) shapes.push({ kind: 'ball', x, y, z, r: 0.95 * inradius(geo, rot, scale) })
+      const rb = 0.95 * inradius(geo, rot, scale)
+      // (inside the wall and clear of the rail corridor by 6 m past its reach, what `rail.conflicts(6)` checks)
+      if (Math.hypot(x, z) < 596 && !railBlocked(x, z, rb + 1.5)) shapes.push({ kind: 'ball', x, y, z, r: rb })
     }
     let r = 640 + rand() * 10
     while (r < 852) {
