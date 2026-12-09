@@ -259,7 +259,6 @@ function Scene({ tier, lowAtLoad }: { tier: Quality; lowAtLoad: boolean }) {
           <Sky />
           <Mountains />
           <Snow intensity={Math.min(1, 0.15 + day / 12)} scale={tier === 'low' ? 0.35 : 1} />
-          <Ground />
           <Forest />
           <ChristmasTree litFraction={litFraction} starLit={starLit} />
           <BranchPath grown={grown} growing={growing} />
@@ -288,6 +287,11 @@ function Scene({ tier, lowAtLoad }: { tier: Quality; lowAtLoad: boolean }) {
           <Sectors />
           <Pois />
           {railMask && <primitive object={railMask} />}
+          {/* the ground goes last, for two load costs. Its terrain trimesh, whose box covers the whole world, is then the
+              newest collider: Rapier's first step took 174 ms with every other collider made after it and 14 ms with it
+              made last. And after the lazy sectors it renders once, where before the loading Suspense built the terrain
+              again on every pass (21 times a load) */}
+          <Ground />
         </group>
         <HiddenGifts />
         {phase === 'ready' && (!SHOT || PLAY) && <Player />}
