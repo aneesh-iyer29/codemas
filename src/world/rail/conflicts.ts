@@ -15,13 +15,17 @@
  *   0.5 m of `baseHeight`), reporting the worst, its height against the new ground (`dy`, negative = buried) and `n`.
  * Instance boxes are axis-aligned, so a round canopy can show up to √2 × its radius out (the forest's hits are those).
  * - `__codemas.rail.warnings()`: the bed's cut, fill and grade warnings.
+ * - `__codemas.rail.pose(s)`: the centreline at arc length s (rail-top x, y, z, yaw, grade; any s, it wraps), and
+ *   `__codemas.rail.state(k, t?)`: train k's state (nose s, speed, stop, next stop and its eta, dwell left) at this
+ *   frame's rail time or at t (k 0–3 run the timetable; 4 and 5 stand parked at Central).
  * The forest is surveyed from its full placement list, whatever the camera sees. The track itself (`feature-rail`,
  * `feature-train`), the ground, the sky, the snow, the mountains, the map's fog of war and the mask are left out, by
  * name (no size cut: a merged sector mesh hundreds of metres wide is surveyed point by point).
  */
 import * as THREE from 'three'
 import { baseHeight, groundHeight } from '../shape'
-import { centralDist, railBlocked, railTable, railWarnings, RAIL_FLAGS, ringLength, thetaOfS, trackCoords, trackPoint } from './route'
+import { centralDist, railBlocked, railPose, railTable, railWarnings, RAIL_FLAGS, ringLength, thetaOfS, trackCoords, trackPoint } from './route'
+import { railNow, trainState } from './timetable'
 
 const MASK_HALF = 16
 const COLORS = {
@@ -405,5 +409,7 @@ function group<T extends Hit>(hits: T[]) {
 
 if (import.meta.env?.DEV && typeof window !== 'undefined') {
   const w = window as unknown as { __codemas?: Record<string, unknown> }
-  w.__codemas = { ...w.__codemas, rail: { conflicts, heightDelta, warnings: railWarnings } }
+  const pose = (s: number) => railPose(s, { x: 0, y: 0, z: 0, yaw: 0, grade: 0 })
+  const state = (k: number, t = railNow()) => trainState(k, t, { k, frontS: 0, speed: 0, stop: -1, nextStop: -1, etaNext: 0, dwellLeft: 0 })
+  w.__codemas = { ...w.__codemas, rail: { conflicts, heightDelta, warnings: railWarnings, pose, state } }
 }

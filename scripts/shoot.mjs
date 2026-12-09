@@ -19,7 +19,13 @@
  *                     `__codemas`); whatever it returns is printed. Views and numbers come after it.
  *   --wait <ms>       wait this long after the world is ready (and after --js) before the views
  *   --cam live        photograph the game's own camera as it is (the player's eyes with play=1), not a pinned one
+ *   --perf <s>        frame times over s seconds from the live camera, after --js and --wait (average, 95th percentile,
+ *                     worst), with renderer.info.programs before and after, and every shader warm-up so far (each
+ *                     feature latch: programs before and after)
  *
+ * After the world is ready it waits for every mounted feature to finish its shader warm-up
+ * (`__codemas.featuresReady()`) and prints what mounted, before --js. The census reports each mounted feature-<key>
+ * and activity-<id> group as its own part.
  * It first prints the dev server's root folder and git HEAD (`__codemas.build()`). If the page reloads during a
  * capture (Vite reloading after someone saved a file), it says `reloaded mid-capture` and starts over once.
  *
@@ -286,6 +292,15 @@ async function main() {
     checkReload()
     const gpu = await evaluate(`(() => { const gl = window.__codemas.gl.getContext(); const e = gl.getExtension('WEBGL_debug_renderer_info'); return e ? gl.getParameter(e.UNMASKED_RENDERER_WEBGL) : 'unknown' })()`)
     console.log(`ready in ${((Date.now() - t0) / 1000).toFixed(1)}s (${url}, gpu: ${gpu})`)
+    // every mounted feature World and latched group warmed and drawn, so nothing below races a feature's load
+    const fr = await evaluate('window.__codemas.featuresReady ? window.__codemas.featuresReady(30000) : null').catch(() => null)
+    checkReload()
+    if (fr) {
+      const list = (a) => (a.length ? a.join(', ') : 'none')
+      console.log(
+        `features ready in ${fr.ms} ms${fr.ok ? '' : ' (TIMED OUT)'}: mounted ${list(fr.mounted)}${fr.pending.length ? `; pending ${list(fr.pending)}` : ''}${fr.failed.length ? `; failed ${list(fr.failed)}` : ''}`,
+      )
+    }
 
     if (js) {
       try {
@@ -302,6 +317,19 @@ async function main() {
     if (waitMs > 0) {
       await sleep(waitMs)
       checkReload()
+    }
+    const perfSecs = Number(opt('perf', '0')) || 0
+    if (perfSecs > 0) {
+      const r = await evaluate(`window.__codemas.perfSample(${perfSecs})`)
+      checkReload()
+      console.log(
+        `\nPERF ${perfSecs} s: avg ${r.avg} ms, p95 ${r.p95} ms, max ${r.max} ms, ${r.frames} frames; renderer.info.programs ${r.programsBefore} → ${r.programsAfter}`,
+      )
+      const latches = (await evaluate('window.__codemas.latchLog ? window.__codemas.latchLog() : []')) ?? []
+      if (latches.length) {
+        console.log('  shader warm-ups (programs before → after, ms):')
+        for (const l of latches) console.log(`    ${l.name.padEnd(28)} ${l.programsBefore} → ${l.programsAfter}  ${l.ms} ms  (at ${(l.at / 1000).toFixed(1)} s)`)
+      } else console.log('  shader warm-ups: none (no feature latched)')
     }
 
     const shots = []

@@ -1,11 +1,15 @@
 /**
  * Dev only: the framework's own 'test' activity, `__codemas.activity`, `__codemas.env`, `__codemas.time`,
- * `__codemas.build()`, `__codemas.simTime()`, `__codemas.onTick(cb)` and `?activity=<id>` (every other query key goes to
+ * `__codemas.build()`, `__codemas.simTime()`, `__codemas.onTick(cb)`, `__codemas.featuresReady()`,
+ * `__codemas.features()`, `__codemas.latchLog()`, `__codemas.perf()`, `__codemas.perfSample(s)`, `__codemas.kernel`,
+ * `__codemas.progress`, `__codemas.signOut()`, the test feature
+ * (`?feat=+test`, and `?testentry=` for its variants), `?perf=1` and `?activity=<id>` (every other query key goes to
  * params as a string). Nothing here ships: the whole module body sits behind import.meta.env.DEV.
  */
-import { createElement } from 'react'
+import { createElement, lazy, useEffect, useRef } from 'react'
+import { addAfterEffect } from '@react-three/fiber'
 import * as THREE from 'three'
-import { BUILD } from '../lib/devflags'
+import { BUILD, PERF } from '../lib/devflags'
 import { player } from '../lib/runtime'
 import { useGame } from '../lib/store'
 import { HudSlot } from '../ui/activity/HudSlot'
@@ -19,13 +23,17 @@ import { findStandSpot } from './standSpot'
 import { endActivity, startActivity, useActivity } from './store'
 import { fadeTeleport, warmPrograms } from './transitions'
 import { forEachRemote, injectRemote, presenceStats, registerPresenceView, remoteList, removeRemote, ACT_FADE } from './presence'
-import { encodeState } from '../lib/backend'
+import { backend, encodeState, kernel } from '../lib/backend'
+import { flushProgress, loadProgress, saveProgress } from '../lib/progress'
 import { onWorldClockJump, setWorldDev, worldNow, worldSec, worldSkew } from '../lib/worldTime'
 import { envNow, envStack, popEnv, pushEnv, registerSnowShelter, type EnvPatch, type SnowShelter } from './env'
 import { railNow } from '../world/rail/timetable'
 import { makePartMatrices, makeRig, partAnchors, solveAvatar } from '../world/Avatar'
 import { DEFAULT_AVATAR, type Avatar, type PlayerState } from '../lib/types'
-import type { ActivityDef, ActivityId, ActivityInput, ActivityModule, AvatarPose, ExitReason, TouchLayout } from './types'
+import type { ActivityDef, ActivityId, ActivityInput, ActivityModule, AvatarPose, ExitReason, FeatureKey, TouchLayout } from './types'
+import { featuresReady, holdFeaturesReady, latchLog, NearLatch, useFeatureFrame } from './hooks'
+import { addDevEntry, featureStates } from '../features/registry'
+import { groundHeight } from '../world/shape'
 
 /** The test's remote view: `act.ph` picks a pose by index, `act.n` = [lean, crouch, headYaw], `act.s` 1 hides the hat. */
 const TEST_POSES: AvatarPose[] = ['stand', 'walk', 'sit', 'ski', 'sled', 'float', 'soak', 'feet', 'ride', 'glide', 'fold', 'lean', 'recline']
@@ -115,10 +123,20 @@ function testModule(): ActivityModule<Record<string, string>> {
       out.showSelf = true
       return true
     },
-    exit() {
+    exit(reason) {
       off?.()
       off = null
       ctxRef = null
+      testExits.push(reason)
+      // ?testentry=save: an exit-time save, as a feature makes one (the sign-out check: it must land as this player)
+      if (testEntry().has('save')) {
+        const status = { reason, uid: kernel.userId(), result: 'pending' }
+        testSaves.push(status)
+        saveProgress('lake', { exit: reason, at: Date.now() }).then(
+          () => (status.result = 'stored'),
+          (e: unknown) => (status.result = e instanceof Error ? e.message : String(e)),
+        )
+      }
     },
     exitPose() {
       // 3 m ahead of where it started, facing the same way
@@ -127,6 +145,10 @@ function testModule(): ActivityModule<Record<string, string>> {
     Hud: TestHud,
   }
 }
+
+/** The test activity's exit reasons, and its `?testentry=save` exit-time saves (`__codemas.activity.exits()`). */
+const testExits: ExitReason[] = []
+const testSaves: { reason: ExitReason; uid: string | null; result: string }[] = []
 
 /** The test def: pointer 'free' (the input-surface checks), or 'lock' to check the lock paths; touch 'look' by default. */
 function testDef(pointer: 'free' | 'lock', touch: TouchLayout): ActivityDef<Record<string, string>> {
@@ -147,7 +169,146 @@ function testDef(pointer: 'free' | 'lock', touch: TouchLayout): ActivityDef<Reco
   }
 }
 
+/** Where the test feature stands: 75 m from spawn, in sector 6 outside the rail band. */
+const TEST_FEATURE_AT = { x: 40, z: 400 }
+/**
+ * `?testentry=a,b` (dev): variants of the test feature that exercise the registry and the feature helpers.
+ * - `always`: the World and Hud mount even while the feature is off (no `?feat=+test`), like rail's track.
+ * - `nonear`: no anchor, so it mounts at boot (and in every `?focus=` view).
+ * - `latch`: a lazy part in `<NearLatch name="test-latch">` (300 ms chunk); `latchfail`: one whose chunk fails.
+ * - `throw`: a `useFeatureFrame` callback throws on its 30th frame.
+ * - `hold`: like rail's idle-time build, it holds `featuresReady` for 5 s after mounting (past shoot.mjs's own settling
+ *   time, so the shot visibly waits), then builds a group `test-hold` hidden, warms it with `warmPrograms(group)`,
+ *   shows it and releases.
+ * - `hud`: the Hud draws a small card with a button (`data-qa="feature-test-hud"`).
+ * - `save`: the test activity's exit saves `{ exit: reason }` as lake progress (`__codemas.activity.exits()`).
+ */
+function testEntry(): Set<string> {
+  const q = typeof location !== 'undefined' ? new URLSearchParams(location.search).get('testentry') : null
+  return new Set((q ?? '').split(',').filter(Boolean))
+}
+const TestLatchPart = lazy(() =>
+  later(() =>
+    createElement('mesh', { position: [0, 2.2, 0] }, createElement('octahedronGeometry', { args: [0.6] }), createElement('meshLambertMaterial', { color: '#e0a030' })),
+  ),
+)
+const TestLatchFail = lazy(() => Promise.reject(new Error('test-latch failed to load (?testentry=latchfail)')))
+/** The test feature's Hud with `?testentry=hud`: a card with a button, to check the wrapper's hidden and inert states. */
+function TestFeatureHud() {
+  if (!testEntry().has('hud')) return null
+  return createElement(
+    'div',
+    { 'data-qa': 'feature-test-hud', className: 'lg lg-thick lg-capsule', style: { position: 'fixed', left: 16, bottom: 16, zIndex: 5, padding: '8px 14px' } },
+    'Test feature Hud ',
+    createElement('button', { type: 'button', 'data-qa': 'feature-test-hud-button' }, 'Press'),
+  )
+}
+/** The test feature's World: two materials no one else uses, so its warm-up compiles programs of its own. */
+function TestFeatureWorld() {
+  const { x, z } = TEST_FEATURE_AT
+  const opts = testEntry()
+  const frames = useRef(0)
+  const root = useRef<THREE.Group>(null)
+  useFeatureFrame(() => {
+    if (opts.has('throw') && ++frames.current === 30) throw new Error('test feature: a frame callback threw (?testentry=throw)')
+  })
+  useEffect(() => {
+    if (!testEntry().has('hold')) return
+    const release = holdFeaturesReady('test-hold')
+    let g: THREE.Group | null = null
+    const timer = setTimeout(() => {
+      g = new THREE.Group()
+      g.name = 'test-hold'
+      g.visible = false
+      const m = new THREE.Mesh(new THREE.TorusGeometry(0.5, 0.18, 12, 32), new THREE.MeshToonMaterial({ color: '#3a5fb8' }))
+      m.position.set(0, -1.6, 0)
+      g.add(m)
+      root.current?.add(g)
+      void warmPrograms(g).then(() => {
+        if (g) g.visible = true
+        release()
+      })
+    }, 5000)
+    return () => {
+      // unmounted first (a remount, the feature failing): nothing to wait for any more
+      clearTimeout(timer)
+      g?.removeFromParent()
+      release()
+    }
+  }, [])
+  const latched = opts.has('latch') || opts.has('latchfail')
+  return createElement(
+    'group',
+    { name: 'test-feature', ref: root, position: [x, groundHeight(x, z) + 2.5, z] },
+    latched && createElement(NearLatch, { name: 'test-latch', anchors: [TEST_FEATURE_AT], r: 8, children: createElement(opts.has('latchfail') ? TestLatchFail : TestLatchPart) }),
+    createElement(
+      'mesh',
+      { position: [-1.5, 0, 0] },
+      createElement('torusKnotGeometry', { args: [0.8, 0.25, 96, 12] }),
+      createElement('meshPhysicalMaterial', { color: '#c8324a', clearcoat: 1, sheen: 1, iridescence: 1 }),
+    ),
+    createElement(
+      'mesh',
+      { position: [1.5, 0, 0] },
+      createElement('icosahedronGeometry', { args: [0.9, 1] }),
+      createElement('meshStandardMaterial', { color: '#2f8f6f', flatShading: true }),
+    ),
+  )
+}
+/** Lazy after a short wait, like a real chunk. */
+const later = <T,>(v: T) => new Promise<{ default: T }>((r) => setTimeout(() => r({ default: v }), 300))
+
+/**
+ * Frame times over `seconds`: ms of wall time between rendered frames (R3F's after-render hook, so frames stepped by
+ * `?fps=N` count, and display refreshes that drew nothing don't), with the renderer's programs before and after.
+ * Resolves after `seconds + 5` s at the latest, with what it has, if frames stop coming (a hidden tab).
+ */
+function perfSample(seconds = 5): Promise<Record<string, number | null>> {
+  const gl = (window as unknown as { __codemas?: { gl?: THREE.WebGLRenderer } }).__codemas?.gl
+  const programsBefore = gl?.info.programs?.length ?? null
+  return new Promise((resolve) => {
+    const dts: number[] = []
+    let last = -1
+    let end = Infinity
+    const finish = () => {
+      off()
+      clearTimeout(giveUp)
+      const sorted = dts.slice().sort((a, b) => a - b)
+      const r1 = (v: number) => Math.round(v * 10) / 10
+      resolve({
+        avg: dts.length ? r1(dts.reduce((a, b) => a + b, 0) / dts.length) : null,
+        p95: dts.length ? r1(sorted[Math.min(sorted.length - 1, Math.floor(sorted.length * 0.95))]) : null,
+        max: dts.length ? r1(sorted[sorted.length - 1]) : null,
+        frames: dts.length,
+        programsBefore,
+        programsAfter: gl?.info.programs?.length ?? null,
+      })
+    }
+    const off = addAfterEffect(() => {
+      const t = performance.now()
+      if (last >= 0) dts.push(t - last)
+      else end = t + seconds * 1000
+      last = t
+      if (t >= end) finish()
+    })
+    const giveUp = setTimeout(finish, (seconds + 5) * 1000)
+  })
+}
+
 if (import.meta.env.DEV && typeof window !== 'undefined') {
+  // the test feature: a registry entry with a World and a Hud behind a near latch, only with ?feat=+test (or
+  // ?testentry=always); ?testentry= picks its variants (testEntry above)
+  const variant = testEntry()
+  addDevEntry(
+    {
+      key: 'test' as FeatureKey,
+      World: lazy(() => later(TestFeatureWorld)),
+      Hud: lazy(() => later(TestFeatureHud)),
+      ...(variant.has('nonear') ? {} : { near: [{ ...TEST_FEATURE_AT, r: 8 }] }),
+      ...(variant.has('always') ? { always: true as const } : {}),
+    },
+    'The test feature',
+  )
   let testPointerMode: 'free' | 'lock' = 'free'
   let testTouchMode: TouchLayout = 'look'
   let offTest = registerActivity(testDef(testPointerMode, testTouchMode))
@@ -197,6 +358,8 @@ if (import.meta.env.DEV && typeof window !== 'undefined') {
         return { current: s.current, hud: s.hud, prompt: useGame.getState().prompt, input: { ...input } }
       },
       list: () => activityDefs().map((d) => d.id),
+      /** The test activity's exit reasons so far, and its `?testentry=save` exit-time saves with their outcome. */
+      exits: () => ({ reasons: testExits.slice(), saves: testSaves.map((x) => ({ ...x })) }),
       input: (patch?: Partial<ActivityInput> | null) => {
         if (patch === undefined) return scriptState()
         scriptInput(patch)
@@ -336,6 +499,43 @@ if (import.meta.env.DEV && typeof window !== 'undefined') {
     /** Seconds of simulated frame time the player's tick has run (exact steps under ?fps=N). */
     simTime: () => simT,
     onTick,
+    /** Resolves once every mounted feature World and latched group has warmed and drawn (hooks.ts). */
+    featuresReady,
+    /** The backend kernel (`kernel.userId()`, `kernel.mode`, `kernel.demo`, `kernel.kv`…). */
+    kernel,
+    /** Per-player progress: `save(feature, v)`, `load(feature, dflt)`, `flush()` (sends whatever is waiting, now). */
+    progress: { save: saveProgress, load: loadProgress, flush: flushProgress },
+    /** Signs out as the menu does: the running activity ends ('signout') and unsent progress goes out first. */
+    signOut: () => backend.signOut(),
+    /** Each feature: switched on, mounted (latched), failed, and what its entry has. */
+    features: featureStates,
+    /** Every shader warm-up so far: name, programs before and after, ms. */
+    latchLog,
+    /**
+     * The renderer's resident counts (programs, geometries, textures) and the JS heap where the browser tells. For draw
+     * calls and triangles use `drawCalls()`: the renderer's own per-frame counters reset at every pass, so read
+     * between frames they hold only the post-processing chain's last pass.
+     */
+    perf: () => {
+      const gl = (w.__codemas as { gl?: THREE.WebGLRenderer } | undefined)?.gl
+      const mem = (performance as unknown as { memory?: { usedJSHeapSize: number } }).memory
+      return {
+        programs: gl?.info.programs?.length ?? null,
+        geometries: gl?.info.memory.geometries ?? null,
+        textures: gl?.info.memory.textures ?? null,
+        heapMB: mem ? Math.round(mem.usedJSHeapSize / 1048576) : null,
+      }
+    },
+    perfSample,
+  }
+
+  // ?perf=1: frame times over the 5 s after the world is ready, in the console
+  if (PERF) {
+    const offPerf = useGame.subscribe((g) => {
+      if (!g.worldReady) return
+      offPerf()
+      void perfSample(5).then((r) => console.log(`PERF avg=${r.avg} p95=${r.p95} max=${r.max} frames=${r.frames} programs=${r.programsBefore}→${r.programsAfter}`))
+    })
   }
 
   // a hot update re-runs this module: drop the old registration and tick hooks first
@@ -359,13 +559,15 @@ if (import.meta.env.DEV && typeof window !== 'undefined') {
     offAuto = onTick(() => {
       const g = useGame.getState()
       if (!g.worldReady || g.phase !== 'ready' || !playerBound()) return
-      // a few frames in, so the first camera pose has settled
+      // a few frames in, so the first camera pose has settled, and once every mounted feature has warmed up
       if (++tries < 10) return
       offAuto?.()
       offAuto = null
-      void startActivity(autostart, params).then((ok) => {
-        if (!ok) console.warn(`[codemas] ?activity=${autostart} did not start`)
-      })
+      void featuresReady()
+        .then(() => startActivity(autostart, params))
+        .then((ok) => {
+          if (!ok) console.warn(`[codemas] ?activity=${autostart} did not start`)
+        })
     })
   }
 }

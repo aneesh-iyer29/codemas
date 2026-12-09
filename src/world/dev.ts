@@ -6,7 +6,8 @@
  *   __codemas.view(hour, name | spec)     pin the camera to a named review view (see VIEWS) or a polar spec
  *   __codemas.land()                       release the pinned camera
  *   __codemas.stats()                      draw calls, triangles, and a 1 s fps sample
- *   __codemas.census(part)                 what a part of the world costs and covers (part: 1..12, center, frontier)
+ *   __codemas.census(part)                 what a part of the world costs and covers (part: 1..12, center, frontier),
+ *                                          plus every mounted feature-<key> and activity-<id> group as its own part
  *   __codemas.terrain(hour)                heights, slopes and cost of a sector's biome terrain
  *   __codemas.drawCalls()                  draw calls + triangles for one render from the current camera
  * scripts/shoot.mjs drives these from a headless browser (with ?shot=1&focus=<part>).
@@ -104,6 +105,15 @@ function partGroups(scene: THREE.Scene, part: string) {
     if (poi) add('poi', `poi-${poi.id}`)
     if (hour === 6) add('spawn town', 'spawn')
   } else add(part, part)
+  return out
+}
+
+/** Every mounted feature World (`feature-<key>`) and running activity World (`activity-<id>`): their own parts. */
+function featureGroups(scene: THREE.Scene) {
+  const out: { label: string; obj: THREE.Object3D }[] = []
+  scene.traverse((o) => {
+    if (/^(feature|activity)-/.test(o.name) && !out.some((g) => g.label === o.name)) out.push({ label: o.name, obj: o })
+  })
   return out
 }
 
@@ -479,12 +489,18 @@ if (import.meta.env.DEV && typeof window !== 'undefined') {
       }
       const all = measure()
       if (!part) return all
-      const groups = partGroups(scene, part)
+      const groups = [...partGroups(scene, part), ...featureGroups(scene)]
       const each: Record<string, { calls: number; triangles: number }> = {}
       for (const g of groups) {
+        // a hidden group (a feature still warming up, a latched part not yet shown) adds nothing, and stays hidden
+        const was = g.obj.visible
+        if (!was) {
+          each[g.label] = { calls: 0, triangles: 0 }
+          continue
+        }
         g.obj.visible = false
         const without = measure()
-        g.obj.visible = true
+        g.obj.visible = was
         each[g.label] = { calls: all.calls - without.calls, triangles: all.triangles - without.triangles }
       }
       return { total: all, groups: each }
@@ -497,6 +513,8 @@ if (import.meta.env.DEV && typeof window !== 'undefined') {
       const groups = partGroups(scene, p)
       const result: Record<string, unknown> = { part: p }
       for (const g of groups) result[g.label] = cost(g.obj, w.__codemas?.colliderStates)
+      // feature and activity Worlds sit outside the parts (FEATURES.md §2.14): each is reported as its own part
+      for (const g of featureGroups(scene)) result[g.label] = cost(g.obj, w.__codemas?.colliderStates)
       if (/^\d+$/.test(p)) {
         const hour = Number(p)
         const sector = groups.find((g) => g.label === 'sector')
