@@ -5,7 +5,7 @@ import { useEffect, useMemo } from 'react'
 import { useFrame } from '@react-three/fiber'
 import * as THREE from 'three'
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js'
-import { CylinderCollider, RigidBody } from '@react-three/rapier'
+import { ConvexHullCollider, CylinderCollider, RigidBody } from '@react-three/rapier'
 import { CLEARING_RADIUS, clockPos, PLAY_RADIUS, POIS, POI_RING, SPAWN } from '../lib/config'
 import { RING_PATH, groundHeight, pathMask, rng } from './shape'
 import { makeSnowyMaterial, roughen } from './materials'
@@ -514,7 +514,24 @@ export function Forest() {
     }),
     [trees, rocks, pines, boulders],
   )
-  const colliders = trees.filter((t) => Math.hypot(t.x, t.z) < PLAY_RADIUS + 20)
+  // a trunk for every pine a player can reach: the wall stands at r 594
+  const colliders = trees.filter((t) => Math.hypot(t.x, t.z) < PLAY_RADIUS + 36)
+  // Rocks from s 0.9 (0.4 m tall and up) collide as the convex hull of the drawn rock (its near level), so the collider
+  // neither stands proud of the rock nor leaves it hollow; you walk up any face of 52° or less and over the top.
+  const rockHulls = useMemo(() => {
+    const pos = boulders.levels[0].geometries[0].attributes.position
+    return rocks.flatMap((r, i) => {
+      if (r.s < 0.9) return []
+      const y = groundHeight(r.x, r.z)
+      _m.fromArray(boulders.matrices, i * 16)
+      const points = new Float32Array(pos.count * 3)
+      for (let k = 0; k < pos.count; k++) {
+        _p.fromBufferAttribute(pos, k).applyMatrix4(_m)
+        points.set([_p.x - r.x, _p.y - y, _p.z - r.z], k * 3)
+      }
+      return [{ points, position: [r.x, y, r.z] as [number, number, number] }]
+    })
+  }, [rocks, boulders])
 
   return (
     <group name="forest" userData={userData}>
@@ -524,8 +541,8 @@ export function Forest() {
         {colliders.map((t, i) => (
           <CylinderCollider key={i} args={[3, 0.6 * t.s]} position={[t.x, groundHeight(t.x, t.z) + 3, t.z]} />
         ))}
-        {rocks.filter((r) => r.s > 1.2).map((r, i) => (
-          <CylinderCollider key={`r${i}`} args={[r.s * 0.5, r.s * 0.9]} position={[r.x, groundHeight(r.x, r.z) + r.s * 0.3, r.z]} />
+        {rockHulls.map((h, i) => (
+          <ConvexHullCollider key={`r${i}`} args={[h.points]} position={h.position} />
         ))}
       </RigidBody>
     </group>
