@@ -72,7 +72,8 @@ export function ProfileForm({ onDone, submitLabel }: { onDone?: () => void; subm
   const existing = useGame((s) => s.profile)
   const user = useGame((s) => s.user)
   const setProfile = useGame((s) => s.setProfile)
-  const [fullName, setFullName] = useState(existing?.full_name ?? user?.name ?? '')
+  // a new profile starts from the first word of the Google name: the box only needs a first name or nickname
+  const [fullName, setFullName] = useState(existing?.full_name ?? user?.name?.trim().split(/\s+/)[0] ?? '')
   const [username, setUsername] = useState(existing?.username ?? '')
   const [look, setLook] = useState<Avatar>(existing?.avatar ?? DEFAULT_AVATAR)
   const [touched, setTouched] = useState(false)
@@ -106,7 +107,7 @@ export function ProfileForm({ onDone, submitLabel }: { onDone?: () => void; subm
         <label className="field">
           <span>Your name</span>
           <input value={fullName} onChange={(e) => setFullName(e.target.value)} autoComplete="name" maxLength={60} />
-          <small className="hint">Private. Only you see this.</small>
+          <small className="hint">Private: other players never see it. A first name or nickname is fine.</small>
           {touched && nProblem && <small className="error">{nProblem}</small>}
         </label>
         <label className="field">
