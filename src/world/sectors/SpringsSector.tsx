@@ -209,8 +209,9 @@ function build() {
   const reachable = (x: number, z: number, r: number) => Math.hypot(x, z) < 594 && !railBlocked(x, z, r)
   // lava and granite boulders that stand 0.8 m or more over the ground round them (either side of the drawn split at
   // 1.3; lower ones are steps): boxes in the rock's own frame (turned and scaled with it), centred on it, in tiers
-  // topped 0.78 m (so the lowest can't be stepped onto) over the highest ground at its foot and then every 0.6 m up to
-  // 0.1 of its height under its top. Each is the largest that keeps its sides within `slack` outside the rock's surface
+  // topped 0.95 m over the highest ground at its foot (past the player's climb, about 0.9 m: its 0.7 m step, the
+  // controller's 0.05 m gap and the rim of its round foot riding up an edge, so the lowest can't be climbed onto) and
+  // then every 0.6 m up to 0.1 of its height under its top. Each is the largest that keeps its sides within `slack` outside the rock's surface
   // points showing between its foot and 0.35 m under its top (the rock is lumpy: kept strictly inside, a box would
   // stand a metre in from most of its faces): 0.35 m round the lava, 0.6 m round the granite, whose rounder, smoother
   // sides would otherwise stand more than 0.4 m out past a box's sides over a quarter of their faces. The lowest tier of
@@ -293,7 +294,7 @@ function build() {
     const cap = top - 0.1 * sy
     let y0 = gLo - 0.5
     for (let k = 0; ; k++) {
-      const t = Math.min(gHi + 0.78 + 0.6 * k, cap)
+      const t = Math.min(gHi + 0.95 + 0.6 * k, cap)
       if (k && t - y0 < 0.4) break
       const R = rects(k ? y0 : -Infinity, t - 0.35)
       if (!R.length) break
