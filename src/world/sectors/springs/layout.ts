@@ -3,11 +3,12 @@
  * along the centre line, v = metres toward the 8 o'clock side) and converted to world coordinates here, on
  * the real ground. Deterministic (seeded); computed once on first use.
  */
+import { railBlocked } from '../../rail/route'
 import { groundHeight, pathMask, rng } from '../../shape'
 import { blocked } from '../frame'
 import { ashAt, BATH, BATH_LEVEL, BIOME, BREACH, cascadeAt, CAUSEWAY, causewayE, GEYSER, hillAt, lavaAt, MAPLES, POND, STREAM, toU, toV, uvToXZ, VOLC, VOLCANO, streamDist } from '../biomes/springs'
 import { densityAt } from '../biomes/util'
-import type { Item } from '../scatter'
+import type { Item, Shape } from '../scatter'
 import type { PoolDef } from './pools'
 import type { SteamSource } from './steam'
 
@@ -322,8 +323,10 @@ function build() {
   const basalt: Item[] = []
   /** snow lying on some of the causeway's column tops */
   const caps: Item[] = []
-  /** One collider per outcrop (the tall middle of the cluster): x, z, radius, ground, top. */
+  /** One collider per causeway pillar: x, z, radius, ground, top. */
   const outcropShapes: { x: number; z: number; r: number; y0: number; y1: number }[] = []
+  /** The outcrops' colliders: a drum in each column of 0.8 m or more. */
+  const outcropDrums: Shape[] = []
   {
     // causeway: a hex grid over the biome's dome; each column's top is the ground quantised to 0.3 m steps,
     // so the dome reads as hexagonal terraces you climb (the terrain carries you, the columns follow it)
@@ -386,27 +389,67 @@ function build() {
       // stretched along `dir` (aspect ~1.8), ragged edge, tallest at the leading end, stepping down in 0.35 m tiers
       const ca = Math.cos(dir), sa = Math.sin(dir)
       const along = rad * 1.35, across = rad * 0.75
+      // the cells by grid index, for the shafts below: a column's or a hole's ground and top (a hole's top is its
+      // ground), or null past the ragged edge or the wedge
+      const cells = new Map<number, { x: number; z: number; g: number; top: number; tall: boolean } | null>()
+      const key = (i: number, j: number) => (i + 10) * 32 + j + 10
       for (let j = -9; j <= 9; j++)
         for (let i = -9; i <= 9; i++) {
           const lu = (i + (j % 2 ? 0.5 : 0)) * s, lv = j * s * 0.866
           const pa = lu * ca + lv * sa, pc = -lu * sa + lv * ca
           const rag = 1 + 0.22 * Math.sin(Math.atan2(pc, pa) * 3 + u) + 0.12 * Math.sin(Math.atan2(pc, pa) * 7 + v)
           const d = Math.hypot(pa / along, pc / across) / rag
-          if (d > 1 || r2() < 0.08) continue
+          if (d > 1) {
+            cells.set(key(i, j), null)
+            continue
+          }
+          const hole = r2() < 0.08
           const cu = u + lu, cv = v + lv
-          if (Math.abs(Math.atan2(cv, cu)) * 57.2958 > 14) continue
+          if (Math.abs(Math.atan2(cv, cu)) * 57.2958 > 14) {
+            cells.set(key(i, j), null)
+            continue
+          }
           const [x, z] = uvToXZ(cu, cv)
           const g = groundHeight(x, z)
+          if (hole) {
+            cells.set(key(i, j), { x, z, g, top: g, tall: false })
+            continue
+          }
           const lead = 0.35 + 0.65 * (0.5 + 0.5 * pa / along)
           const raw = 0.4 + hmax * lead * (1 - d * d * 0.85) * (0.8 + r2() * 0.35)
           const h = Math.max(0.35, Math.round(raw / 0.35) * 0.35)
           basalt.push({ x, y: g - 0.8, z, sx: Rc, sz: Rc, sy: h + 0.8, ry: 0.2, color: r2() < 0.5 ? '#e8eaee' : '#c9ccd4' })
           if (h < 0.55 && r2() < 0.3) caps.push({ x, y: g + h, z, sx: Rc, sz: Rc, ry: 0.2 })
+          cells.set(key(i, j), { x, z, g, top: g + h, tall: h >= 0.8 })
+          // its collider, from the 1.05 m tier up (the lower ones are steps): a drum inside the hexagon (0.9 of its
+          // inner radius) up to its top. One per column, as neighbouring tops differ by half a metre at the median and
+          // by up to 2 m: a box over several would stand under most of them or over some.
+          if (h >= 0.8 && Math.hypot(x, z) < 594 && !railBlocked(x, z, 0.66)) outcropDrums.push({ kind: 'cyl', x, y: g + (h - 0.8) / 2, z, r: 0.66, hh: (h + 0.8) / 2 })
         }
-      // one collider over the tall end of the cluster
-      const tu = u + ca * along * 0.35, tv = v + sa * along * 0.35
-      const c = P(tu, tv)
-      if (inWedge(tu, tv, across)) outcropShapes.push({ x: c.x, z: c.z, r: across * 0.95, y0: c.y - 0.5, y1: c.y + 0.4 + hmax * 0.6 })
+      // shafts: holes and low columns walled in by drums more than 1.2 m over their ground all round would trap a
+      // player who dropped in, so a drum fills each to a tier under its lowest wall
+      const seen = new Set<number>()
+      for (const [k0, c0] of cells) {
+        if (!c0 || c0.tall || seen.has(k0)) continue
+        const shaft = [k0]
+        seen.add(k0)
+        let open = false, exit = Infinity, wall = Infinity
+        for (let n = 0; n < shaft.length; n++) {
+          const i = Math.floor(shaft[n] / 32) - 10, j = (shaft[n] % 32) - 10, c = cells.get(shaft[n])!
+          const odd = j % 2 !== 0
+          for (const [di, dj] of [[-1, 0], [1, 0], [odd ? 0 : -1, -1], [odd ? 1 : 0, -1], [odd ? 0 : -1, 1], [odd ? 1 : 0, 1]]) {
+            const k = key(i + di, j + dj), nc = cells.get(k)
+            if (!nc) open = true
+            else if (nc.tall) (exit = Math.min(exit, nc.top - c.g)), (wall = Math.min(wall, nc.top))
+            else if (!seen.has(k)) seen.add(k), shaft.push(k)
+          }
+        }
+        if (open || exit <= 1.2) continue
+        for (const k of shaft) {
+          const c = cells.get(k)!
+          if (wall - 0.35 > c.top && Math.hypot(c.x, c.z) < 594 && !railBlocked(c.x, c.z, 0.66)) outcropDrums.push({ kind: 'cyl', x: c.x, y: (c.g - 0.8 + wall - 0.35) / 2, z: c.z, r: 0.66, hh: (wall - 0.35 - c.g + 0.8) / 2 })
+        }
+      }
       claim(P(u, v), rad * 1.35 + 1)
     }
   }
@@ -1062,7 +1105,7 @@ function build() {
 
   return {
     terraces, spills, pools, stream, pond, lake, spill, geyser, bridge, bath, shrine, gazebo, torii, lanterns,
-    boardwalks, fence, benches, mudPots, vents, hotVents, bigVents, basalt, outcropShapes, lava, granite, dune, fences,
+    boardwalks, fence, benches, mudPots, vents, hotVents, bigVents, basalt, outcropShapes, outcropDrums, lava, granite, dune, fences,
     maples, maples2, bamboo, ferns, moss, reeds, stones, signs, kits, racks, eggs, picnic, closed, jizo, cairns, umbrellas, woodpiles, spouts, basins, caps, footbath, knobs, bathPool, mats,
     soak, ducks, walkers, cranes, fox, birdsAt, plumes, sources, volc, screens, snags, obsidian, fissures,
   }
