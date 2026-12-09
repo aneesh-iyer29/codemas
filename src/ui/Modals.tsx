@@ -408,7 +408,10 @@ function BoardModal() {
         <section>
           <h3>How it works</h3>
           <ol className="steps">
-            <li>Every day from Dec 14 to Dec 25, a new present appears under the tree at <strong>noon Eastern</strong>.</li>
+            <li>
+              Every day from {dayDateLabel(1)} to {dayDateLabel(DAYS.length)}, a new present appears under the tree at{' '}
+              <strong>noon Eastern</strong>.
+            </li>
             <li>Open it. It holds either a cipher or a note pointing to where the cipher is hidden. Points start falling the moment it releases.</li>
             <li>Days 1 to 11 stand on their own, so solve them in any order. Day 12 brings them all together.</li>
             <li>Each solve grows a branch on the tree. Grow all 11 and climb to the star for the last present.</li>

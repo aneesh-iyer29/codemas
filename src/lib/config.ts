@@ -99,6 +99,13 @@ export const DAYS = Array.from({ length: DAY_COUNT }, (_, i) => i + 1)
 export const dayDateLabel = (day: number) =>
   releaseAt(day).toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'America/New_York' })
 
+/** The run of days the way copy says it, read from the schedule: 'Dec 14 to 25' (or 'Nov 30 to Dec 11' across a month). */
+export const DATES_LABEL = (() => {
+  const [m1, d1] = dayDateLabel(1).split(' ')
+  const [m2, d2] = dayDateLabel(DAY_COUNT).split(' ')
+  return m1 === m2 ? `${m1} ${d1} to ${d2}` : `${m1} ${d1} to ${m2} ${d2}`
+})()
+
 /** Latest released day at time `now` (0 before Day 1). */
 export function currentDay(now: Date): number {
   let d = 0
@@ -134,7 +141,7 @@ export const spawnLocked = (at: Date) => LOCK_SPAWN && at.getTime() < LAUNCH.get
 export const PRIVACY_URL = 'https://codemas.aneeshiyer.com/privacy'
 export const TERMS_URL = 'https://codemas.aneeshiyer.com/terms'
 /** What Codemas is, in one line (keep in step with the static intro in index.html). */
-export const ABOUT_LINE = 'A new Codebusters cipher every day at noon ET, Dec 14 to 25, 2026, in a snowy 3D world you explore with other players.'
+export const ABOUT_LINE = `A new Codebusters cipher every day at noon ET, ${DATES_LABEL}, 2026, in a snowy 3D world you explore with other players.`
 /** Why Codemas uses Google sign-in, wherever someone can sign in or read about it. */
 export const SIGNIN_LINE = 'For players 13 and older. Sign in to save your progress: Google shares your name, email address, profile picture and Google account ID with Codemas. Other players never see them.'
 export const SCHOOL_TIP = 'School account blocked? Try a personal Google account.'

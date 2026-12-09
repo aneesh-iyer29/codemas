@@ -5,7 +5,7 @@ import * as THREE from 'three'
 import { CuboidCollider, CylinderCollider, RigidBody } from '@react-three/rapier'
 import { backend } from '../lib/backend'
 import { formatCountdown, useClock } from '../lib/clock'
-import { LAUNCH, nextRelease, SPAWN, spawnLocked } from '../lib/config'
+import { DATES_LABEL, LAUNCH, nextRelease, SPAWN, spawnLocked } from '../lib/config'
 import { registerInteractable } from '../lib/runtime'
 import { useGame } from '../lib/store'
 import type { LeaderRow } from '../lib/types'
@@ -558,7 +558,7 @@ export function Spawn() {
           title="How it works"
           lines={[
             'A new present appears under the tree',
-            'every day at noon ET, Dec 14 to 25.',
+            `every day at noon ET, ${DATES_LABEL}.`,
             'Some hold a cipher. Others point to the',
             'place around the map where it hides.',
             'Solve days 1 to 11 in any order. Each',
