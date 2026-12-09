@@ -8,9 +8,16 @@ import type {
 import { DEFAULT_AVATAR } from './types'
 import type { ActPresence } from '../activity/types'
 import { isActivityId } from '../activity/registry'
+import { kv, type LocalKV } from './kv'
 
 const SUPABASE_URL = import.meta.env.VITE_SUPABASE_URL as string | undefined
 const SUPABASE_ANON_KEY = import.meta.env.VITE_SUPABASE_ANON_KEY as string | undefined
+const query = typeof location !== 'undefined' ? new URLSearchParams(location.search) : null
+/**
+ * Demo content (fake players, names, seeds and board rows): dev builds, or `?demo=1` in any build. In dev, `?demo=0`
+ * previews production's local mode (add `&bots=0` for the presence bots).
+ */
+const DEMO = import.meta.env.DEV ? query?.get('demo') !== '0' : query?.get('demo') === '1'
 
 /** Every solve earns the base; solving early adds a bonus that starts at BONUS_POINTS and drops 1 point a minute. */
 export const BASE_POINTS = 1000
@@ -27,12 +34,30 @@ export function scoreFor(release: Date, solved: Date): number {
   return BASE_POINTS + Math.max(0, BONUS_POINTS - minutes)
 }
 
+/** Error codes passed through as they are: the server raises them as the exception message. */
+const knownCodes = new Set(['USERNAME_NOT_ALLOWED', 'NOT_RELEASED', 'NOT_FOUND', 'RATE_LIMITED', 'NO_PROFILE', 'NOT_SIGNED_IN', 'NO_ANSWER_SET'])
+
+/**
+ * Adds uppercase error codes (`'BAD_CATCH'`) to the ones `friendlyError` passes through, so `kernel.rpc` and the
+ * backend reject with `Error(code)` rather than the server's whole message. A code is matched as a whole token of the
+ * message, so `NAME_NOT_ALLOWED` never matches inside `USERNAME_NOT_ALLOWED`.
+ */
+export function registerErrorCodes(codes: readonly string[]): void {
+  for (const c of codes) if (/^[A-Z][A-Z0-9_]*$/.test(c)) knownCodes.add(c)
+}
+registerErrorCodes(['BAD_FEATURE', 'BAD_PROGRESS', 'TOO_MANY_IDS'])
+
+/**
+ * A server error as a code the UI can word: a registered code in the message is that code; SQLSTATE 42501 (a function
+ * not granted to anon, or RLS refusing a row) is NOT_SIGNED_IN; anything else keeps its message. A unique violation
+ * (23505) keeps its message too: only saving a profile turns it into USERNAME_TAKEN (`saveProfile`).
+ */
 function friendlyError(e: { message?: string; code?: string } | null): Error {
   const msg = e?.message ?? 'Something went wrong'
-  if (e?.code === '23505' || /duplicate key/.test(msg)) return new Error('USERNAME_TAKEN')
-  for (const known of ['USERNAME_NOT_ALLOWED', 'NOT_RELEASED', 'NOT_FOUND', 'RATE_LIMITED', 'NO_PROFILE', 'NOT_SIGNED_IN', 'NO_ANSWER_SET']) {
-    if (msg.includes(known)) return new Error(known)
+  for (const token of msg.match(/[A-Z][A-Z0-9_]+/g) ?? []) {
+    if (knownCodes.has(token)) return new Error(token)
   }
+  if (e?.code === '42501') return new Error('NOT_SIGNED_IN')
   return new Error(msg)
 }
 
@@ -360,6 +385,32 @@ function profileNames(sb: SupabaseClient) {
   }
 }
 
+/** What runs before a sign-out reaches the backend; activity/store.ts binds it. */
+let beforeSignOut: () => Promise<void> = async () => {}
+/**
+ * @internal activity/store.ts: work that needs the session, done before it goes (the running activity ends with
+ * 'signout' and unsent progress is sent).
+ */
+export function bindBeforeSignOut(f: () => Promise<void>): void {
+  beforeSignOut = f
+}
+/** Runs `beforeSignOut`, for at most 3 s: signing out never waits on a stuck network. Never rejects. */
+async function prepareSignOut(): Promise<void> {
+  let timer: ReturnType<typeof setTimeout> | undefined
+  try {
+    await Promise.race([
+      Promise.resolve()
+        .then(() => beforeSignOut())
+        .catch((e) => console.warn('[codemas] before sign-out', e)),
+      new Promise<void>((r) => {
+        timer = setTimeout(r, 3000)
+      }),
+    ])
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
 function supabaseBackend(sb: SupabaseClient): Backend {
   const toUser = (u: { id: string; email?: string; user_metadata?: Record<string, unknown> } | null | undefined): AuthUser | null =>
     u ? { id: u.id, email: u.email, name: (u.user_metadata?.full_name as string) ?? (u.user_metadata?.name as string) } : null
@@ -384,6 +435,7 @@ function supabaseBackend(sb: SupabaseClient): Backend {
       if (error) throw friendlyError(error)
     },
     async signOut() {
+      await prepareSignOut()
       await sb.auth.signOut()
     },
     async getProfile() {
@@ -398,6 +450,8 @@ function supabaseBackend(sb: SupabaseClient): Backend {
       if (!s.session) throw new Error('NOT_SIGNED_IN')
       const row = { id: s.session.user.id, full_name: p.full_name.trim(), username: p.username, avatar: p.avatar }
       const { data, error } = await sb.from('profiles').upsert(row).select('id, full_name, username, avatar').single()
+      // the upsert conflicts on the id, so the one unique key it can break is profiles.username
+      if (error?.code === '23505' || /duplicate key/.test(error?.message ?? '')) throw new Error('USERNAME_TAKEN')
       if (error) throw friendlyError(error)
       return data as Profile
     },
@@ -450,7 +504,8 @@ function supabaseBackend(sb: SupabaseClient): Backend {
     async leaderboard() {
       const { data, error } = await sb.rpc('leaderboard')
       if (error) throw friendlyError(error)
-      return ((data ?? []) as LeaderRow[]).map((r) => ({ ...r, avatar: { ...DEFAULT_AVATAR, ...r.avatar } }))
+      // user_id is filled on the caller's own row only (0001); avatars through the same check as presence metadata
+      return ((data ?? []) as LeaderRow[]).map((r) => ({ ...r, user_id: r.user_id ?? null, avatar: cleanAvatar(r.avatar) }))
     },
     async globalProgress() {
       const { data, error } = await sb.rpc('global_progress')
@@ -554,7 +609,10 @@ function supabaseBackend(sb: SupabaseClient): Backend {
 // ---------------------------------------------------------------------------------------------------------
 // Local demo: no server needed. Progress lives in localStorage, and other browser tabs show up as other
 // players (BroadcastChannel), so the whole world can be tried before Supabase is set up.
-// Pretend it's another day with ?asof=2026-12-18T18:00:00Z (defaults to Day 3, Dec 16 1pm ET).
+// Dev builds pretend it's another day with ?asof=2026-12-18T18:00:00Z (the demo defaults to Day 3, Dec 16 1pm ET;
+// ?demo=0 keeps the real date); production builds keep the real clock.
+// Each tab is one player, captured at boot: ?as=name (kept in sessionStorage, so a reload stays that player), else this
+// tab's player from before a reload, else the last player signed in on this device.
 // ---------------------------------------------------------------------------------------------------------
 const DEMO_QUESTIONS: Record<number, { title: string; clue: string; hide: HideSpot; prompt: string; pdf?: string; answer: string }> = {
   1: {
@@ -581,34 +639,48 @@ const DEMO_QUESTIONS: Record<number, { title: string; clue: string; hide: HideSp
 }
 
 function localBackend(): Backend {
-  const asof = new URLSearchParams(location.search).get('asof')
-  setNow(asof ? new Date(asof) : new Date('2026-12-16T18:00:00Z'))
-
-  const read = <T,>(k: string, d: T): T => {
-    try {
-      const v = localStorage.getItem('codemas:' + k)
-      return v ? (JSON.parse(v) as T) : d
-    } catch {
-      return d
-    }
+  // dev builds only: ?asof pins the clock, else the demo pins Day 3; ?demo=0 keeps the real date, as production does
+  if (import.meta.env.DEV) {
+    const asof = query?.get('asof')
+    if (asof) setNow(new Date(asof))
+    else if (DEMO) setNow(new Date('2026-12-16T18:00:00Z'))
   }
-  const write = (k: string, v: unknown) => localStorage.setItem('codemas:' + k, JSON.stringify(v))
+
+  const read = <T,>(k: string, d: T): T => kv.read<T>(k, d)
+  const write = (k: string, v: unknown) => kv.write(k, v)
   const authListeners = new Set<(u: AuthUser | null) => void>()
 
-  const user = (): AuthUser | null => read<AuthUser | null>('user', null)
   /** A local test account: the same name always maps to the same player (and its saved progress). */
   const localUser = (raw: string): AuthUser => {
     const name = raw.trim().slice(0, 24) || 'tester'
     const slug = name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'tester'
     return { id: `local-${slug}`, name, email: `${slug}@localhost.test` }
   }
-  // ?as=name signs straight in as that test player (handy for testing two players in two tabs)
-  const as = new URLSearchParams(location.search).get('as')
-  if (as) {
-    const u = localUser(as)
-    write('lastName', u.name)
-    write('user', u)
+  /** This tab's player, kept across reloads of this tab only. */
+  const TAB_KEY = 'codemas:tab-user'
+  const tabRead = (): AuthUser | null => {
+    try {
+      const s = sessionStorage.getItem(TAB_KEY)
+      const u = s ? (JSON.parse(s) as AuthUser | null) : null
+      return u && typeof u.id === 'string' ? u : null
+    } catch {
+      return null
+    }
   }
+  const tabWrite = (u: AuthUser | null) => {
+    try {
+      if (u) sessionStorage.setItem(TAB_KEY, JSON.stringify(u))
+      else sessionStorage.removeItem(TAB_KEY)
+    } catch {
+      /* this tab keeps its player in memory only */
+    }
+  }
+  // ?as=name signs this tab straight in as that test player (two players in two tabs); it never changes other tabs
+  const as = query?.get('as')
+  let me: AuthUser | null = as ? localUser(as) : (tabRead() ?? read<AuthUser | null>('user', null))
+  if (as && me) write('lastName', me.name)
+  tabWrite(me)
+  const user = (): AuthUser | null => me
   const meta = (day: number): QuestionMeta => {
     const q = DEMO_QUESTIONS[day]
     return {
@@ -632,11 +704,16 @@ function localBackend(): Backend {
     },
     async signIn(name?: string) {
       const u = localUser(name ?? read<string>('lastName', 'tester'))
+      me = u
+      tabWrite(u)
       write('lastName', u.name)
-      write('user', u)
+      write('user', u) // new tabs open as this player
       authListeners.forEach((cb) => cb(u))
     },
     async signOut() {
+      await prepareSignOut()
+      me = null
+      tabWrite(null)
       write('user', null)
       authListeners.forEach((cb) => cb(null))
     },
@@ -679,8 +756,11 @@ function localBackend(): Backend {
       const solves = read<Solve[]>('solves:' + u.id, [])
       const prior = solves.find((s) => s.day === day)
       if (prior) return { correct: true, already: true, score: prior.score }
-      const norm = (s: string) => s.toUpperCase().replace(/[^A-Z0-9]/g, '')
-      const answer = DEMO_QUESTIONS[day]?.answer ?? `PLACEHOLDER${day}`
+      // as the server does it: accents dropped (NFKD, then no combining marks), then letters and digits only
+      const norm = (s: string) => s.normalize('NFKD').replace(/[\u0300-\u036f]/g, '').toUpperCase().replace(/[^A-Z0-9]/g, '')
+      // days without a written answer: the demo takes PLACEHOLDER<day>; elsewhere they aren't ready, as on the server
+      const answer = DEMO_QUESTIONS[day]?.answer ?? (DEMO ? `PLACEHOLDER${day}` : null)
+      if (answer === null) throw new Error('NO_ANSWER_SET')
       await new Promise((r) => setTimeout(r, 350))
       if (norm(guess) !== norm(answer)) return { correct: false }
       const at = now()
@@ -703,8 +783,9 @@ function localBackend(): Backend {
       const u = user()
       const prof = u ? read<Profile | null>('profile:' + u.id, null) : null
       const solves = u ? read<Solve[]>('solves:' + u.id, []) : []
+      // invented players exist only in the demo (dev builds or ?demo=1); like the server's rows, theirs carry no id
       const fake = (username: string, coat: string, scores: number[], early: number, first: number[]): LeaderRow => ({
-        user_id: username,
+        user_id: null,
         username,
         avatar: { ...DEFAULT_AVATAR, coat },
         scores: Object.fromEntries(scores.map((s, i) => [String(i + 1), s]).filter(([, s]) => (s as number) > 0)),
@@ -714,13 +795,16 @@ function localBackend(): Backend {
         first_solves: first,
         early,
       })
-      const rows: LeaderRow[] = [
-        // solved 13, 38 and 55 minutes after release; 29 and 21; 80, a day late and 149; 194
-        fake('frostbyte', '#3b6fb6', [2487, 2462, 2445], 3, [1, 3]),
-        fake('vigenere_vibes', '#7a4fb0', [2471, 2479], 2, [2]),
-        fake('patristocrat', '#2f8f6f', [2420, 1000, 2351], 0, []),
-        fake('mistletoe_hill', '#d0743c', [2306], 0, []),
-      ]
+      const rows: LeaderRow[] = DEMO
+        ? [
+            // solved 13, 38 and 55 minutes after release; 29 and 21; 80, a day late and 149; 194
+            fake('frostbyte', '#3b6fb6', [2487, 2462, 2445], 3, [1, 3]),
+            fake('vigenere_vibes', '#7a4fb0', [2471, 2479], 2, [2]),
+            fake('patristocrat', '#2f8f6f', [2420, 1000, 2351], 0, []),
+            fake('mistletoe_hill', '#d0743c', [2306], 0, []),
+          ]
+        : []
+      // like the server: your own row always, solves or not
       if (prof) {
         rows.push({
           user_id: prof.id,
@@ -737,8 +821,11 @@ function localBackend(): Backend {
       return rows.sort((a, b) => b.total - a.total)
     },
     async globalProgress() {
-      const mine = read<Solve[]>('solves:' + user()?.id, []).length
-      return { solves: 140 + mine, solvers: 61, players: 88 }
+      const u = user()
+      const mine = u ? read<Solve[]>('solves:' + u.id, []).length : 0
+      if (DEMO) return { solves: 140 + mine, solvers: 61, players: 88 }
+      // outside the demo nobody is invented: this device's player is everyone there is
+      return { solves: mine, solvers: mine ? 1 : 0, players: u && read<Profile | null>('profile:' + u.id, null) ? 1 : 0 }
     },
     async serverTime() {
       return Date.now() // every tab is on this machine
@@ -822,5 +909,103 @@ function localBackend(): Backend {
 export const IS_LOCALHOST =
   typeof location !== 'undefined' && /^(localhost|127\.0\.0\.1|\[::1\]|.+\.localhost)$/.test(location.hostname)
 const useSupabase = !!(SUPABASE_URL && SUPABASE_ANON_KEY) && (!IS_LOCALHOST || import.meta.env.VITE_LOCAL_SUPABASE === '1')
+const client: SupabaseClient | null = useSupabase ? createClient(SUPABASE_URL!, SUPABASE_ANON_KEY!) : null
 
-export const backend: Backend = useSupabase ? supabaseBackend(createClient(SUPABASE_URL!, SUPABASE_ANON_KEY!)) : localBackend()
+export const backend: Backend = client ? supabaseBackend(client) : localBackend()
+
+// ---------------------------------------------------------------------------------------------------------
+// The kernel (FEATURES.md §2.12): what feature api.ts files build on, choosing their half by `kernel.mode`.
+// ---------------------------------------------------------------------------------------------------------
+export interface Kernel {
+  mode: 'supabase' | 'local'
+  /** Dev builds or `?demo=1`: fake players, names, seeds and board rows. Production's local mode invents nobody. */
+  demo: boolean
+  /** The Supabase client (null in local mode), for `postgres_changes` and storage. Prefer `rpc` for calls. */
+  sb: SupabaseClient | null
+  /**
+   * Calls a Postgres function. Rejects with friendlyError codes (`Error('NOT_SIGNED_IN')`, registered codes; any other
+   * error, a unique violation included, keeps its message); in local mode with `Error('LOCAL_MODE')`.
+   */
+  rpc<T>(fn: string, args?: Record<string, unknown>): Promise<T>
+  /**
+   * The signed-in player's id (a uuid, or `local-<name>` in local mode), or null. Null too until the first sign-in check
+   * finishes, a moment after load: `onUser` hears when it changes.
+   */
+  userId(): string | null
+  /** Their username once they have a profile, else null. */
+  username(): string | null
+  /**
+   * Calls `cb(id)` whenever `userId()` changes: the first sign-in check finishing, signing in or out, another account.
+   * Per-player state you hold (loaded progress, kv values keyed by the id) is the old player's then: load it again.
+   * Returns the unsubscribe.
+   */
+  onUser(cb: (id: string | null) => void): () => void
+  /** Device storage under `codemas:` (src/lib/kv.ts). Put the player's id in per-player keys. */
+  kv: LocalKV
+  /** Server time in epoch ms (local mode: this machine's clock). Most code wants `worldNow()` instead. */
+  serverTime(): Promise<number>
+}
+
+type Identity = { id: string | null; username: string | null }
+let identity: () => Identity = () => ({ id: null, username: null })
+/** @internal store.ts binds the signed-in player here (this file can't import the store, which imports it). */
+export function bindIdentity(get: () => Identity): void {
+  identity = get
+}
+/** The first sign-in check has finished (store.ts says so): until then `userId()` is null whoever is signed in. */
+let known = false
+let knownWaiters: (() => void)[] = []
+let lastId: string | null = null
+const userSubs = new Set<(id: string | null) => void>()
+/**
+ * @internal store.ts, whenever the player or the phase changes: `isKnown` once the first sign-in check has finished.
+ * Tells `kernel.onUser` listeners when the id changed.
+ */
+export function identityChanged(isKnown: boolean): void {
+  if (isKnown && !known) {
+    known = true
+    const w = knownWaiters
+    knownWaiters = []
+    w.forEach((f) => f())
+  }
+  const id = identity().id
+  if (id === lastId) return
+  lastId = id
+  userSubs.forEach((cb) => {
+    try {
+      cb(id)
+    } catch (e) {
+      console.error('[codemas] a kernel.onUser listener threw', e)
+    }
+  })
+}
+/** @internal progress.ts: whether the first sign-in check has finished. */
+export function identityKnown(): boolean {
+  return known
+}
+/** @internal progress.ts: resolves once the first sign-in check has finished. */
+export function identityReady(): Promise<void> {
+  return known ? Promise.resolve() : new Promise((resolve) => knownWaiters.push(resolve))
+}
+
+export const kernel: Kernel = {
+  mode: backend.mode,
+  demo: DEMO,
+  sb: client,
+  async rpc<T>(fn: string, args?: Record<string, unknown>): Promise<T> {
+    if (!client) throw new Error('LOCAL_MODE')
+    const { data, error } = await client.rpc(fn, args)
+    if (error) throw friendlyError(error)
+    return data as T
+  },
+  userId: () => identity().id,
+  username: () => identity().username,
+  onUser(cb) {
+    userSubs.add(cb)
+    return () => {
+      userSubs.delete(cb)
+    }
+  },
+  kv,
+  serverTime: () => backend.serverTime(),
+}

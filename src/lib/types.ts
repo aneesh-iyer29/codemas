@@ -42,7 +42,8 @@ export type Solve = { day: number; solved_at: string; score: number }
 export type SubmitResult = { correct: boolean; score?: number; already?: boolean }
 
 export type LeaderRow = {
-  user_id: string
+  /** Only on the caller's own row (the server fills no one else's); key rows by `user_id ?? username`. */
+  user_id: string | null
   username: string
   avatar: Avatar
   scores: Record<string, number>

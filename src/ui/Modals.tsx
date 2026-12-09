@@ -350,7 +350,7 @@ function LeaderboardTable() {
         </thead>
         <tbody>
           {rows.map((r, i) => (
-            <tr key={r.user_id} className={r.user_id === me ? 'me' : ''}>
+            <tr key={r.user_id ?? r.username} className={r.user_id && r.user_id === me ? 'me' : ''}>
               <td className="num rank">{i + 1}</td>
               <td>
                 <span className="who">

@@ -114,7 +114,7 @@ function LeaderList() {
         </Text>
       )}
       {top.map((r, i) => (
-        <group key={r.user_id} position={[0, 0.85 - i * 0.36, 0]}>
+        <group key={r.user_id ?? r.username} position={[0, 0.85 - i * 0.36, 0]}>
           <Text font={MONO} fontSize={0.23} color={GOLD} anchorX="left" anchorY="top">{String(i + 1)}</Text>
           <Text font={BODY} fontSize={0.24} color={CREAM} anchorX="left" anchorY="top" position={[0.4, 0, 0]}>{r.username}</Text>
           <Text font={MONO} fontSize={0.23} color={CREAM} anchorX="right" anchorY="top" position={[w - 0.8, 0, 0]}>{r.total.toLocaleString()}</Text>

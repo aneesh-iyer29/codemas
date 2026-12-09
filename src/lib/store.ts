@@ -1,5 +1,5 @@
 import { create } from 'zustand'
-import { backend } from './backend'
+import { backend, bindIdentity, identityChanged } from './backend'
 import { poiById } from './config'
 import { chime } from './audio'
 import { poiActivityLine } from '../features/flags'
@@ -44,6 +44,8 @@ type State = {
   worldReady: boolean
   /** The loader has finished fading out: until then the HUD stays inert and hidden underneath it. */
   loaderGone: boolean
+  /** "A new version is ready" is showing (a deploy replaced a chunk this page needs): `noteNewVersion`. */
+  newVersion: boolean
 
   boot(): Promise<void>
   setUser(u: AuthUser | null): Promise<void>
@@ -86,6 +88,7 @@ export const useGame = create<State>((set, get) => ({
   remoteCount: 0,
   worldReady: false,
   loaderGone: false,
+  newVersion: false,
 
   async boot() {
     backend.onAuthChange((u) => void get().setUser(u))
@@ -206,6 +209,44 @@ export const useGame = create<State>((set, get) => ({
     set({ growing: null, mode: 'play' })
   },
 }))
+
+/**
+ * Whether an error is a script or style chunk that failed to load. After a deploy the old chunks are gone (the
+ * server answers 404), so an open tab's next lazy load fails this way.
+ */
+export function isChunkError(e: unknown): boolean {
+  const o = (typeof e === 'object' && e !== null ? e : {}) as { name?: unknown; message?: unknown }
+  const msg = typeof o.message === 'string' ? o.message : String(e ?? '')
+  return (
+    o.name === 'ChunkLoadError' ||
+    /Failed to fetch dynamically imported module|error loading dynamically imported module|Importing a module script failed|Unable to preload CSS|Failed to load module script/i.test(msg)
+  )
+}
+
+let newVersionAt = -Infinity
+/**
+ * A chunk failed to load because a deploy replaced it (`vite:preloadError`, or an error boundary that caught a chunk
+ * error): shows "A new version is ready" with a Reload button, at most once a minute.
+ */
+export function noteNewVersion(): void {
+  const t = performance.now()
+  if (useGame.getState().newVersion || t - newVersionAt < 60_000) return
+  newVersionAt = t
+  useGame.setState({ newVersion: true })
+}
+
+// the kernel's userId() and username() (FEATURES.md §2.12) follow the signed-in player here
+bindIdentity(() => {
+  const s = useGame.getState()
+  return { id: s.user?.id ?? null, username: s.profile?.username ?? null }
+})
+// and kernel.onUser (and loadProgress, which waits for the first sign-in check) hears when that player changes: the
+// check has finished once a user is known or the phase has left 'loading'
+const identityKnownIn = (s: { phase: string; user: AuthUser | null }) => s.phase !== 'loading' || !!s.user
+useGame.subscribe((s, p) => {
+  if (s.user?.id !== p.user?.id || identityKnownIn(s) !== identityKnownIn(p)) identityChanged(identityKnownIn(s))
+})
+identityChanged(identityKnownIn(useGame.getState()))
 
 /** A stable shuffle of the 11 branch segments for each player, so branches grow in a different order for everyone. */
 export function growthOrder(seed: string): number[] {
