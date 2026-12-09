@@ -474,8 +474,9 @@ const PROPS = () => ({
   closed: closedProp(),
 })
 
-// built once a page, the first time the sector renders: until the last sector loads, the world's loading Suspense
-// renders it again from scratch on every pass, and the boulder box fit made each of those passes cost more
+// built once a page, the first time the sector renders: the world's loading Suspense renders it again from scratch on
+// every pass it throws away (sectors/index.tsx throws away the first on purpose), and the boulder box fit made each of
+// those passes cost more
 let built: ReturnType<typeof build> | undefined
 const get = () => (built ??= build())
 

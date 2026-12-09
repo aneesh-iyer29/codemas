@@ -335,7 +335,7 @@ const REMEMBER_AFTER_MS = 20_000
 const monitorBounds = (refreshRate: number): [number, number] => (refreshRate > 100 ? [55, Infinity] : [45, Infinity])
 
 export function World() {
-  // every sector's chunk at once, before the scene first renders (sectors/index.tsx)
+  // every sector's chunk at once, before the scene first renders (sectors/load.ts)
   loadSectors()
   useEffect(() => startWorldClock(backend.mode === 'supabase' ? () => backend.serverTime() : undefined), [])
   const lowAtLoad = loadQuality() === 'low'

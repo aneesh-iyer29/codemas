@@ -89,9 +89,9 @@ function makeSnowMaterial() {
   return m
 }
 
-// The terrain and its collider's arrays, built once a page: until the last lazy sector loads, the world's loading
-// Suspense renders the ground again on every pass (17 to 21 times a load, as measured), and building it on each pass
-// took about a fifth of the load's CPU time
+// The terrain and its collider's arrays, built once a page: the world's loading Suspense renders the ground again on
+// every pass (17 to 21 times a load, as measured, while the sectors' chunks came one after another; 6 or 7 since they
+// load at once), and building it on each pass took about a fifth of the load's CPU time
 let terrainBuilt: { geometry: THREE.BufferGeometry; vertices: Float32Array; indices: Uint32Array } | undefined
 function terrain() {
   if (!terrainBuilt) {
