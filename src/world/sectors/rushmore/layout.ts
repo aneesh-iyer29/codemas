@@ -168,6 +168,14 @@ const SPIRE_FEET = ([[21, 'point'], [22, 'broken'], [19, 'chunky']] as const).ma
   return { rings, tris }
 })
 
+/** The directions sectionHalfWidths looks along (4 deg steps), and whether each is within 35 deg of x or of z. */
+const SECTION_DIRS = Array.from({ length: 90 }, (_, n) => {
+  const ux = Math.cos((n / 90) * TAU), uz = Math.sin((n / 90) * TAU)
+  return { ux, uz, x: Math.abs(uz) < 0.574, z: Math.abs(ux) < 0.574 }
+})
+/** sectionHalfWidths' scratch: the section's segments (ax, az, bx, bz) and, per segment, its terms that no direction changes */
+let sectionSegs = new Float64Array(0), sectionTerms = new Float64Array(0)
+
 /**
  * A spire column's half-widths at unit height u, scaled by sx, sz: round the middle of its section, the median reach
  * along each local axis of the outline within 35 deg of that axis (so its flutes and erosion are averaged, not its
@@ -177,37 +185,56 @@ function sectionHalfWidths(col: (typeof SPIRE_FEET)[number], u: number, sx: numb
   let k = 0
   while (k + 1 < col.rings.length && col.rings[k + 1] <= u) k++
   const tris = col.tris[k]
-  // where each triangle crosses the plane: a segment between two of its edges
-  const segs: number[][] = []
+  // where each triangle crosses the plane: a segment between the first two of its edges that do
+  if (sectionSegs.length < (tris.length / 9) * 4) {
+    sectionSegs = new Float64Array((tris.length / 9) * 4)
+    sectionTerms = new Float64Array((tris.length / 9) * 5)
+  }
+  const S = sectionSegs, T = sectionTerms
+  let ns = 0
   for (let i = 0; i < tris.length; i += 9) {
-    const pts: number[] = []
-    for (let e = 0; e < 3; e++) {
+    let m = 0
+    for (let e = 0; e < 3 && m < 4; e++) {
       const a = i + e * 3, b = i + ((e + 1) % 3) * 3, ya = tris[a + 1], yb = tris[b + 1]
       if (ya === yb || (ya - u) * (yb - u) > 0) continue
       const f = (u - ya) / (yb - ya)
-      pts.push((tris[a] + f * (tris[b] - tris[a])) * sx, (tris[a + 2] + f * (tris[b + 2] - tris[a + 2])) * sz)
+      S[ns + m] = (tris[a] + f * (tris[b] - tris[a])) * sx
+      S[ns + m + 1] = (tris[a + 2] + f * (tris[b + 2] - tris[a + 2])) * sz
+      m += 2
     }
-    if (pts.length >= 4) segs.push(pts.slice(0, 4))
+    if (m === 4) ns += 4
   }
-  if (!segs.length) return null
+  if (!ns) return null
   let x0 = Infinity, x1 = -Infinity, z0 = Infinity, z1 = -Infinity
-  for (const [ax, az, bx, bz] of segs) {
+  for (let s = 0; s < ns; s += 4) {
+    const ax = S[s], az = S[s + 1], bx = S[s + 2], bz = S[s + 3]
     x0 = Math.min(x0, ax, bx), x1 = Math.max(x1, ax, bx), z0 = Math.min(z0, az, bz), z1 = Math.max(z1, az, bz)
   }
   const cx = (x0 + x1) / 2, cz = (z0 + z1) / 2
+  const nt = (ns / 4) * 5
+  for (let s = 0, w = 0; s < ns; s += 4, w += 5) {
+    const ex = S[s + 2] - S[s], ez = S[s + 3] - S[s + 1], px = S[s] - cx, pz = S[s + 1] - cz
+    T[w] = ex
+    T[w + 1] = ez
+    T[w + 2] = px
+    T[w + 3] = pz
+    T[w + 4] = px * ez - pz * ex
+  }
   const alongX: number[] = [], alongZ: number[] = []
-  for (let n = 0; n < 90; n++) {
-    // the outline's farthest crossing from the middle at 4 deg steps
-    const ux = Math.cos((n / 90) * TAU), uz = Math.sin((n / 90) * TAU)
+  for (const { ux, uz, x, z } of SECTION_DIRS) {
+    // the outline's farthest crossing from the middle (no need where it counts along neither axis)
+    if (!x && !z) continue
     let r = 0
-    for (const [ax, az, bx, bz] of segs) {
-      const ex = bx - ax, ez = bz - az, px = ax - cx, pz = az - cz, den = ux * ez - uz * ex
+    for (let w = 0; w < nt; w += 5) {
+      const den = ux * T[w + 1] - uz * T[w]
       if (Math.abs(den) < 1e-12) continue
-      const t = (px * ez - pz * ex) / den, f = (px * uz - pz * ux) / den
-      if (t > r && f >= 0 && f <= 1) r = t
+      const t = T[w + 4] / den
+      if (!(t > r)) continue
+      const f = (T[w + 2] * uz - T[w + 3] * ux) / den
+      if (f >= 0 && f <= 1) r = t
     }
-    if (Math.abs(uz) < 0.574) alongX.push(r * Math.abs(ux))
-    if (Math.abs(ux) < 0.574) alongZ.push(r * Math.abs(uz))
+    if (x) alongX.push(r * Math.abs(ux))
+    if (z) alongZ.push(r * Math.abs(uz))
   }
   const median = (v: number[]) => v.sort((p, q) => p - q)[Math.floor(v.length / 2)]
   const ex = median(alongX), ez = median(alongZ)
@@ -276,6 +303,13 @@ export const L = (() => {
     return Math.hypot(Math.max(u, 0), Math.max(v, 0)) + Math.min(Math.max(u, v), 0)
   }
   const spireCols = (sp: Item, kind: number, old: Shape | null, pad = 0.15) => spires.push([sp, kind, old, pad])
+  /** The ground under a collider's middle, as the spires' fit asks for it again and again: sampled once each. */
+  const groundUnder = new Map<Shape, number>()
+  const groundOf = (o: Shape) => {
+    let g = groundUnder.get(o)
+    if (g === undefined) groundUnder.set(o, (g = gh(o.x, o.z)))
+    return g
+  }
   const fitSpire = (sp: Item, kind: number, old: Shape | null, pad: number) => {
     const col = SPIRE_FEET[kind]
     const sx = sp.sx!, sz = sp.sz!, H = sp.sy!, m = Math.min(sx, sz)
@@ -292,7 +326,9 @@ export const L = (() => {
     for (const o of C) {
       const top = o.kind === 'ball' ? o.y + o.r : o.kind === 'cyl' ? o.y + o.hh : o.y + o.hy
       const out = o.kind === 'box' ? Math.hypot(o.hx, o.hz) : o.r
-      if (Math.hypot(o.x - sp.x, o.z - sp.z) - out > m + 1.5 || top > gh(o.x, o.z) + 2.3) continue
+      // cheaply first: the distance is never under either offset, so one that far off along an axis is out of reach
+      if (Math.abs(o.x - sp.x) - out > m + 1.5 || Math.abs(o.z - sp.z) - out > m + 1.5) continue
+      if (Math.hypot(o.x - sp.x, o.z - sp.z) - out > m + 1.5 || top > groundOf(o) + 2.3) continue
       stand = Math.max(stand, top)
     }
     const base = Math.min(sp.y, g0 + lo - 0.3), body = g0 + hi + 1.8, top = stand + 2.4
@@ -321,8 +357,11 @@ export const L = (() => {
     // to walk past (0.9 m; anything at all, for one with none): the wider fit closes no way through
     const rr = feet.map(() => r)
     for (const o of C) {
-      const half = o.kind === 'ball' ? o.r : o.kind === 'cyl' ? o.hh : o.hy, og = gh(o.x, o.z)
+      const half = o.kind === 'ball' ? o.r : o.kind === 'cyl' ? o.hh : o.hy, og = groundOf(o)
       if (o.y - half > og + 1.8 || o.y + half < og + 0.3) continue
+      // one too far from every foot to narrow it changes nothing: its footprint lies within `reach` of its middle
+      const reach = o.kind === 'box' ? o.hx + o.hz : o.r
+      if (feet.every(([x, z], k) => Math.max(Math.abs(x - o.x), Math.abs(z - o.z)) - reach - 0.8 > rr[k] + 0.01)) continue
       if (old && old.kind === 'cyl' && gapTo(o, old.x, old.z) - old.r < 0.9) continue
       feet.forEach(([x, z], k) => (rr[k] = Math.min(rr[k], gapTo(o, x, z) - 0.8)))
     }
