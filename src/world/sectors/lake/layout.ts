@@ -132,8 +132,11 @@ export function buildLayout(): Layout {
   const rr = (a: number, b: number) => a + (b - a) * R()
   const cyl = (x: number, y: number, z: number, r: number, hh: number) => colliders.push({ kind: 'cyl', x, y: y + hh, z, r, hh })
   const boxC = (x: number, y: number, z: number, hx: number, hy: number, hz: number, ry: number) => colliders.push({ kind: 'box', x, y: y + hy, z, hx, hy, hz, ry })
-  /** clear of the rail corridor, reach m around (x, z) included (new rocks, ice and posts stay out of it) */
-  const offRail = (x: number, z: number, reach: number) => !railBlocked(x, z, reach)
+  /**
+   * clear of the rail corridor, reach m around (x, z) included, by the width of the rail's conflicts(6) band: the
+   * keep-out is 4.5 m, so 1.5 m more keeps a new rock's, ice's or post's edge 6 m from the centreline
+   */
+  const offRail = (x: number, z: number, reach: number) => !railBlocked(x, z, reach + 1.5)
   /** a round rock's collider: a ball (centre y) inside the boulder, its top just under the rock's */
   const rockBall = (x: number, y: number, z: number, r: number) => {
     if (offRail(x, z, r)) colliders.push({ kind: 'ball', x, y, z, r })
