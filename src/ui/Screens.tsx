@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { IS_LOCALHOST, backend } from '../lib/backend'
 import { formatCountdown, useClock } from '../lib/clock'
 import { ABOUT_LINE, PREVIEW_LINE, SCHOOL_TIP, SIGNIN_LINE, nextRelease } from '../lib/config'
@@ -27,6 +27,24 @@ export function Landing() {
   const next = nextRelease(date)
   const [busy, setBusy] = useState(false)
   const [err, setErr] = useState<string | null>(null)
+  // Back from Google without a session: the sign-in was cancelled or failed (an ?error=), or its ?code= couldn't be
+  // exchanged (sign-in started in another browser, say). The library reports neither, so say so here. The card shows
+  // a fixed message and the details go to the console, so a crafted link can't put its own words on the card.
+  useEffect(() => {
+    if (backend.mode === 'local') return
+    const h = new URLSearchParams(location.hash.slice(1))
+    const q = new URLSearchParams(location.search)
+    const code = h.get('error') ?? q.get('error')
+    const desc = h.get('error_description') ?? q.get('error_description')
+    if (!code && !desc && !q.has('code')) return
+    console.warn('[codemas] sign-in didn’t finish:', code, desc ?? 'the ?code= couldn’t be exchanged')
+    setErr(
+      code === 'access_denied'
+        ? 'Google sign-in was cancelled. Press the button to try again.'
+        : 'Sign-in didn’t finish. Try again, or use a personal Google account.',
+    )
+    history.replaceState(history.state, '', location.pathname)
+  }, [])
   /** Localhost gets named test players; the deployed demo gets one button. */
   const localLogin = backend.mode === 'local' && IS_LOCALHOST
   const [name, setName] = useState(() => {
