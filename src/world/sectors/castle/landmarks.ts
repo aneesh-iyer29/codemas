@@ -35,6 +35,20 @@ const mixHex = (a: string, b: string, t: number) => '#' + _c.set(a).lerp(new THR
 const cyl0 = (cx: Ctx, x: number, y: number, z: number, r: number, h: number) => cx.shapes.push({ kind: 'cyl', x, y: y + h / 2, z, r, hh: h / 2 })
 const box0 = (cx: Ctx, x: number, y: number, z: number, hx: number, hy: number, hz: number, ry: number) => cx.shapes.push({ kind: 'box', x, y: y + hy, z, hx, hy, hz, ry })
 
+/**
+ * A cylinder inside the main crystal of a crystalsA or crystalsB cluster (item at x, y, z, scale s, yaw ry). That crystal
+ * leans a little (crystalCluster), so the cylinder stands on its axis halfway up and fills 80% of it across the flats; it
+ * stops below where the body narrows to its tip (0.85 m per unit for A, 1.88 m for B; the side crystals splay past it)
+ * but stands at least 0.93 / 0.97 m over the item, too high to step onto.
+ */
+export function crystalCore(kind: 'A' | 'B', x: number, y: number, z: number, s: number, ry: number): Extract<Shape, { kind: 'cyl' }> {
+  // the main crystal's lean at its body top (tx, tz), its foot and body top over the item, per unit of scale
+  const [tx, tz, foot, body, r, top0, min] = kind === 'A' ? [0.026, 0.056, 0.225, 0.943, 0.16, 0.85, 0.93] : [0.012, 0.172, 0.45, 1.884, 0.245, 1.88, 0.97]
+  const top = Math.max(s * top0, min), k = (top / s / 2 + foot) / (body + foot)
+  const c = Math.cos(ry), sn = Math.sin(ry)
+  return { kind: 'cyl', x: x + s * k * (tx * c + tz * sn), y: y + (top - 0.2) / 2, z: z + s * k * (tz * c - tx * sn), r: r * s, hh: (top + 0.2) / 2 }
+}
+
 // ---------------------------------------------------------------------------------------------------------
 // The Great Ice Arch (r 200, spanning the spoke path; clearance over the path > 11 m)
 
@@ -115,9 +129,10 @@ export function greatArch(cx: Ctx) {
   })
   for (const side of [-1, 1]) {
     const p = local(s.x, y0, s.z, yaw, side * SPAN, 0, 0)
-    cyl0(cx, p[0], y0 - 1, p[2], 2.9, 10)
+    // (inside the legs, which taper as they rise)
+    cyl0(cx, p[0], y0 - 1, p[2], 2.5, 10)
     const q = local(s.x, y0, s.z, yaw, side * 10.2, 0, 0)
-    cyl0(cx, q[0], y0 + 8, q[2], 2.2, 4)
+    cyl0(cx, q[0], y0 + 8, q[2], 1.9, 4)
   }
   const top = local(s.x, y0, s.z, yaw, 1.6, H + 0.45, 0.2)
   cx.perches.push({ x: top[0], y: top[1], z: top[2], ry: yaw + Math.PI })
@@ -147,7 +162,19 @@ export function crystalSpireCluster(cx: Ctx, x0: number, z0: number, seed: numbe
       _tip.set(0, 1.104 * h, 0).applyEuler(_tipE.set(...rot))
       cx.core.add(octa(1), '#e6fbff', { pos: [x + _tip.x, y + _tip.y - r * 0.3, z + _tip.z], rot, scale: [r * 0.32, r * 0.95, r * 0.32], glow: true, intensity: 3.4 })
     }
-    if (colliders && r > 0.8) cyl0(cx, x, y, z, r * 1.05, Math.min(8, h * 0.5))
+    if (colliders && r > 0.8) {
+      // upright cylinders inside the leaning crystal, up to 2.8 m over the ground at its foot (too high to climb): each
+      // centred on its axis half-way up and as wide as fits there (90% of the flats less the lean across its height);
+      // one that leans far gets two, one above the other
+      const g = meshY(x, z), lo0 = g - 0.2, hi0 = g + 2.8
+      const fit = (lo: number, hi: number) => 0.9 * (0.866 * r * (1 - (0.1 * (hi - y)) / (0.8 * h)) - ((hi - lo) / 2) * Math.tan(c.tilt))
+      const n = fit(lo0, hi0) < 0.6 * r ? 2 : 1
+      for (let k = 0; k < n; k++) {
+        const lo = lo0 + ((hi0 - lo0) * k) / n, hi = lo0 + ((hi0 - lo0) * (k + 1)) / n, foot = k ? lo : y
+        _tip.set(0, ((lo + hi) / 2 - y) / Math.cos(c.tilt), 0).applyEuler(_tipE.set(...rot))
+        cyl0(cx, x + _tip.x, foot, z + _tip.z, fit(lo, hi), hi - foot)
+      }
+    }
   }
   // a mound of blue ice rubble at their feet
   for (let k = 0; k < 16; k++) {
@@ -461,8 +488,12 @@ export function labyrinth(cx: Ctx) {
       const y = meshY(q[0], q[2])
       if (walls === 3) {
         push(cx, dk % 2 ? 'crystalsA' : 'flowersBig', { x: q[0], y: y - 0.05, z: q[2], ry: dk * 1.7, s: dk % 2 ? 1.1 : 0.9, color: dk % 2 ? undefined : dk % 4 === 0 ? '#bff4ff' : '#d8c6ff' })
+        if (dk % 2) cx.shapes.push(crystalCore('A', q[0], y - 0.05, q[2], 1.1, dk * 1.7))
         dk++
-      } else if (walls === 2 && (i + j * 3) % 5 === 0) push(cx, 'lantern', { x: q[0], y: y - 0.04, z: q[2], ry: i + j })
+      } else if (walls === 2 && (i + j * 3) % 5 === 0) {
+        push(cx, 'lantern', { x: q[0], y: y - 0.04, z: q[2], ry: i + j })
+        cyl0(cx, q[0], y - 0.2, q[2], 0.2, 1.06)
+      }
     }
   // lanterns at both entrances, crystal clusters on the outer corners
   const ents: [number, number][] = [[-half - 1.2, -C * 1.5 - 0.0], [C * 4.5 - half, half + 1.2]]

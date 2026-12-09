@@ -20,9 +20,12 @@ import * as THREE from 'three'
 import type { Item, Prop } from '../scatter'
 import { bag, type Bag, block, box, column, cone, crystal, cyl, dome, extrude, lathe, octa, plane, sphere, sweep, torus } from './geo'
 import { bench, flowersBig, PAL, sculptBear, sculptOwl, sculptStar } from './props'
-import { OUT, rng } from './util'
+import { OUT, rng, uv } from './util'
 import { WIND } from '../biomes/castle'
+import { POI_RING } from '../../../lib/config'
+import { railBlocked } from '../../rail/route'
 import { crystalCrown, crystalWall, Facets, frozenShip, hipRoof, PAL2, pileFace, shaft, snowflake, snowPillar, spire } from './palace'
+import { crystalCore } from './landmarks'
 
 type V3 = [number, number, number]
 export type Collider = { kind: 'box'; x: number; y: number; z: number; hx: number; hy: number; hz: number; rx?: number; ry?: number } | { kind: 'cyl'; x: number; y: number; z: number; r: number; hh: number }
@@ -783,6 +786,9 @@ export function buildFortress() {
     const inCastle = (x: number, z: number, pad = 0) => Math.abs(x) < X + T / 2 + 2.6 + pad && z > ZBH - HT / 2 - 2.6 - pad && z < ZF + 3.4 + pad
     const nearSpikes = (x: number, z: number) => x < -X - T / 2 + 1 && x > -X - T / 2 - 8 && z > 0 && z < 13
     const sign = (x: number, z: number) => Math.abs(x - 8.4) < 3.0 && Math.abs(z - 41.8) < 1.6
+    // clear of the rail corridor by 6 m past a collider's reach (the green's outer ring runs near the line; the
+    // castle stands on the POI ring facing the tree: local +X clockwise, +Z inward)
+    const offRail = (x: number, z: number, reach: number) => !railBlocked(...uv(POI_RING - z, x), reach + 1.5)
     // deep-blue crystal clumps round the yards (they read from the air), each with a collider
     for (const [x, z, s] of [[22, 12, 0.85], [25, -4, 0.7], [23, -18, 0.9], [6, -29, 0.75], [-9, -28.5, 0.8], [-23.5, -17, 0.85], [-25, -5, 0.7], [-21, 14, 0.8]] as const) {
       green.crystalsC.push({ x, y: -0.15, z, ry: x * 0.7 + z, s, color: '#9fc6ff' })
@@ -800,7 +806,9 @@ export function buildFortress() {
     for (let i = 0; i < 18; i++) {
       const a = ((i + 0.5) / 18) * Math.PI * 2
       const x = Math.sin(a) * 41.4, z = Math.cos(a) * 41.4
-      if (!(z > 0 && Math.abs(x) < 7.5) && !sign(x, z)) green.lantern.push({ x, y: -0.04, z, ry: a })
+      if ((z > 0 && Math.abs(x) < 7.5) || sign(x, z)) continue
+      green.lantern.push({ x, y: -0.04, z, ry: a })
+      if (offRail(x, z, 0.2)) cols.push({ kind: 'cyl', x, y: 0.33, z, r: 0.2, hh: 0.53 })
     }
     for (let i = 0; i < 260; i++) {
       const a = r2() * Math.PI * 2
@@ -810,8 +818,13 @@ export function buildFortress() {
       const k = r2(), v = r2(), w = r2()
       if (onPath(x, z) || sign(x, z) || nearSpikes(x, z)) continue
       if (yard && (inCastle(x, z, -1.5) || d > CASTLE.MOAT0 - 2.8)) continue
-      if (k < 0.3) green.crystalsA.push({ x, y: -0.06, z, ry: v * 6, s: 0.7 + w * 0.8, color: w < 0.3 ? '#9fc6ff' : undefined })
-      else if (k < 0.58) green.flowers.push({ x, y: -0.02, z, ry: v * 6, color: w < 0.5 ? '#bff4ff' : '#d2c0ff' })
+      if (k < 0.3) {
+        // (from s 1 up a cluster stands 1.4 m or more: its main crystal is solid)
+        const s = 0.7 + w * 0.8
+        green.crystalsA.push({ x, y: -0.06, z, ry: v * 6, s, color: w < 0.3 ? '#9fc6ff' : undefined })
+        const c = crystalCore('A', x, -0.06, z, s, v * 6)
+        if (s >= 1 && offRail(c.x, c.z, c.r)) cols.push(c)
+      } else if (k < 0.58) green.flowers.push({ x, y: -0.02, z, ry: v * 6, color: w < 0.5 ? '#bff4ff' : '#d2c0ff' })
       else if (k < 0.82) green.drift.push({ x, y: -0.12, z, ry: wind + Math.PI / 2 + (v - 0.5) * 0.6, s: 0.5 + w * 0.5 })
       else green.shards3.push({ x, y: -0.08, z, ry: v * 6, s: 0.7 + w * 0.8 })
     }

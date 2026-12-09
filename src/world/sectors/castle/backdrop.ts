@@ -5,7 +5,7 @@
  * ridges against the sky and a faint aurora above the ridgeline.
  */
 import * as THREE from 'three'
-import type { Item } from '../scatter'
+import type { Item, Shape } from '../scatter'
 import { toeLobe, VALLEY, valleyHalf, valleyOff } from '../biomes/castle'
 import { type Bag, cone, dome, lump } from './geo'
 import { type Ctx, crystalSpireCluster } from './landmarks'
@@ -141,20 +141,37 @@ export function seracs(): Item[] {
   return out
 }
 
+/** How far the nearest face of a (rough, star-shaped) lump lies from its centre once rotated and scaled as placed. */
+function inradius(geo: THREE.BufferGeometry, rot: [number, number, number], scale: [number, number, number]) {
+  const m = new THREE.Matrix4().compose(new THREE.Vector3(), new THREE.Quaternion().setFromEuler(new THREE.Euler(...rot)), new THREE.Vector3(...scale))
+  const p = geo.attributes.position, idx = geo.index
+  const v = [new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3()], n = new THREE.Vector3(), e = new THREE.Vector3()
+  let best = Infinity
+  for (let t = 0, nt = (idx ? idx.count : p.count) / 3; t < nt; t++) {
+    for (let k = 0; k < 3; k++) v[k].fromBufferAttribute(p, idx ? idx.getX(t * 3 + k) : t * 3 + k).applyMatrix4(m)
+    n.subVectors(v[1], v[0]).cross(e.subVectors(v[2], v[0])).normalize()
+    best = Math.min(best, Math.abs(n.dot(v[0])))
+  }
+  return best
+}
+
 /**
  * Broken cliffs of glacier ice where the valley walls rise (r > 640): slabs of very different height and length
  * leaning out over the ice, set back by differing amounts, long gaps between groups, lower slabs stepped in
  * front, fallen blocks at their feet. Down on the raised tongue its margins are only rubble and low ice.
  */
-export function iceCliffs(far: Bag) {
+export function iceCliffs(far: Bag, shapes: Shape[]) {
   const rand = rng(808)
   for (const side of [-1, 1]) {
     const edge = (q: number, dv: number) => at(q, valleyOff(q) + side * (valleyHalf(q) + dv))
-    // the tongue's margins: tumbled blocks and low broken ice
+    // the tongue's margins: tumbled blocks and low broken ice (the first stand inside the wall: a ball within each)
     for (let r = 588; r < 650; r += 4 + rand() * 5) {
       const [x, z] = edge(r, -0.2 + rand() * 0.9)
       const s = 1.2 + rand() * 2.2
-      far.add(lump(1, 0, 0.28, 1.5, Math.floor(r)), rand() < 0.5 ? PAL.deep : PAL.glacier, { pos: [x, meshY(x, z) - s * 0.2, z], rot: [rand() * 3, rand() * 3, rand() * 3], scale: [s * 1.3, s * 0.8, s], top: PAL.iceLite, flat: true })
+      const geo = lump(1, 0, 0.28, 1.5, Math.floor(r)), y = meshY(x, z) - s * 0.2
+      const deep = rand() < 0.5, rot: [number, number, number] = [rand() * 3, rand() * 3, rand() * 3], scale: [number, number, number] = [s * 1.3, s * 0.8, s]
+      far.add(geo, deep ? PAL.deep : PAL.glacier, { pos: [x, y, z], rot, scale, top: PAL.iceLite, flat: true })
+      if (Math.hypot(x, z) < 596) shapes.push({ kind: 'ball', x, y, z, r: 0.95 * inradius(geo, rot, scale) })
     }
     let r = 640 + rand() * 10
     while (r < 852) {

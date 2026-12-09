@@ -13,7 +13,8 @@ import { blocked } from '../frame'
 import { noise } from '../biomes/util'
 import { CREV_WALL, crevasseQuery, CREVASSES, CW, FLATS, MOUNDS, OUT, rampAt, riserR, riserW, SITES, TERRACE, VALLEY, valleyHalf, valleyOff, WIND } from '../biomes/castle'
 import { CLEARING_RADIUS, clockPos } from '../../../lib/config'
-import { bridges, type Ctx, crystalSpireCluster, frozenCourt, greatArch, labyrinth, PILLAR_FLAME_Y, push } from './landmarks'
+import { railBlocked } from '../../rail/route'
+import { bridges, crystalCore, type Ctx, crystalSpireCluster, frozenCourt, greatArch, labyrinth, PILLAR_FLAME_Y, push } from './landmarks'
 import { crown, frozenChest, frozenPicnic, skatingLane, sleigh, swordInIce, workbench } from './vignettes'
 import { auroraGeo, glacierFront, glacierSheet, iceCliffs, ridgeSpires, seracs } from './backdrop'
 import { disc, ribbon } from './sheets'
@@ -144,6 +145,23 @@ export function layout() {
   const add = (fam: string, s: { x: number; z: number; y?: number }, extra: Partial<Item> = {}) => push(cx, fam, { x: s.x, y: s.y ?? meshY(s.x, s.z), z: s.z, ...extra })
   const shapes = cx.shapes
   const cylAt = (x: number, z: number, r: number, h: number, y = meshY(x, z)) => shapes.push({ kind: 'cyl', x, y: y + h / 2 - 0.2, z, r, hh: h / 2 })
+  /** Clear of the rail corridor by 6 m past a collider's reach (what `rail.conflicts(6)` checks). */
+  const offRail = (x: number, z: number, reach: number) => !railBlocked(x, z, reach + 1.5)
+  /** A crystalsA cluster (item at y, scale sc, yaw ry) stands 1.4 m per unit: from s 1 up its main crystal is solid. */
+  const crystalsACol = (x: number, z: number, y: number, sc: number, ry: number) => {
+    const c = crystalCore('A', x, y, z, sc, ry)
+    if (sc >= 1 && offRail(c.x, c.z, c.r)) shapes.push(c)
+  }
+  /** A small crystalsB cluster (s 0.34–0.52 stands 1–1.5 m): its main crystal is solid. */
+  const crystalsBCol = (x: number, z: number, y: number, sc: number, ry: number) => {
+    const c = crystalCore('B', x, y, z, sc, ry)
+    if (offRail(c.x, c.z, c.r)) shapes.push(c)
+  }
+  /** An ice lantern (1 m tall on its mound): 0.4 m across inside its corner posts, up into its roof's cap (no stepping over). */
+  const lanternCol = (x: number, z: number) => {
+    if (offRail(x, z, 0.2)) cylAt(x, z, 0.2, 1.06)
+  }
+
   const windYaw = Math.atan2(WIND[0], WIND[1])
   /** A royal banner on its pole, with one thin box round the pole and the cloth (which hangs at local +X). */
   const bannerAt = (x: number, z: number, y: number, ry: number) => {
@@ -181,14 +199,19 @@ export function layout() {
   crown(cx)
   frozenChest(cx)
   const toe = glacierFront(cx)
-  iceCliffs(far)
+  iceCliffs(far, shapes)
   ridgeSpires(cx)
 
   // crystals and shards gathered among the giant spires (before the spires' keep-out goes in)
   for (const s of around(91, SITES.spires.x, SITES.spires.z, 15, 26, 0, 2.2)) {
     if (Math.hypot(s.x - SITES.spires.x, s.z - SITES.spires.z) < 4.5) continue
-    if (s.t < 0.8) add(s.t < 0.55 ? 'crystalsA' : 'shards3', s, { y: s.y - 0.08, ry: s.u * 6, s: 0.8 + s.u * 0.6 })
-    else add('crystalsB', s, { y: s.y - 0.1, ry: s.u * 6, s: 0.38 + s.u * 0.14 })
+    if (s.t < 0.8) {
+      add(s.t < 0.55 ? 'crystalsA' : 'shards3', s, { y: s.y - 0.08, ry: s.u * 6, s: 0.8 + s.u * 0.6 })
+      if (s.t < 0.55) crystalsACol(s.x, s.z, s.y - 0.08, 0.8 + s.u * 0.6, s.u * 6)
+    } else {
+      add('crystalsB', s, { y: s.y - 0.1, ry: s.u * 6, s: 0.38 + s.u * 0.14 })
+      crystalsBCol(s.x, s.z, s.y - 0.1, 0.38 + s.u * 0.14, s.u * 6)
+    }
   }
   keepCircle(SITES.arch.x, SITES.arch.z, 15)
   keepCircle(SITES.court.x, SITES.court.z, 16.5)
@@ -274,6 +297,7 @@ export function layout() {
         if (Math.hypot(x - POI.x, z - POI.z) < 44) continue
         if (pp.r < 318 && Math.abs(pp.r * Math.sin(pp.off * D2R)) < 3.4) continue
         add('lantern', { x, z }, { y: meshY(x, z) - 0.04, ry: pi + acc })
+        lanternCol(x, z)
       }
       acc -= len
     }
@@ -319,6 +343,7 @@ export function layout() {
       for (const side of [-1, 1]) {
         const [x, z] = uv(u, side * 3.5)
         add('lantern', { x, z }, { y: meshY(x, z) - 0.04, ry: u })
+        lanternCol(x, z)
       }
     }
   }
@@ -349,6 +374,8 @@ export function layout() {
     const rand = rng(2323)
     for (let k = 0; k < 4; k++) {
       let run: { x: number; z: number; yLow: number; yHigh: number }[] = []
+      // the run's columns that stand well up (top 0.8 m or more over their terrace)
+      let tall: { x: number; z: number; r: number; top: number; row: number; yHigh: number; ground: number }[] = []
       const flush = () => {
         if (run.length >= 2) {
           const a = run[0], b = run[run.length - 1]
@@ -360,8 +387,18 @@ export function layout() {
           const p = polarOf(mx, mz)
           const [ox, oz] = at(p.r + 1.4, p.off)
           shapes.push({ kind: 'box', x: ox, y: (yLow - 0.6 + yHigh + 0.3) / 2, z: oz, hx: 1.5, hy: (yHigh + 0.3 - yLow + 0.6) / 2, hz: len / 2 + 0.5, ry: yaw })
+          // a cylinder in each column that stands 0.8 m or more over where players walk: the box's top for rows
+          // 0–2 (from there up), the terrace behind for row 3 (just past the box, from the ground up)
+          const deck = yHigh + 0.3
+          for (const c of tall) {
+            if (!offRail(c.x, c.z, c.r)) continue
+            if (c.row < 3) {
+              if (c.top - deck >= 0.8) cylAt(c.x, c.z, c.r, c.top - 0.1 - deck, deck + 0.2)
+            } else if (c.top - c.yHigh >= 0.8) cylAt(c.x, c.z, c.r, c.top + 0.1 - c.ground, c.ground)
+          }
         }
         run = []
+        tall = []
       }
       const r0 = TERRACE.S[k]
       const dOff = (1.05 / r0) / D2R
@@ -386,6 +423,7 @@ export function layout() {
           const bottom = Math.max(Math.min(yLow, meshY(x, z)) - 0.5, meshY(x, z) - 2.05)
           const s = 1.02 + rand() * 0.14
           add('column', { x, z }, { y: bottom, sx: s, sz: s, sy: top - bottom, ry: rand() * 1.05, color: rand() < 0.3 ? '#d6ecff' : '#ffffff' })
+          if (top - yHigh >= 0.8) tall.push({ x, z, r: 0.4 * s, top, row, yHigh, ground: meshY(x, z) })
         }
         run.push({ x: fx, z: fz, yLow, yHigh })
         if (run.length * 1.05 > 24) {
@@ -446,8 +484,33 @@ export function layout() {
           const big = rand() < 0.22
           const L = big ? 2.4 + rand() * 1.2 : 0.9 + rand() * 1.4, Hh = (big ? 3.2 + rand() * 1.0 : 1.6 + rand() * 1.6) * (0.55 + 0.45 * ends), T = 0.45 + rand() * 0.5
           const y = meshY(x, z) - 1.35 * (0.6 + 0.4 * ends)
+          const navy = rand() < 0.5, rz = (rand() - 0.5) * 0.3, glacierTop = rand() < 0.5
+          // where the slab stands 0.8 m or more proud, upright boxes inside it (up to 2.4 m over the ground at its
+          // foot), each on the plate's mid-plane half-way up its share: the plate leans tan(lean) per metre toward the
+          // chasm and drifts along by rz, so a box is only as deep as fits inside the leaning plate (at least 0.2 m,
+          // which may stand up to 0.1 m proud of a face) and as long as fits between its drifting ends; a slab whose box
+          // would stand out more gets two or three, one above another
+          const ground = meshY(x, z), a = Math.abs(lean)
+          const proud = y + Hh * Math.cos(a) * Math.cos(rz) - ground
+          if (proud >= 0.8) {
+            const H = Math.min(proud - 0.1 - 0.42 * L * Math.abs(Math.sin(rz)) * Math.cos(a), 2.4) + 0.1
+            const fit = (n: number) => {
+              const hb = H / n, hz = Math.min(0.42 * T, Math.max(0.1, (T / Math.cos(a) - hb * Math.tan(a)) / 2 - 0.03))
+              return { hb, hz, over: (hb / 2) * Math.tan(a) + hz - T / 2 / Math.cos(a) }
+            }
+            const n = fit(1).over <= 0.1 ? 1 : fit(2).over <= 0.1 ? 2 : 3
+            const { hb, hz } = fit(n)
+            const hx = Math.min(0.42 * L, L / 2 / Math.cos(rz) - ((hb / 2) * Math.abs(Math.tan(rz))) / Math.cos(a) - 0.03)
+            for (let k = 0; k < n; k++) {
+              const lo = ground - 0.1 + hb * k, h = lo + hb / 2 - y
+              const inward = h * Math.tan(a), along = (-h * Math.tan(rz)) / Math.cos(a)
+              const bx = x - side * Math.sin(yaw) * inward + Math.cos(yaw) * along
+              const bz = z - side * Math.cos(yaw) * inward - Math.sin(yaw) * along
+              if (offRail(bx, bz, hx)) shapes.push({ kind: 'box', x: bx, y: lo + hb / 2, z: bz, hx, hy: hb / 2, hz, ry: yaw })
+            }
+          }
           cx.iceOuter.at(x, y, z, yaw, () => {
-            cx.iceOuter.add(block(1, 1, 1), rand() < 0.5 ? PAL.navy : PAL.deep, { scale: [L, Hh, T], rot: [0, 0, (rand() - 0.5) * 0.3], top: rand() < 0.5 ? PAL.glacier : PAL.ice, flat: true })
+            cx.iceOuter.add(block(1, 1, 1), navy ? PAL.navy : PAL.deep, { scale: [L, Hh, T], rot: [0, 0, rz], top: glacierTop ? PAL.glacier : PAL.ice, flat: true })
             if (big || rand() < 0.3) {
               // icicles hanging from the overhanging edge (the slab leans out over the chasm)
               const n = 2 + Math.floor(rand() * 3)
@@ -502,14 +565,18 @@ export function layout() {
       add('crystalsC', s, { y: s.y - 0.15, ry: s.t * 6, s: 0.8 + s.u * 0.5, color: sugar(s.off) ? pastel[Math.floor(s.u * 4)] : undefined })
       cylAt(s.x, s.z, 1.3, 3.5)
     }
-    // mid-size clusters: most knee-high and loose (under 1 m: s ≤ 0.52, the tallest crystal is 1.8 m at s 1),
-    // one in four grown tall, with a collider
+    // mid-size clusters: most 1–1.5 m (s ≤ 0.52; the tallest crystal is 2.9 m at s 1), about one in six grown
+    // tall; each with a collider
     for (const s of spread(12, 96, { r0: 110, r1: 550, spacing: 5, pad: 0.8, density: (x, z) => 0.12 + fieldAt(x, z) * 1.5 })) {
       const tall = rand() < 0.17 && tallOk(s.x, s.z)
       add('crystalsB', s, { y: s.y - 0.1, ry: s.t * 6, s: tall ? 0.95 + s.u * 0.4 : 0.34 + s.u * 0.18, color: sugar(s.off) || rand() < 0.04 ? pastel[Math.floor(s.u * 4)] : undefined })
       if (tall) cylAt(s.x, s.z, 1.0, 2.2)
+      else crystalsBCol(s.x, s.z, s.y - 0.1, 0.34 + s.u * 0.18, s.t * 6)
     }
-    for (const s of spread(13, 190, { r0: 108, r1: 552, spacing: 3, density: (x, z) => 0.2 + fieldAt(x, z) * 1.3 })) add('crystalsA', s, { y: s.y - 0.06, ry: s.t * 6, s: 0.7 + s.u * 0.8, color: sugar(s.off) ? pastel[Math.floor(s.u * 4)] : undefined })
+    for (const s of spread(13, 190, { r0: 108, r1: 552, spacing: 3, density: (x, z) => 0.2 + fieldAt(x, z) * 1.3 })) {
+      add('crystalsA', s, { y: s.y - 0.06, ry: s.t * 6, s: 0.7 + s.u * 0.8, color: sugar(s.off) ? pastel[Math.floor(s.u * 4)] : undefined })
+      crystalsACol(s.x, s.z, s.y - 0.06, 0.7 + s.u * 0.8, s.t * 6)
+    }
   }
 
   // ---- rime-frosted trees in groves ---------------------------------------------------------------------------
@@ -558,22 +625,27 @@ export function layout() {
   // frost ferns as ground cover, glass mushrooms under the trees, old blue ice boulders out in the open
   for (const s of spread(36, 340, { r0: 106, r1: 552, spacing: 3.2, density: (x, z) => 0.45 + fieldAt(x, z) * 0.5 })) add('frostFern', s, { y: s.y - 0.03, ry: s.u * 6, s: 0.8 + s.t * 0.7 })
   for (const s of spread(37, 70, { r0: 110, r1: 552, spacing: 4, density: (x, z, r, off) => grove(x, z, r, off) * 1.4 })) add('iceShroom', s, { y: s.y - 0.02, ry: s.u * 6, s: 0.9 + s.t * 0.8, color: s.u < 0.6 ? undefined : '#e2d0ff' })
-  // (every boulder is collided: the collider's top sits at the boulder's crown, 0.95 m per unit of scale)
+  // (every boulder is collided: the collider's top sits at the boulder's crown, 0.95 m per unit of scale, and its
+  // radius inside the boulder's narrow way, 0.85 m per unit)
   for (const s of spread(38, 32, { r0: 112, r1: 552, spacing: 14, pad: 1.5, density: (x, z, r, off) => 0.35 + 0.5 * (1 - grove(x, z, r, off)), filter: tallOk })) {
     const sc = 0.8 + s.t * 1.1
     add('iceBoulder', s, { y: s.y - 0.35 * sc, ry: s.u * 6, s: sc })
-    cylAt(s.x, s.z, 1.05 * sc, 0.95 * sc + 0.2)
+    cylAt(s.x, s.z, 0.85 * sc, 0.95 * sc + 0.2)
   }
   // the terrace plateaus: crystal clusters, big shards, glass mushrooms and flowers between the risers, frost oaks
   {
     const flat = (_x: number, _z: number, r: number) => (r > 436 ? 0.85 : 0)
     for (const s of spread(51, 120, { r0: 436, r1: 552, spacing: 5, pad: 1, density: flat })) {
       const k = s.t
-      if (k < 0.3) add('crystalsB', s, { y: s.y - 0.1, ry: s.u * 6, s: 0.36 + s.u * 0.16 })
-      else if (k < 0.5) add('shards5', s, { y: s.y - 0.08, ry: s.u * 6, s: 0.8 + s.u * 0.6 })
+      if (k < 0.3) {
+        add('crystalsB', s, { y: s.y - 0.1, ry: s.u * 6, s: 0.36 + s.u * 0.16 })
+        crystalsBCol(s.x, s.z, s.y - 0.1, 0.36 + s.u * 0.16, s.u * 6)
+      } else if (k < 0.5) add('shards5', s, { y: s.y - 0.08, ry: s.u * 6, s: 0.8 + s.u * 0.6 })
       else if (k < 0.66) add('iceShroom', s, { y: s.y - 0.02, ry: s.u * 6, s: 1 + s.u * 0.6 })
-      else if (k < 0.82) add('crystalsA', s, { y: s.y - 0.06, ry: s.u * 6, s: 0.9 + s.u * 0.5 })
-      else add('flowersBig', s, { y: s.y - 0.02, ry: s.u * 6, color: s.u < 0.5 ? '#c4ffe0' : '#bff4ff' })
+      else if (k < 0.82) {
+        add('crystalsA', s, { y: s.y - 0.06, ry: s.u * 6, s: 0.9 + s.u * 0.5 })
+        crystalsACol(s.x, s.z, s.y - 0.06, 0.9 + s.u * 0.5, s.u * 6)
+      } else add('flowersBig', s, { y: s.y - 0.02, ry: s.u * 6, color: s.u < 0.5 ? '#c4ffe0' : '#bff4ff' })
     }
     for (const s of spread(52, 9, { r0: 440, r1: 550, spacing: 16, pad: 2, density: flat, filter: tallOk })) {
       add('frostOak', s, { y: s.y - 0.2, ry: s.u * 6, s: 0.9 + s.t * 0.4 })
@@ -713,15 +785,19 @@ export function layout() {
         cylAt(x, z, 0.42, 3)
       } else {
         add('iceBoulder', { x, z }, { y: y - 0.55, ry: rand() * 6, s: 1.7 })
-        cylAt(x, z, 1.8, 1.8)
+        cylAt(x, z, 0.85 * 1.7, 1.8)
       }
       for (const s of around(7200 + r, x, z, 7.5, 10, 0.5, 1.7)) {
         if (Math.hypot(s.x - x, s.z - z) < 2.6) continue
         const k = s.t
-        if (k < 0.3) add('crystalsA', s, { y: s.y - 0.06, ry: s.u * 6, s: 0.8 + s.u * 0.6 })
-        else if (k < 0.48) add('shards5', s, { y: s.y - 0.08, ry: s.u * 6, s: 0.6 + s.u * 0.4 })
-        else if (k < 0.66) add('crystalsB', s, { y: s.y - 0.1, ry: s.u * 6, s: 0.36 + s.u * 0.16 })
-        else if (k < 0.84) add('drift', s, { y: s.y - 0.12, ry: windYaw + Math.PI / 2 + s.u, s: 0.6 + s.u * 0.4 })
+        if (k < 0.3) {
+          add('crystalsA', s, { y: s.y - 0.06, ry: s.u * 6, s: 0.8 + s.u * 0.6 })
+          crystalsACol(s.x, s.z, s.y - 0.06, 0.8 + s.u * 0.6, s.u * 6)
+        } else if (k < 0.48) add('shards5', s, { y: s.y - 0.08, ry: s.u * 6, s: 0.6 + s.u * 0.4 })
+        else if (k < 0.66) {
+          add('crystalsB', s, { y: s.y - 0.1, ry: s.u * 6, s: 0.36 + s.u * 0.16 })
+          crystalsBCol(s.x, s.z, s.y - 0.1, 0.36 + s.u * 0.16, s.u * 6)
+        } else if (k < 0.84) add('drift', s, { y: s.y - 0.12, ry: windYaw + Math.PI / 2 + s.u, s: 0.6 + s.u * 0.4 })
         else add('iceShroom', s, { y: s.y - 0.02, ry: s.u * 6, s: 1 + s.u * 0.5 })
       }
     }
@@ -732,8 +808,10 @@ export function layout() {
     const skirt = (seed: number, x: number, z: number, R: number, n: number) => {
       for (const s of around(seed, x, z, R, n, 0.5, 2.2)) {
         const k = s.t
-        if (k < 0.3) add('crystalsA', s, { y: s.y - 0.06, ry: s.u * 6, s: 0.8 + s.u * 0.7 })
-        else if (k < 0.5) add('shards3', s, { y: s.y - 0.08, ry: s.u * 6, s: 0.8 + s.u })
+        if (k < 0.3) {
+          add('crystalsA', s, { y: s.y - 0.06, ry: s.u * 6, s: 0.8 + s.u * 0.7 })
+          crystalsACol(s.x, s.z, s.y - 0.06, 0.8 + s.u * 0.7, s.u * 6)
+        } else if (k < 0.5) add('shards3', s, { y: s.y - 0.08, ry: s.u * 6, s: 0.8 + s.u })
         else if (k < 0.75) add('flowers', s, { y: s.y - 0.02, ry: s.u * 6, color: s.u < 0.5 ? '#bff4ff' : '#d2c0ff' })
         else add('drift', s, { y: s.y - 0.12, ry: windYaw + Math.PI / 2 + s.u, s: 0.5 + s.u * 0.4 })
       }
@@ -768,7 +846,10 @@ export function layout() {
       return out
     }
     for (const s of ring(61, 36, 45, 68)) add(s.t < 0.5 ? 'drift' : 'sastrugiB', s, { y: s.y - 0.1, ry: windYaw + Math.PI / 2 + s.u, s: 0.7 + s.t * 0.5 })
-    for (const s of ring(62, 26, 46, 68)) add(s.t < 0.6 ? 'crystalsA' : 'shards3', s, { y: s.y - 0.08, ry: s.u * 6, s: 0.8 + s.t * 0.6 })
+    for (const s of ring(62, 26, 46, 68)) {
+      add(s.t < 0.6 ? 'crystalsA' : 'shards3', s, { y: s.y - 0.08, ry: s.u * 6, s: 0.8 + s.t * 0.6 })
+      if (s.t < 0.6) crystalsACol(s.x, s.z, s.y - 0.08, 0.8 + s.t * 0.6, s.u * 6)
+    }
     for (const s of ring(63, 22, 46, 68)) add('flowers', s, { y: s.y - 0.02, ry: s.u * 6, color: s.u < 0.5 ? '#bff4ff' : '#d2c0ff' })
     for (const s of ring(64, 8, 50, 66)) {
       if (!tallOk(s.x, s.z)) continue
