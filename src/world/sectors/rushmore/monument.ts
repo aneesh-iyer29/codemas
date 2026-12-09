@@ -275,7 +275,10 @@ function centreColliders(geo: THREE.BufferGeometry, cols: MCol[], gy: (x: number
     for (let z = Math.min(...zs) - 0.1; z <= Math.max(...zs) + 0.1; z += 0.02) {
       let c = 0
       for (const d of zs) c += d < z - 0.1 ? 1.5 * (z - 0.1 - d) : d > z + 0.25 ? d - z - 0.25 : 0
-      if (c < cost) (cost = c), (best = z)
+      if (c < cost) {
+        cost = c
+        best = z
+      }
     }
     return out * best
   }
