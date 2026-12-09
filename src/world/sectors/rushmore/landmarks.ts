@@ -250,7 +250,9 @@ export function quarryRock() {
     const g = graniteBlock(sx, sy, sz, 160 + i * 2.3, { lump: 0.7, rib: 0.6, ribK: 1.1, top: 0.6, round: 0.6, cell: 1.0, lumpF: 0.4 })
     a.add(g, snowOnLedges(graniteFn(50 + i, 0.04), 21 + i), { pos: [x, y, z], rot: [(r() - 0.5) * 0.25, r() * 3, (r() - 0.5) * 0.25], bare: true })
   })
-  cols.push(box(-17, 3, -12, 8.5, 3, 9.5), box(17, 3, -12, 8.5, 3, 9.5), box(0, 6, -24, 15, 6, 6), box(0, 4, -34, 20, 4, 7), ball(-16, -6, -27, 15), ball(16, -6, -27, 15))
+  // (the knoll's back and flanks: boxes and two balls inside its 26 x 14 x 17 m dome, short of its rough flanks; the
+  // low box fills between the balls and the back under body height)
+  cols.push(box(-17, 3, -12, 8.5, 3, 9.5), box(17, 3, -12, 8.5, 3, 9.5), box(0, 6, -24, 15, 6, 6), box(0, 3.5, -33, 11, 3.5, 5.5), box(0, 0, -33, 14.5, 1.5, 5.5), ball(-16, -0.4, -27, 8.5), ball(16, -0.4, -27, 8.5))
   return { built: a.build(), cols }
 }
 

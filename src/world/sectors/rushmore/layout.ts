@@ -19,6 +19,8 @@ import { noise, ridged, smoothstep } from '../biomes/util'
 import { Asm } from './asm'
 import type { LShape } from './landmarks'
 import { inPoi } from './poi'
+import { spire as spireProp } from './props'
+import { railBlocked } from '../../rail/route'
 
 export const HOUR = 12
 const D = Math.PI / 180
@@ -145,6 +147,49 @@ function cliffFit(bottom: number, top: number, mid: number) {
 }
 
 const it = (x: number, z: number, s: number, ry: number, sink = 0.1, extra: Partial<Item> = {}): Item => ({ x, y: gh(x, z) - sink * s, z, s, ry, ...extra })
+
+/**
+ * The column of each spire prop (props.spire; kind 0 'point', 1 'broken', 2 'chunky'), to fit colliders inside it:
+ * the heights of its rings (unit) and its triangles (unit x y z per corner) between each ring and the next. The
+ * column is the prop's first part, a 20-sided, 16-ring cylinder (680 triangles); the snowy ledges and tip follow it.
+ */
+const SPIRE_FEET = ([[21, 'point'], [22, 'broken'], [19, 'chunky']] as const).map(([seed, kind]) => {
+  const p = spireProp(seed, kind).prop.solid!.attributes.position
+  const n = Math.min(p.count, 680 * 3)
+  const rings = [...new Set(Array.from({ length: n }, (_, i) => +p.getY(i).toFixed(4)))].sort((a, b) => a - b)
+  const tris: number[][] = rings.map(() => [])
+  for (let i = 0; i < n; i += 3) {
+    const lo = Math.min(p.getY(i), p.getY(i + 1), p.getY(i + 2))
+    let k = 0
+    while (k + 1 < rings.length && rings[k + 1] <= lo + 1e-4) k++
+    for (let j = i; j < i + 3; j++) tris[k].push(p.getX(j), p.getY(j), p.getZ(j))
+  }
+  return { rings, tris }
+})
+
+/** The distance from (cx, cz) to the nearest edge of a spire column's section at unit height u, scaled by sx, sz. */
+function sectionRadius(col: (typeof SPIRE_FEET)[number], u: number, sx: number, sz: number, cx: number, cz: number) {
+  let k = 0
+  while (k + 1 < col.rings.length && col.rings[k + 1] <= u) k++
+  const tris = col.tris[k]
+  let best = Infinity
+  for (let i = 0; i < tris.length; i += 9) {
+    // where the triangle crosses the plane: a segment between two of its edges
+    let n = 0, x1 = 0, z1 = 0, x2 = 0, z2 = 0
+    for (let e = 0; e < 3; e++) {
+      const a = i + e * 3, b = i + ((e + 1) % 3) * 3, ya = tris[a + 1], yb = tris[b + 1]
+      if (ya === yb || (ya - u) * (yb - u) > 0) continue
+      const f = (u - ya) / (yb - ya)
+      const x = (tris[a] + f * (tris[b] - tris[a])) * sx - cx, z = (tris[a + 2] + f * (tris[b + 2] - tris[a + 2])) * sz - cz
+      if (n++ === 0) (x1 = x), (z1 = z)
+      else (x2 = x), (z2 = z)
+    }
+    if (n < 2) continue
+    const dx = x2 - x1, dz = z2 - z1, f = Math.max(0, Math.min(1, -(x1 * dx + z1 * dz) / (dx * dx + dz * dz || 1)))
+    best = Math.min(best, Math.hypot(x1 + f * dx, z1 + f * dz))
+  }
+  return best
+}
 /** Height of a snag's broken tip (props.snag at scale 1), where a raven perches. */
 const SNAG_TOP = 11.2
 
@@ -177,19 +222,81 @@ export const L = (() => {
     nest: { x: 0, y: 0, z: 0 },
   }
   const C = out.colliders
+  /** Clear of the rail corridor by 6 m past a collider's reach (what `rail.conflicts(6)` checks). */
+  const offRail = (x: number, z: number, reach: number) => !railBlocked(x, z, reach + 1.5)
   const bigBoulder = (x: number, z: number, s: number) => C.push({ kind: 'cyl', x, y: gh(x, z) + s * 0.3, z, r: s * 0.85, hh: s * 0.45 })
+  /**
+   * A granite boulder from scale 1 up that has no drum (props.boulder: 0.68-0.77 per unit tall over the ground, 0.76-1
+   * from its middle at the ground): a ball inside it, 0.79 per unit round at the ground and 0.66 tall. (A drum on these
+   * stands out of their sloping crowns at waist height.)
+   */
+  const boulderBall = (b: Item) => {
+    const s = b.s ?? 1
+    if (s >= 1 && offRail(b.x, b.z, 0.8 * s)) C.push({ kind: 'ball', x: b.x, y: gh(b.x, b.z) - 0.14 * s, z: b.z, r: 0.8 * s })
+  }
+  /**
+   * An upright cylinder inside a granite spire (props.spire, kind 0 'point', 1 'broken', 2 'chunky'), fitted to the
+   * prop's own faceted column round the best centre near its axis: from its foot to 2.7 m over the highest place a
+   * player can stand beside it (the ground round it, or a boulder, slab or crate there: out of a jump's reach), as wide
+   * as the column's section allows up to 1.6 m over the ground (its flutes and oval included) and at most a tenth wider
+   * than the section above that. One cylinder, so there is no ledge to climb. One the rail's keep-out would reach keeps
+   * its old cylinder (`old`). Fitted last (see the end), once everything beside them stands.
+   */
+  const spires: [Item, number, Shape | null][] = []
+  const spireCols = (sp: Item, kind: number, old: Shape | null) => spires.push([sp, kind, old])
+  const fitSpire = (sp: Item, kind: number, old: Shape | null) => {
+    const col = SPIRE_FEET[kind]
+    const sx = sp.sx!, sz = sp.sz!, H = sp.sy!, m = Math.min(sx, sz)
+    const g0 = gh(sp.x, sp.z)
+    let lo = 0, hi = 0
+    for (let k = 0; k < 8; k++) {
+      const d = gh(sp.x + Math.cos((k * TAU) / 8) * m, sp.z + Math.sin((k * TAU) / 8) * m) - g0
+      lo = Math.min(lo, d)
+      hi = Math.max(hi, d)
+    }
+    // the highest place to stand beside it: the ground round it, or the top of a collider within 1.5 m of its side
+    // that a jump (2.3 m) from the ground reaches
+    let stand = g0 + hi
+    for (const o of C) {
+      const top = o.kind === 'ball' ? o.y + o.r : o.kind === 'cyl' ? o.y + o.hh : o.y + o.hy
+      const out = o.kind === 'box' ? Math.hypot(o.hx, o.hz) : o.r
+      if (Math.hypot(o.x - sp.x, o.z - sp.z) - out > m + 1.5 || top > gh(o.x, o.z) + 2.3) continue
+      stand = Math.max(stand, top)
+    }
+    const base = Math.min(sp.y, g0 + lo - 0.3), body = g0 + hi + 1.6, top = Math.max(g0 + 3.4, stand + 2.7)
+    // the column's sections to check between two heights: the ends and the rings between (it is straight between rings)
+    const sections = (ya: number, yb: number) => {
+      const u0 = Math.max(0, (ya - sp.y) / H), u1 = (yb - sp.y) / H
+      return [u0 + 1e-4, u1, ...col.rings.filter((u) => u > u0 && u < u1)]
+    }
+    const lower = sections(base, body), upper = sections(body, top)
+    let best = { r: 0, x: 0, z: 0 }
+    for (let i = -2; i <= 2; i++) {
+      for (let j = -2; j <= 2; j++) {
+        const cx = i * 0.06 * m, cz = j * 0.06 * m
+        const at = (u: number) => sectionRadius(col, u, sx, sz, cx, cz)
+        const r = Math.min(...lower.map(at), 1.1 * Math.min(...upper.map(at)))
+        if (r > best.r) best = { r, x: cx, z: cz }
+      }
+    }
+    const c = Math.cos(sp.ry ?? 0), sn = Math.sin(sp.ry ?? 0)
+    const x = sp.x + best.x * c + best.z * sn, z = sp.z - best.x * sn + best.z * c, r = best.r * 0.98
+    if (!offRail(x, z, r)) {
+      if (old) C.push(old)
+      return
+    }
+    C.push({ kind: 'cyl', x, y: (base + top) / 2, z, r, hh: (top - base) / 2 })
+  }
 
   // --- the wash: rock banks on its walls, junipers and dead wood on its rims, scree and driftwood on its floor -
   {
-    type Face = { x: number; z: number; bottom: number; h: number; yaw: number }
-    const faces: Face[][] = [[], []]
     for (let s = 6; s < CANYON_LEN - 4; s += 5.5) {
       const p = canyonPoint(s)
       const fordish = Math.abs(s - CANYON_FORD_S) < 26
       const depth = canyonDepth(s)
       const rim = canyonRim(s)
       const floor = gh(p.x, p.z)
-      ;[-1, 1].forEach((side, si) => {
+      ;[-1, 1].forEach((side) => {
         const lx = -p.dz * side, lz = p.dx * side // outward across the wash on this side
         // a granite bank on the wall, facing into the wash (the walls read as rock, not snow slopes)
         if (!fordish && depth > 2.6) {
@@ -198,8 +305,11 @@ export const L = (() => {
             const rimH = Math.min(gh(p.x + lx * 10, p.z + lz * 10), gh(p.x + lx * 12, p.z + lz * 12))
             const yaw = Math.atan2(-lx, -lz)
             const f = cliffFit(floor - 0.6, rimH - 0.25 + R() * 0.3, gh(fx, fz))
-            out.cliffs.push({ x: fx, y: f.y, z: fz, sx: 7.6, sy: f.h, sz: 2.6, ry: yaw + (R() - 0.5) * 0.2, color: WASH_TINT[Math.abs(Math.floor(fx * 7.3 + fz * 3.1)) % 3] })
-            faces[si].push({ x: fx - lx * 0.4, z: fz - lz * 0.4, bottom: f.bottom, h: f.h, yaw })
+            const ry = yaw + (R() - 0.5) * 0.2
+            out.cliffs.push({ x: fx, y: f.y, z: fz, sx: 7.6, sy: f.h, sz: 2.6, ry, color: WASH_TINT[Math.abs(Math.floor(fx * 7.3 + fz * 3.1)) % 3] })
+            // its wall: a box turned with the rock, its face 0.5 m out from the rock's middle (the rock's face stands
+            // 0.3-0.65 m out, up to 1.3 where it bulges) and its back 0.9 m in (the rock's is 0.6-0.9 m in)
+            C.push({ kind: 'box', x: fx - Math.sin(ry) * 0.2, y: f.bottom + f.h / 2, z: fz - Math.cos(ry) * 0.2, hx: 3.6, hy: f.h / 2, hz: 0.7, ry })
           }
         }
         if (R() < 0.3) return
@@ -207,7 +317,11 @@ export const L = (() => {
         const x = p.x + lx * off, z = p.z + lz * off
         if (!offPath(x, z, 3) || blocked(x, z) || kept(x, z, 2) || !inWedge(x, z, 2.5)) return
         const k = R()
-        if (k < 0.4) out.boulders.push(it(x, z, 0.7 + R() * 0.7, R() * 6, 0.25))
+        if (k < 0.4) {
+          const b = it(x, z, 0.7 + R() * 0.7, R() * 6, 0.25)
+          out.boulders.push(b)
+          boulderBall(b)
+        }
         else if (k < 0.7) out.junipers.push(it(x, z, 0.7 + R() * 0.5, R() * 6))
         else if (k < 0.85) out.slabs.push(it(x, z, 0.8 + R() * 0.6, R() * 6, 0.15))
         else {
@@ -234,26 +348,12 @@ export const L = (() => {
         }
       }
     }
-    // the wall colliders: one box per pair of neighbouring faces
-    for (const list of faces) {
-      for (let i = 0; i < list.length; i++) {
-        const f = list[i], g = list[i + 1]
-        if (g && Math.hypot(g.x - f.x, g.z - f.z) < 7.5) {
-          const mx = (f.x + g.x) / 2, mz = (f.z + g.z) / 2
-          const h = Math.max(f.h, g.h), bottom = Math.min(f.bottom, g.bottom)
-          const yaw = Math.atan2(Math.sin(f.yaw) + Math.sin(g.yaw), Math.cos(f.yaw) + Math.cos(g.yaw))
-          C.push({ kind: 'box', x: mx, y: bottom + h / 2, z: mz, hx: Math.hypot(g.x - f.x, g.z - f.z) / 2 + 3.6, hy: h / 2, hz: 1.0, ry: yaw })
-          i++
-        } else C.push({ kind: 'box', x: f.x, y: f.bottom + f.h / 2, z: f.z, hx: 3.6, hy: f.h / 2, hz: 1.0, ry: f.yaw })
-      }
-    }
   }
 
   // --- buttes: columnar cliff rings with a stepped crest, talus aprons and chutes with scree and boulders ----
   const portal = SITES.portal
   BUTTES.forEach((b, bi) => {
     const walk = bi === 0
-    const faces: { x: number; z: number; y: number; h: number; yaw: number }[] = []
     let a = 0
     while (a < TAU) {
       const Rr = butteRadius(b, a)
@@ -272,8 +372,11 @@ export const L = (() => {
       // the crest steps: most columns stop just above the top, some stand proud of it
       const proud = R() < 0.28 ? 2 + R() * 2.2 : 0.6 + R() * 0.9
       const f = cliffFit(foot - 0.6, top + proud, gh(cx, cz))
-      out.cliffs.push({ x: cx, y: f.y, z: cz, sx: 9, sy: f.h, sz: 5, ry: yaw + (R() - 0.5) * 0.12, color: BUTTE_TINT[Math.abs(Math.floor(cx * 7.3 + cz * 3.1)) % 4] })
-      faces.push({ x: cx + nx * 0.3, z: cz + nz * 0.3, y: f.bottom, h: f.h, yaw })
+      const ry = yaw + (R() - 0.5) * 0.12
+      out.cliffs.push({ x: cx, y: f.y, z: cz, sx: 9, sy: f.h, sz: 5, ry, color: BUTTE_TINT[Math.abs(Math.floor(cx * 7.3 + cz * 3.1)) % 4] })
+      // its wall: a box turned with the rock, its face 1.0 m out from the rock's middle (the rock's face stands 0.7-1.5
+      // m out at body height over the apron) and its back 1.3 m in (where the rock's back is, on the View Butte's top)
+      C.push({ kind: 'box', x: cx - Math.sin(ry) * 0.15, y: f.bottom + f.h / 2, z: cz - Math.cos(ry) * 0.15, hx: 4.6, hy: f.h / 2, hz: 1.15, ry })
       // the apron below: scree fans and boulders
       for (let k = 0; k < 4; k++) {
         const d = b.W + 1 + R() * 13
@@ -287,9 +390,10 @@ export const L = (() => {
         const d = b.W + 2 + R() * 9
         const x = ex + nx * d, z = ez + nz * d
         if (!(walk && onRamp(x, z, 2)) && Math.hypot(x - portal.x, z - portal.z) > 12 && !kept(x, z) && inWedge(x, z, 3)) {
-          const s = 1.0 + R() * 1.8
-          out.boulders.push(it(x, z, s, R() * 6, 0.3))
+          const s = 1.0 + R() * 1.8, b = it(x, z, s, R() * 6, 0.3)
+          out.boulders.push(b)
           if (s > 1.45 && Math.hypot(x, z) < 594) bigBoulder(x, z, s)
+          else if (Math.hypot(x, z) < 594) boulderBall(b)
         }
       }
       if (R() < 0.25) {
@@ -298,17 +402,6 @@ export const L = (() => {
         if (!(walk && onRamp(x, z, 2)) && Math.hypot(x - portal.x, z - portal.z) > 12 && inWedge(x, z, 2)) out.junipers.push(it(x, z, 0.6 + R() * 0.6, R() * 6))
       }
     }
-    // walls: one box per face on the View Butte (people walk its top), one per pair of faces elsewhere
-    if (walk) for (const f of faces) C.push({ kind: 'box', x: f.x, y: f.y + f.h / 2, z: f.z, hx: 4.6, hy: f.h / 2, hz: 1.6, ry: f.yaw })
-    else
-      for (let i = 0; i < faces.length; i += 2) {
-        const f = faces[i], g = faces[(i + 1) % faces.length]
-        const mx = (f.x + g.x) / 2, mz = (f.z + g.z) / 2
-        const chord = Math.hypot(g.x - f.x, g.z - f.z)
-        const h = Math.max(f.h, g.h)
-        const yaw = Math.atan2(Math.sin(f.yaw) + Math.sin(g.yaw), Math.cos(f.yaw) + Math.cos(g.yaw))
-        C.push({ kind: 'box', x: mx, y: Math.min(f.y, g.y) + h / 2, z: mz, hx: chord / 2 + 4.4, hy: h / 2, hz: 1.6, ry: yaw })
-      }
     // the talus chutes below the notches: a spill of boulders and scree
     for (const n of b.notch) {
       const rN = butteRadius(b, n)
@@ -320,9 +413,10 @@ export const L = (() => {
         const x = b.x + ux * (rN + u) + vx * v, z = b.z + uz * (rN + u) + vz * v
         if ((walk && onRamp(x, z, 2)) || Math.hypot(x - portal.x, z - portal.z) < 12 || !inWedge(x, z, 2)) continue
         if (k < 7) {
-          const s = 0.7 + R() * (k < 2 ? 1.6 : 0.8)
-          out.boulders.push(it(x, z, s, R() * 6, 0.3))
+          const s = 0.7 + R() * (k < 2 ? 1.6 : 0.8), b = it(x, z, s, R() * 6, 0.3)
+          out.boulders.push(b)
           if (s > 1.45 && bigs++ < 2 && Math.hypot(x, z) < 594) bigBoulder(x, z, s)
+          else if (Math.hypot(x, z) < 594) boulderBall(b)
         } else out.scree.push(it(x, z, 0.35 + R() * 0.7, R() * 6, 0.25, { rx: R() * 0.6 }))
       }
     }
@@ -362,7 +456,6 @@ export const L = (() => {
       const item: Item = { x: p.x, y: p.y - 0.8, z: p.z, sx: w, sy: h, sz: w * (0.78 + p.t * 0.35), ry: p.t * TAU }
       items.push(item)
       if (h > tallest.h) tallest = { h, i }
-      C.push({ kind: 'cyl', x: p.x, y: p.y + h * 0.3 - 0.8, z: p.z, r: w * 0.75, hh: h * 0.3 })
       // scree at their feet, and a boulder now and then
       for (let k = 0; k < 6; k++) {
         const aa = R() * TAU, d = w + 0.5 + R() * 5
@@ -371,12 +464,17 @@ export const L = (() => {
       if (R() < 0.2) {
         const aa = R() * TAU, d = w + 3 + R() * 3
         const x = p.x + Math.cos(aa) * d, z = p.z + Math.sin(aa) * d
-        const s2 = 1 + R() * 1.4
-        out.boulders.push(it(x, z, s2, R() * 6, 0.3))
+        const s2 = 1 + R() * 1.4, b = it(x, z, s2, R() * 6, 0.3)
+        out.boulders.push(b)
         if (s2 > 1.45) bigBoulder(x, z, s2)
+        else boulderBall(b)
       }
     })
-    items.forEach((item, i) => (i === tallest.i ? out.spiresB : lists[i % 3]).push(item))
+    items.forEach((item, i) => {
+      const kind = i === tallest.i ? 1 : i % 3
+      lists[kind].push(item)
+      spireCols(item, kind, { kind: 'cyl', x: item.x, y: item.y + item.sy! * 0.3, z: item.z, r: item.sx! * 0.75, hh: item.sy! * 0.3 })
+    })
     if (tallest.i >= 0) {
       const item = items[tallest.i]
       // variant B is broken off flat at 0.95 of its height: the nest sits on that ledge
@@ -407,8 +505,9 @@ export const L = (() => {
     lone.forEach((p, i) => {
       const h = 7 + p.t * 9
       const w = 1.8 + p.u * 1.6
-      lists[i % 3].push({ x: p.x, y: p.y - 0.6, z: p.z, sx: w, sy: h, sz: w * 0.85, ry: p.t * TAU })
-      C.push({ kind: 'cyl', x: p.x, y: p.y + h * 0.3, z: p.z, r: w * 0.75, hh: h * 0.3 })
+      const item: Item = { x: p.x, y: p.y - 0.6, z: p.z, sx: w, sy: h, sz: w * 0.85, ry: p.t * TAU }
+      lists[i % 3].push(item)
+      spireCols(item, i % 3, { kind: 'cyl', x: p.x, y: p.y + h * 0.3, z: p.z, r: w * 0.75, hh: h * 0.3 })
       for (let k = 0; k < 3; k++) {
         const aa = R() * TAU, d = w + 1 + R() * 3
         const x = p.x + Math.cos(aa) * d, z = p.z + Math.sin(aa) * d
@@ -463,8 +562,10 @@ export const L = (() => {
     const big = p.t < 0.18
     const s = big ? 1.5 + p.u * 1.8 : 0.5 + p.u * 0.9
     const frost = p.off < -0.17, erratic = p.off > 0.18
-    out.boulders.push(it(p.x, p.z, s * (erratic ? 1.3 : 1), p.t * 20, 0.25, frost ? { color: '#dbe8f6' } : erratic ? { color: '#c4c4cc' } : {}))
+    const b = it(p.x, p.z, s * (erratic ? 1.3 : 1), p.t * 20, 0.25, frost ? { color: '#dbe8f6' } : erratic ? { color: '#c4c4cc' } : {})
+    out.boulders.push(b)
     if (s > 1.45 && !sightline(p.x, p.z)) bigBoulder(p.x, p.z, s)
+    else if (!sightline(p.x, p.z)) boulderBall(b)
     if (frost && p.u < 0.6) out.shards.push(it(p.x + s * 1.1, p.z + 0.4, 0.7 + p.u * 0.5, p.t * 6, 0.1))
   })
   scatterWedge(HOUR, 1241, 34, {
@@ -478,7 +579,9 @@ export const L = (() => {
   // the frosted border toward the Frost Kingdom: ice shards among the boulders
   scatterWedge(HOUR, 1242, 10, { r0: 140, r1: 540, edge: 0.97, spacing: 25, filter: (_x, _z, _r, off) => off < -0.2 }).forEach((p) => {
     out.shards.push(it(p.x, p.z, 0.9 + p.t * 0.6, p.u * 6, 0.1))
-    out.boulders.push(it(p.x - 1.6, p.z + 1, 1.0 + p.t, p.u * 6, 0.3, { color: '#d7e6f7' }))
+    const b = it(p.x - 1.6, p.z + 1, 1.0 + p.t, p.u * 6, 0.3, { color: '#d7e6f7' })
+    out.boulders.push(b)
+    boulderBall(b)
   })
 
   // --- rock gardens: boulder clusters with a juniper and sage tucked among them ---------------------------
@@ -492,9 +595,10 @@ export const L = (() => {
       const aa = R() * TAU, d = k === 0 ? 0 : 2.6 + R() * 3.4
       const x = p.x + Math.cos(aa) * d, z = p.z + Math.sin(aa) * d
       if (blocked(x, z, 1) || !inWedge(x, z, 2)) continue
-      const s = k === 0 ? 1.7 + R() * 1.1 : 0.5 + R() * 0.8
-      out.boulders.push(it(x, z, s, R() * 20, 0.25, tint))
+      const s = k === 0 ? 1.7 + R() * 1.1 : 0.5 + R() * 0.8, b = it(x, z, s, R() * 20, 0.25, tint)
+      out.boulders.push(b)
       if (s > 1.45) bigBoulder(x, z, s)
+      else boulderBall(b)
     }
     const jx = p.x + 3.8, jz = p.z - 2.2
     if (offPath(jx, jz, 1) && inWedge(jx, jz, 2)) out.junipers.push(it(jx, jz, 0.6 + p.u * 0.5, p.t * 6, 0.1))
@@ -569,7 +673,11 @@ export const L = (() => {
       const x = cx + dx, z = cz + dz
       if (!inWedge(x, z, 2) || kept(x, z, 1)) continue
       if (k % 6 === 0) out.junipers.push(it(x, z, 0.7 + (k % 3) * 0.15, k))
-      else if (k % 6 === 1 || k % 6 === 4) out.boulders.push(it(x, z, 0.7 + (k % 4) * 0.3, k * 1.7, 0.25))
+      else if (k % 6 === 1 || k % 6 === 4) {
+        const b = it(x, z, 0.7 + (k % 4) * 0.3, k * 1.7, 0.25)
+        out.boulders.push(b)
+        boulderBall(b)
+      }
       else if (k % 6 === 2) out.sage.push(it(x, z, 1.0, k, 0.12))
       else if (k % 6 === 3) out.yuccas.push(it(x, z, 1.0, k, 0.05))
       else out.grass.push(it(x, z, 1.1, k, 0.08))
@@ -589,7 +697,11 @@ export const L = (() => {
       const [x, z] = toWorld(lx, lz, q.x, q.z, q.yaw)
       if (!inWedge(x, z, 2) || !offPath(x, z, 1)) continue
       const t = R()
-      if (t < 0.45) out.boulders.push(it(x, z, 0.6 + R() * 0.9, R() * 6, 0.25))
+      if (t < 0.45) {
+        const b = it(x, z, 0.6 + R() * 0.9, R() * 6, 0.25)
+        out.boulders.push(b)
+        boulderBall(b)
+      }
       else if (t < 0.8) out.scree.push(it(x, z, 0.4 + R() * 0.6, R() * 6, 0.2, { rx: R() * 0.5 }))
       else out.junipers.push(it(x, z, 0.6 + R() * 0.4, R() * 6))
     }
@@ -792,9 +904,10 @@ export const L = (() => {
       C.push({ kind: 'cyl', x: p.x, y: p.y + 1.5, z: p.z, r: 0.55, hh: 1.5 })
     })
     scatterDisc(CLIFF[0], CLIFF[1], 90, 1272, 34, { ignoreBlocked: true, spacing: 5, filter: ringOk }).forEach((p) => {
-      const s = 0.5 + p.t * 1.3
-      out.boulders.push(it(p.x, p.z, s, p.u * 20, 0.25))
+      const s = 0.5 + p.t * 1.3, b = it(p.x, p.z, s, p.u * 20, 0.25)
+      out.boulders.push(b)
       if (s > 1.45) bigBoulder(p.x, p.z, s)
+      else boulderBall(b)
     })
     scatterDisc(CLIFF[0], CLIFF[1], 90, 1273, 26, { ignoreBlocked: true, spacing: 5, filter: ringOk }).forEach((p) => out.junipers.push(it(p.x, p.z, 0.55 + p.t * 0.6, p.u * TAU, 0.1)))
     scatterDisc(CLIFF[0], CLIFF[1], 90, 1274, 10, { ignoreBlocked: true, spacing: 10, filter: ringOk }).forEach((p) => out.slabs.push(it(p.x, p.z, 0.7 + p.t * 0.7, p.u * TAU, 0.2)))
@@ -802,20 +915,29 @@ export const L = (() => {
     scatterDisc(CLIFF[0], CLIFF[1], 90, 1276, 150, { ignoreBlocked: true, spacing: 2.4, filter: ringOk }).forEach((p) => out.grass.push(it(p.x, p.z, 0.9 + p.t * 0.8, p.u * TAU, 0.08)))
   }
 
-  // --- backdrop: ponderosa slopes, granite fins and domes on the crests, needles on the hills (no colliders) --
+  // --- backdrop: ponderosa slopes, granite fins and domes on the crests, needles on the hills (pines and needles
+  // solid where they reach inside the wall at r 594; no fin does) ------------------------------------------------
   const lk = SITES.lookout
   const awayFromLookout = (x: number, z: number, r: number) => Math.hypot(x - lk.x, z - lk.z) > r
   scatterWedge(HOUR, 1260, 190, {
     r0: 562, r1: 830, edge: 0.96, spacing: 9, ignoreBlocked: true,
     density: (x, z) => 0.25 + 0.75 * (0.5 + 0.5 * noise(x * 0.01 + 2, z * 0.01 - 5)),
     filter: (x, z) => slopeAt(x, z) < 34 && awayFromLookout(x, z, 20),
-  }).forEach((p) => out.farPines.push(it(p.x, p.z, 0.9 + p.t * 0.6, p.u * TAU, 0.2)))
+  }).forEach((p) => {
+    const s = 0.9 + p.t * 0.6
+    out.farPines.push(it(p.x, p.z, s, p.u * TAU, 0.2))
+    // one inside the wall at r 594: its trunk (five-sided, 0.5 per unit at its foot), solid to 6 m
+    if (Math.hypot(p.x, p.z) < 594.5) C.push({ kind: 'cyl', x: p.x, y: gh(p.x, p.z) + 2.8, z: p.z, r: 0.45 * s, hh: 3.2 })
+  })
   scatterWedge(HOUR, 1261, 26, {
     r0: 570, r1: 800, edge: 0.96, spacing: 26, ignoreBlocked: true,
     filter: (x, z) => awayFromLookout(x, z, 22),
   }).forEach((p, i) => {
     const h = 20 + p.t * 26, w = 4 + p.u * 4
-    ;(i % 2 ? out.spiresB : out.spiresA).push({ x: p.x, y: p.y - 2, z: p.z, sx: w, sy: h, sz: w * 0.8, ry: p.t * TAU })
+    const item: Item = { x: p.x, y: p.y - 2, z: p.z, sx: w, sy: h, sz: w * 0.8, ry: p.t * TAU }
+    ;(i % 2 ? out.spiresB : out.spiresA).push(item)
+    // one whose flared foot (1.2 times its radius) reaches inside the wall at r 594 is solid like the Needles
+    if (Math.hypot(p.x, p.z) - 1.2 * w < 594) spireCols(item, i % 2, null)
   })
   // the crests of the backdrop's granite ranges (where its ridged noise peaks)
   const crest = (x: number, z: number) => ridged(x * 0.0062 + 3.3, z * 0.0062 - 7.1, 3)
@@ -835,6 +957,27 @@ export const L = (() => {
     const rr = 12 + p.t * 12
     out.domes.push({ x: p.x, y: p.y - 2.2, z: p.z, sx: rr, sy: rr * (0.6 + p.u * 0.35), sz: rr * (0.8 + p.t * 0.3), ry: p.u * TAU })
   })
+
+  // --- solid props: outcrop slabs from scale 1.2 up, crates, barrels and lantern posts ---------------------
+  // a slab (props.slab: a 3 x 2 plate under a 2 x 1.4 block turned 0.4 and set 0.4 along, 0.62-0.67 per unit over the
+  // ground): a box inside the block, from the ground to just under its top (the plate round it is under a step)
+  for (const sl of out.slabs) {
+    const k = sl.s ?? 1, ry = sl.ry ?? 0
+    if (k < 1.2) continue
+    const x = sl.x + k * (0.4 * Math.cos(ry) - 0.1 * Math.sin(ry)), z = sl.z - k * (0.4 * Math.sin(ry) + 0.1 * Math.cos(ry))
+    const g = gh(sl.x, sl.z), top = sl.y + 0.74 * k
+    if (offRail(x, z, 0.9 * k)) C.push({ kind: 'box', x, y: (g - 0.1 + top) / 2, z, hx: 0.9 * k, hy: (top - g + 0.1) / 2, hz: 0.63 * k, ry: ry + 0.4 })
+  }
+  // crates (0.92 x 0.63 x 0.64) and barrels (0.6 across, 0.92 tall) at 90% of their size; lantern posts at the post
+  // (0.16 square, 2.55 m tall)
+  for (const c of out.crates) {
+    const k = c.s ?? 1, top = c.y + 0.57 * k
+    if (offRail(c.x, c.z, 0.5 * k)) C.push({ kind: 'box', x: c.x, y: (c.y - 0.1 + top) / 2, z: c.z, hx: 0.41 * k, hy: (top - c.y + 0.1) / 2, hz: 0.29 * k, ry: c.ry })
+  }
+  for (const b of out.barrels) if (offRail(b.x, b.z, 0.27)) C.push({ kind: 'cyl', x: b.x, y: b.y + 0.375, z: b.z, r: 0.27, hh: 0.475 })
+  for (const l of out.lanterns) if (offRail(l.x, l.z, 0.12)) C.push({ kind: 'cyl', x: l.x, y: l.y + 1.125, z: l.z, r: 0.12, hh: 1.325 })
+  // the spires last, so each stands clear of a jump from whatever is beside it
+  for (const [sp, kind, old] of spires) fitSpire(sp, kind, old)
   return out
 })()
 
