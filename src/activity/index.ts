@@ -78,7 +78,9 @@ export { findStandSpot, registerSoftBlocker } from './standSpot'
 export { prefersReducedMotion } from './hooks'
 
 /**
- * Presence (§2.9): how other players see you, and how you see them.
+ * Presence (§2.9): how other players see you, and how you see them. All of it is off while SHOW_OTHER_PLAYERS
+ * (lib/config.ts) is false: no remotes arrive or get drawn, `injectRemote` does nothing, and activity events and
+ * effects reach nobody. Build every feature to work solo.
  * - `registerPresenceView(k, view)` poses remotes running activity `k` from their packet's `act` (the train from
  *   `worldSec()`, a seat from `act.s`…): `view.pose(r, out, dt)` gets `out` filled by the default walk view and changes
  *   what it needs, allocation-free; `view.badge(r)` overrides the def's badge on the name tag. Returns the unregister.
@@ -89,12 +91,11 @@ export { prefersReducedMotion } from './hooks'
  *   never with `?bots=0`); `removeRemote(id)` takes one away. Bots never count toward `remoteCount`.
  * Positions follow the `player.pos` convention (avatar root + 1.6 m); each pose's contact points are in Avatar.tsx.
  *
- * Remotes are the players in your lobby, not everyone online: 16 by default, at most 25. The whole set changes when
- * the player switches lobby, so key per-remote state by id and drop it when the remote leaves. Anything every player
- * must see goes through the database (kv, progress, boards), never through presence or activity events. Poses are
- * dead-reckoned between packets, so start views from `out.pos`; in a full lobby a walker's packets can be about 1.4 s
- * apart. A `remoteAnchor`'s `visible` is false while its remote isn't drawn (beyond 160 m), and instanced props skip
- * hidden anchors.
+ * Remotes come and go at any time, so key per-remote state by id and drop it when the remote leaves. Anything every
+ * player must see goes through the database (kv, progress, boards), never through presence or activity events. Poses
+ * are dead-reckoned between packets, so start views from `out.pos`; when the send planner slows everyone down, a
+ * walker's packets can be up to 4 s apart. A `remoteAnchor`'s `visible` is false while its remote isn't drawn (beyond
+ * 160 m), and instanced props skip hidden anchors.
  */
 export { registerPresenceView, remoteAnchor, forEachRemote, injectRemote, removeRemote, type RemotePose, type PresenceView } from './presence'
 /** A remote as features see it: the latest validated packet and its smoothed position, yaw and velocity. */
@@ -106,8 +107,8 @@ export type { PlayerState } from '../lib/types'
  * Activity events between players, on the presence channel. `sendActivityEvent(name, payload)`: names up to 32
  * characters, JSON of 1 KB or less, at most once per second per name (`setEventRate(name, perSecond)` up to 4); a send
  * inside that window waits and the latest payload wins. `onActivityEvent(name, cb)` hears other players' events
- * (`from` is their id); payloads arrive size-checked, so validate the rest. Returns the unsubscribe. Events reach only
- * the players in your lobby.
+ * (`from` is their id); payloads arrive size-checked, so validate the rest. Returns the unsubscribe. Events reach the
+ * other players in the world, so nobody while SHOW_OTHER_PLAYERS is off.
  */
 export { sendActivityEvent, onActivityEvent, setEventRate } from './presence'
 

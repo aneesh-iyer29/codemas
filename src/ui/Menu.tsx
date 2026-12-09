@@ -3,7 +3,7 @@ import { create } from 'zustand'
 import { backend, onWorldJoined, worldJoined } from '../lib/backend'
 import { SOUND_ENABLED, startAudio } from '../lib/audio'
 import { formatCountdown, useClock } from '../lib/clock'
-import { currentDay, DAY_COUNT, dayDateLabel, nextRelease, REFERENCE_PDF } from '../lib/config'
+import { currentDay, DAY_COUNT, dayDateLabel, nextRelease, REFERENCE_PDF, SHOW_OTHER_PLAYERS } from '../lib/config'
 import { useGame } from '../lib/store'
 import { touchLayerOn } from '../activity/input'
 import { activeDef } from '../activity/store'
@@ -124,7 +124,8 @@ function MenuStatus() {
   const date = useClock(1)
   const solves = useGame((s) => s.solves)
   const remoteCount = useGame((s) => s.remoteCount)
-  // false while the world channel isn't joined (connecting, rejoining or refused): then nobody else can be seen
+  // false while the world channel isn't joined (connecting, rejoining or refused): then nobody else can be seen.
+  // The Online row and its note show only while SHOW_OTHER_PLAYERS is on.
   const joined = useSyncExternalStore(onWorldJoined, worldJoined)
   const day = currentDay(date)
   const next = nextRelease(date)
@@ -147,12 +148,14 @@ function MenuStatus() {
             {Object.keys(solves).length} of {DAY_COUNT}
           </dd>
         </div>
-        <div>
-          <dt>Online</dt>
-          <dd>{joined ? remoteCount + 1 : '–'}</dd>
-        </div>
+        {SHOW_OTHER_PLAYERS && (
+          <div>
+            <dt>Online</dt>
+            <dd>{joined ? remoteCount + 1 : '–'}</dd>
+          </div>
+        )}
       </dl>
-      {!joined && <p className="menu-note">Other players are hidden for now.</p>}
+      {SHOW_OTHER_PLAYERS && !joined && <p className="menu-note">Other players are hidden for now.</p>}
     </div>
   )
 }

@@ -123,10 +123,19 @@ export const CHRISTMAS = releaseAt(12) // the star lights up when Day 12 drops
 export const REFERENCE_PDF = '/codebusters-reference.pdf'
 
 /**
+ * Master switch for seeing other players in the world: off for everyone while this is false. Off, nobody joins the
+ * Supabase `world` channel (so no Realtime socket opens), nothing about you is sent, nobody else is drawn and the Menu
+ * has no Online row. The leaderboard and the board in the world are separate and stay. Flip it to true to bring it
+ * back, after checking it with two accounts in two browsers.
+ */
+export const SHOW_OTHER_PLAYERS = false
+
+/**
  * Presence messages a second the whole project may use (FEATURES.md §2.9, addendum 15). Supabase Pro allows 500 a
  * second as a rolling one-minute average and counts every broadcast once per sender plus once per receiver, so one
  * `world` channel costs about N × Σ(send rates) for N players. Each client slows its own sends to keep its estimate
- * of that total under this number: idle and seated players first, then movers. Retune at go-live.
+ * of that total under this number: idle and seated players first, then movers. Unused while SHOW_OTHER_PLAYERS is
+ * false; retune it if that comes back on.
  */
 export const PRESENCE_BUDGET = 350
 

@@ -401,6 +401,7 @@ function noteWorld(up: boolean) {
 /**
  * Whether other players can be seen: false while the Supabase `world` channel isn't joined (still connecting, dropped
  * and rejoining, refused, or left), so the Menu can say "Other players are hidden for now." Always true in local mode.
+ * With SHOW_OTHER_PLAYERS off nothing joins, so this stays false with Supabase, and the Menu doesn't show it.
  */
 export function worldJoined(): boolean {
   return !client || worldUp
@@ -684,8 +685,8 @@ function supabaseBackend(sb: SupabaseClient): Backend {
 }
 
 // ---------------------------------------------------------------------------------------------------------
-// Local demo: no server needed. Progress lives in localStorage, and other browser tabs show up as other
-// players (BroadcastChannel), so the whole world can be tried before Supabase is set up.
+// Local demo: no server needed. Progress lives in localStorage, and while SHOW_OTHER_PLAYERS is on, other browser
+// tabs show up as other players (BroadcastChannel), so the whole world can be tried before Supabase is set up.
 // Dev builds pretend it's another day with ?asof=2026-12-18T18:00:00Z (the demo defaults to Day 3, Dec 16 1pm ET;
 // ?demo=0 keeps the real date); demo builds (VITE_DEMO=1) pin Day 3 too, and other production builds keep the real
 // clock.

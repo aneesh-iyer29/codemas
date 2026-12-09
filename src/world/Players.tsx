@@ -323,7 +323,7 @@ function placeAnchor(rt: RemoteRt, solved: boolean) {
   }
 }
 
-/** Joins the shared world: sends your presence and draws everyone else. */
+/** Joins the shared world: sends your presence and draws everyone else. Mounted only while SHOW_OTHER_PLAYERS is on. */
 export function Multiplayer() {
   const profile = useGame((s) => s.profile)
   const camera = useThree((s) => s.camera)

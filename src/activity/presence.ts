@@ -3,6 +3,9 @@
  * views and events features plug into. Players.tsx joins the world, drives `presenceTick` and draws the remotes;
  * backend.ts owns the wire (encoding, validation, the flood gate and the name roster).
  *
+ * All of it is off while SHOW_OTHER_PLAYERS (lib/config.ts) is false: Players.tsx isn't mounted, so nothing is sent
+ * or received, and `injectRemote` refuses demo players. Only the views still run, for your own avatar (LocalAvatar).
+ *
  * Sending, at FEATURES 5.1's caps. With no activity, or one whose def says `presence: 'move'`: at most 5 a second,
  * and only after moving 5 cm or turning 0.01 rad. Other activities (`'event'`): aim (yaw, pitch, `act.n`, `act.s`)
  * at most once a second. Both: a heartbeat every 2 s, and an immediate packet when `act.k`, `ph`, `o` or `t0`, the
@@ -17,7 +20,7 @@
  * about 37 movers or 52 idle players at once: interest management (P1) is the next step after that.
  */
 import * as THREE from 'three'
-import { PRESENCE_BUDGET } from '../lib/config'
+import { PRESENCE_BUDGET, SHOW_OTHER_PLAYERS } from '../lib/config'
 import { player, remotes, type Remote } from '../lib/runtime'
 import { useGame } from '../lib/store'
 import type { PlayerState, WorldLink } from '../lib/types'
@@ -316,12 +319,12 @@ export function remoteList(): readonly RemoteRt[] {
 }
 
 /**
- * Adds or updates a demo player: ids `bot:…` or `ghost:…`, only while demo players may exist (dev builds or `?demo=1`;
- * not with `?bots=0`). Bots never count toward `remoteCount` and never time out; `removeRemote` takes them away.
- * Their name tags come from `s.username`.
+ * Adds or updates a demo player: ids `bot:…` or `ghost:…`, only while other players are on (SHOW_OTHER_PLAYERS) and
+ * demo players may exist (dev builds or `?demo=1`; not with `?bots=0`). Bots never count toward `remoteCount` and
+ * never time out; `removeRemote` takes them away. Their name tags come from `s.username`.
  */
 export function injectRemote(s: PlayerState): void {
-  if (!demoPlayers()) return
+  if (!SHOW_OTHER_PLAYERS || !demoPlayers()) return
   if (!/^(bot|ghost):/.test(s.id)) {
     console.warn('[codemas] injectRemote takes bot: or ghost: ids only', s.id)
     return

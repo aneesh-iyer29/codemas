@@ -6,7 +6,7 @@ import { Bloom, EffectComposer, N8AO, ToneMapping, Vignette } from '@react-three
 import { ToneMappingMode } from 'postprocessing'
 import * as THREE from 'three'
 import { useClock } from '../lib/clock'
-import { CHRISTMAS, currentDay } from '../lib/config'
+import { CHRISTMAS, currentDay, SHOW_OTHER_PLAYERS } from '../lib/config'
 import { player } from '../lib/runtime'
 import { grownSegments, useGame } from '../lib/store'
 import { BranchPath } from './BranchPath'
@@ -296,7 +296,7 @@ function Scene({ tier, lowAtLoad }: { tier: Quality; lowAtLoad: boolean }) {
         <FeatureWorlds />
         <DevPhysicsHandle />
       </Physics>
-      {phase === 'ready' && <Multiplayer />}
+      {SHOW_OTHER_PLAYERS && phase === 'ready' && <Multiplayer />}
       {phase === 'ready' && <LocalAvatar />}
 
       <CameraDirector />
