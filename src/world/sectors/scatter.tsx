@@ -10,15 +10,16 @@
  *  - <InstancedProps>    the same for a plain geometry + material, with optional per-instance colours.
  *  - cull                hide small props in ~140 m chunks once the camera is farther than `cull` metres.
  *  - groundDisc/Strip    world-space meshes that hug the terrain (ice sheets, moss, ponds, roads, rivers).
- *  - <StaticColliders>   many simple colliders in a single fixed rigid body.
+ *  - <StaticColliders>   many simple colliders in a single fixed rigid body (<FixedColliders>: any collider props).
  *
  * Everything here works in WORLD coordinates unless you put it inside a transformed group yourself.
  */
-import { useEffect, useLayoutEffect, useMemo, useRef } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, type ReactNode } from 'react'
 import { useFrame } from '@react-three/fiber'
 import * as THREE from 'three'
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js'
-import { BallCollider, CuboidCollider, CylinderCollider, RigidBody, type RapierRigidBody } from '@react-three/rapier'
+import { RigidBody, type RapierCollider, type RapierRigidBody, useRapier } from '@react-three/rapier'
+import type { ColliderDesc } from '@dimforge/rapier3d-compat'
 import { groundHeight, rng } from '../shape'
 import { railBlocked } from '../rail/route'
 import { tagCollider } from '../../activity/colliders'
@@ -493,33 +494,151 @@ export type Shape =
   | { kind: 'cyl'; x: number; y: number; z: number; r: number; hh: number }
   | { kind: 'ball'; x: number; y: number; z: number; r: number }
 
+/** A shared shape as collider props (a box turns about Y only). */
+function shapeDef(s: Shape): ColliderDef {
+  if (s.kind === 'box') return { shape: 'cuboid', args: [s.hx, s.hy, s.hz], position: [s.x, s.y, s.z], rotation: [0, s.ry ?? 0, 0] }
+  if (s.kind === 'cyl') return { shape: 'cylinder', args: [s.hh, s.r], position: [s.x, s.y, s.z] }
+  return { shape: 'ball', args: [s.r], position: [s.x, s.y, s.z] }
+}
+
 /**
  * Many static colliders in one fixed rigid body. y is the CENTRE of each shape. `tag` tags every one of them
- * (activity/colliders.ts: 'rideable', 'water', 'ice' or a feature's own).
+ * (activity/colliders.ts: 'rideable', 'water', 'ice' or a feature's own). Pass the same `shapes` array on every render
+ * (memoised, or built once): a new array rebuilds every collider.
  */
 export function StaticColliders({ shapes, tag }: { shapes: Shape[]; tag?: string }) {
+  const defs = useMemo(() => shapes.map(shapeDef), [shapes])
+  return <FixedColliders colliders={defs} tag={tag} />
+}
+
+type EulerProp = readonly [number, number, number] | readonly [number, number, number, THREE.EulerOrder]
+
+/**
+ * One collider as a react-three-rapier collider component takes it: the shape, its args, and the position and
+ * rotation (an Euler, order XYZ unless given) or quaternion of the component. `frame` is a group the component sat in
+ * inside the body, when it did.
+ */
+export type ColliderDef = {
+  position?: V3
+  rotation?: EulerProp
+  quaternion?: readonly [number, number, number, number]
+  frame?: { position?: V3; rotation?: EulerProp }
+} & (
+  | { shape: 'cuboid'; args: readonly [number, number, number] }
+  | { shape: 'cylinder'; args: readonly [number, number] }
+  | { shape: 'ball'; args: readonly [number] }
+  | { shape: 'convexHull'; args: readonly [Float32Array] }
+  | { shape: 'trimesh'; args: readonly [Float32Array, Uint32Array] }
+)
+
+const ONE = new THREE.Vector3(1, 1, 1)
+const _cp = new THREE.Vector3()
+const _cq = new THREE.Quaternion()
+const _ce = new THREE.Euler()
+const _cLocal = new THREE.Matrix4()
+const _cFrame = new THREE.Matrix4()
+const _cWorld = new THREE.Matrix4()
+const _cInv = new THREE.Matrix4()
+const _cBodyScale = new THREE.Vector3()
+const _cFrameScale = new THREE.Vector3()
+const _cScale = new THREE.Vector3()
+const _cT = new THREE.Vector3()
+const _cR = new THREE.Quaternion()
+const _cV = new THREE.Vector3()
+const _cQ = new THREE.Quaternion()
+
+/** The local matrix three.js gives an object3D with these position / rotation / quaternion props. */
+function propMatrix(out: THREE.Matrix4, position?: V3, rotation?: EulerProp, quaternion?: readonly [number, number, number, number]) {
+  if (position) _cp.set(position[0], position[1], position[2])
+  else _cp.set(0, 0, 0)
+  if (quaternion) _cq.set(quaternion[0], quaternion[1], quaternion[2], quaternion[3])
+  else if (rotation) _cq.setFromEuler(_ce.set(rotation[0], rotation[1], rotation[2], rotation[3] ?? 'XYZ'))
+  else _cq.identity()
+  return out.compose(_cp, _cq, ONE)
+}
+
+/** Vertices times a world scale, as react-three-rapier scales a hull's or trimesh's (left as they are at scale 1). */
+function scaledVertices(v: Float32Array, s: THREE.Vector3): Float32Array {
+  if (s.x === 1 && s.y === 1 && s.z === 1) return v
+  const out = new Float32Array(v.length)
+  for (let i = 0; i < v.length; i += 3) {
+    out[i] = v[i] * s.x
+    out[i + 1] = v[i + 1] * s.y
+    out[i + 2] = v[i + 2] * s.z
+  }
+  return out
+}
+
+let hullWarned = false
+
+/**
+ * Colliders made straight in Rapier, all on one fixed rigid body, in one effect: one collider component (and the empty
+ * Object3D it adds to the scene, walked by three.js every frame) per shape cost the frame time, and React rendered
+ * them all again on every pass of a load. Each comes out exactly as the component would have made it: its args times
+ * its world scale, created at the body, then moved to its position and rotation relative to the body. colliderStates
+ * holds each with `object` = an anchor Object3D in the body, which is how the census, rail.conflicts and the detector
+ * find the part a collider belongs to. `tag` tags them all (activity/colliders.ts). `colliders` must be the same array
+ * on every render (memoised or a module constant): a new array rebuilds them all. `children` go in the body as well.
+ */
+export function FixedColliders({ colliders, tag, children }: { colliders: readonly ColliderDef[]; tag?: string; children?: ReactNode }) {
   const body = useRef<RapierRigidBody>(null)
+  const anchor = useRef<THREE.Object3D>(null)
+  const { world, rapier, colliderStates } = useRapier()
   useEffect(() => {
-    const b = body.current
-    if (!tag || !b) return
-    const handles: number[] = []
-    for (let i = 0; i < b.numColliders(); i++) handles.push(b.collider(i).handle)
-    for (const h of handles) tagCollider(h, tag)
-    return () => {
-      for (const h of handles) tagCollider(h, '')
+    const b = body.current, o = anchor.current, owner = o?.parent
+    if (!b || !o || !owner) return
+    // react-three-rapier's sums, for a collider object3D under the body's object: its matrixWorld, its world scale
+    // (scales the args), its parent's world scale (scales the translation) and the decomposed body-relative matrix
+    owner.updateWorldMatrix(true, false)
+    _cInv.copy(owner.matrixWorld).invert()
+    owner.getWorldScale(_cBodyScale)
+    const made: RapierCollider[] = []
+    for (const d of colliders) {
+      let parentWorld = owner.matrixWorld, parentScale = _cBodyScale
+      if (d.frame) {
+        _cFrame.multiplyMatrices(owner.matrixWorld, propMatrix(_cLocal, d.frame.position, d.frame.rotation))
+        _cFrame.decompose(_cV, _cQ, _cFrameScale)
+        parentWorld = _cFrame
+        parentScale = _cFrameScale
+      }
+      _cWorld.multiplyMatrices(parentWorld, propMatrix(_cLocal, d.position, d.rotation, d.quaternion))
+      _cWorld.decompose(_cV, _cQ, _cScale)
+      const s = _cScale
+      let desc: ColliderDesc | null
+      if (d.shape === 'cuboid') desc = rapier.ColliderDesc.cuboid(s.x * d.args[0], s.y * d.args[1], s.z * d.args[2])
+      else if (d.shape === 'cylinder') desc = rapier.ColliderDesc.cylinder(s.x * d.args[0], s.y * d.args[1])
+      else if (d.shape === 'ball') desc = rapier.ColliderDesc.ball(s.x * d.args[0])
+      else if (d.shape === 'convexHull') desc = rapier.ColliderDesc.convexHull(scaledVertices(d.args[0], s))
+      else desc = rapier.ColliderDesc.trimesh(scaledVertices(d.args[0], s), d.args[1])
+      if (!desc) {
+        // Rapier could not build the hull (too few or degenerate points): leave it out
+        if (import.meta.env.DEV && !hullWarned) {
+          hullWarned = true
+          console.warn('[FixedColliders] a convex hull could not be built and was left out')
+        }
+        continue
+      }
+      const c = world.createCollider(desc, b)
+      _cWorld.premultiply(_cInv).decompose(_cT, _cR, _cV)
+      c.setTranslationWrtParent({ x: _cT.x * parentScale.x, y: _cT.y * parentScale.y, z: _cT.z * parentScale.z })
+      c.setRotationWrtParent(_cR)
+      colliderStates.set(c.handle, { collider: c, object: o, worldParent: owner })
+      if (tag) tagCollider(c.handle, tag)
+      made.push(c)
     }
-  }, [tag, shapes])
+    return () => {
+      for (const c of made) {
+        colliderStates.delete(c.handle)
+        if (tag) tagCollider(c.handle, '')
+        // the body may have gone first (taking its colliders with it); handles are reused, so match the collider itself
+        if (world.getCollider(c.handle) === c) world.removeCollider(c, true)
+      }
+    }
+  }, [world, rapier, colliderStates, colliders, tag])
   return (
     <RigidBody ref={body} type="fixed" colliders={false}>
-      {shapes.map((s, i) =>
-        s.kind === 'box' ? (
-          <CuboidCollider key={i} args={[s.hx, s.hy, s.hz]} position={[s.x, s.y, s.z]} rotation={[0, s.ry ?? 0, 0]} />
-        ) : s.kind === 'cyl' ? (
-          <CylinderCollider key={i} args={[s.hh, s.r]} position={[s.x, s.y, s.z]} />
-        ) : (
-          <BallCollider key={i} args={[s.r]} position={[s.x, s.y, s.z]} />
-        ),
-      )}
+      <object3D ref={anchor} />
+      {children}
     </RigidBody>
   )
 }
