@@ -167,28 +167,50 @@ const SPIRE_FEET = ([[21, 'point'], [22, 'broken'], [19, 'chunky']] as const).ma
   return { rings, tris }
 })
 
-/** The distance from (cx, cz) to the nearest edge of a spire column's section at unit height u, scaled by sx, sz. */
-function sectionRadius(col: (typeof SPIRE_FEET)[number], u: number, sx: number, sz: number, cx: number, cz: number) {
+/**
+ * A spire column's half-widths at unit height u, scaled by sx, sz: round the middle of its section, the median reach
+ * along each local axis of the outline within 35 deg of that axis (so its flutes and erosion are averaged, not its
+ * narrowest groove). The long (a) and short (b) one, which axis is long, and the middle; null where it misses the column.
+ */
+function sectionHalfWidths(col: (typeof SPIRE_FEET)[number], u: number, sx: number, sz: number) {
   let k = 0
   while (k + 1 < col.rings.length && col.rings[k + 1] <= u) k++
   const tris = col.tris[k]
-  let best = Infinity
+  // where each triangle crosses the plane: a segment between two of its edges
+  const segs: number[][] = []
   for (let i = 0; i < tris.length; i += 9) {
-    // where the triangle crosses the plane: a segment between two of its edges
-    let n = 0, x1 = 0, z1 = 0, x2 = 0, z2 = 0
+    const pts: number[] = []
     for (let e = 0; e < 3; e++) {
       const a = i + e * 3, b = i + ((e + 1) % 3) * 3, ya = tris[a + 1], yb = tris[b + 1]
       if (ya === yb || (ya - u) * (yb - u) > 0) continue
       const f = (u - ya) / (yb - ya)
-      const x = (tris[a] + f * (tris[b] - tris[a])) * sx - cx, z = (tris[a + 2] + f * (tris[b + 2] - tris[a + 2])) * sz - cz
-      if (n++ === 0) (x1 = x), (z1 = z)
-      else (x2 = x), (z2 = z)
+      pts.push((tris[a] + f * (tris[b] - tris[a])) * sx, (tris[a + 2] + f * (tris[b + 2] - tris[a + 2])) * sz)
     }
-    if (n < 2) continue
-    const dx = x2 - x1, dz = z2 - z1, f = Math.max(0, Math.min(1, -(x1 * dx + z1 * dz) / (dx * dx + dz * dz || 1)))
-    best = Math.min(best, Math.hypot(x1 + f * dx, z1 + f * dz))
+    if (pts.length >= 4) segs.push(pts.slice(0, 4))
   }
-  return best
+  if (!segs.length) return null
+  let x0 = Infinity, x1 = -Infinity, z0 = Infinity, z1 = -Infinity
+  for (const [ax, az, bx, bz] of segs) {
+    x0 = Math.min(x0, ax, bx), x1 = Math.max(x1, ax, bx), z0 = Math.min(z0, az, bz), z1 = Math.max(z1, az, bz)
+  }
+  const cx = (x0 + x1) / 2, cz = (z0 + z1) / 2
+  const alongX: number[] = [], alongZ: number[] = []
+  for (let n = 0; n < 90; n++) {
+    // the outline's farthest crossing from the middle at 4 deg steps
+    const ux = Math.cos((n / 90) * TAU), uz = Math.sin((n / 90) * TAU)
+    let r = 0
+    for (const [ax, az, bx, bz] of segs) {
+      const ex = bx - ax, ez = bz - az, px = ax - cx, pz = az - cz, den = ux * ez - uz * ex
+      if (Math.abs(den) < 1e-12) continue
+      const t = (px * ez - pz * ex) / den, f = (px * uz - pz * ux) / den
+      if (t > r && f >= 0 && f <= 1) r = t
+    }
+    if (Math.abs(uz) < 0.574) alongX.push(r * Math.abs(ux))
+    if (Math.abs(ux) < 0.574) alongZ.push(r * Math.abs(uz))
+  }
+  const median = (v: number[]) => v.sort((p, q) => p - q)[Math.floor(v.length / 2)]
+  const ex = median(alongX), ez = median(alongZ)
+  return { a: Math.max(ex, ez), b: Math.min(ex, ez), longX: ex >= ez, cx, cz }
 }
 /** Height of a snag's broken tip (props.snag at scale 1), where a raven perches. */
 const SNAG_TOP = 11.2
@@ -235,16 +257,18 @@ export const L = (() => {
     if (s >= 1 && offRail(b.x, b.z, 0.8 * s)) C.push({ kind: 'ball', x: b.x, y: gh(b.x, b.z) - 0.14 * s, z: b.z, r: 0.8 * s })
   }
   /**
-   * An upright cylinder inside a granite spire (props.spire, kind 0 'point', 1 'broken', 2 'chunky'), fitted to the
-   * prop's own faceted column round the best centre near its axis: from its foot to 2.7 m over the highest place a
-   * player can stand beside it (the ground round it, or a boulder, slab or crate there: out of a jump's reach), as wide
-   * as the column's section allows up to 1.6 m over the ground (its flutes and oval included) and at most a tenth wider
-   * than the section above that. One cylinder, so there is no ledge to climb. One the rail's keep-out would reach keeps
-   * its old cylinder (`old`). Fitted last (see the end), once everything beside them stands.
+   * Upright cylinders in a granite spire (props.spire, kind 0 'point', 1 'broken', 2 'chunky'), fitted to the prop's
+   * own faceted column: from its foot to 2.4 m over the highest place a player can stand beside it (the ground round
+   * it, or a boulder, slab or crate there: out of a jump's reach), as wide as the column's median outline (see
+   * sectionHalfWidths) at its narrowest from the foot to 1.8 m over the ground round it, plus `pad`, and no more than
+   * `pad` + 0.2 m (0.1 m on the lone ones) wider than its outline higher up. An oval one gets two, side by side along
+   * its long axis, so together they reach its ends. They stand the same height, so there is no ledge to climb. One the
+   * rail's keep-out would reach keeps its old cylinder (`old`). Fitted last (see the end), once everything beside
+   * them stands. (`pad`: 0.15 m; 0.3 m on the four short lone spires, whose shallower flutes hide a wider one.)
    */
-  const spires: [Item, number, Shape | null][] = []
-  const spireCols = (sp: Item, kind: number, old: Shape | null) => spires.push([sp, kind, old])
-  const fitSpire = (sp: Item, kind: number, old: Shape | null) => {
+  const spires: [Item, number, Shape | null, number][] = []
+  const spireCols = (sp: Item, kind: number, old: Shape | null, pad = 0.15) => spires.push([sp, kind, old, pad])
+  const fitSpire = (sp: Item, kind: number, old: Shape | null, pad: number) => {
     const col = SPIRE_FEET[kind]
     const sx = sp.sx!, sz = sp.sz!, H = sp.sy!, m = Math.min(sx, sz)
     const g0 = gh(sp.x, sp.z)
@@ -263,29 +287,33 @@ export const L = (() => {
       if (Math.hypot(o.x - sp.x, o.z - sp.z) - out > m + 1.5 || top > gh(o.x, o.z) + 2.3) continue
       stand = Math.max(stand, top)
     }
-    const base = Math.min(sp.y, g0 + lo - 0.3), body = g0 + hi + 1.6, top = Math.max(g0 + 3.4, stand + 2.7)
-    // the column's sections to check between two heights: the ends and the rings between (it is straight between rings)
-    const sections = (ya: number, yb: number) => {
+    const base = Math.min(sp.y, g0 + lo - 0.3), body = g0 + hi + 1.8, top = stand + 2.4
+    // the column's half-widths at their narrowest between two heights: the ends and the rings between (it is straight
+    // between rings), round the mean of their middles
+    const band = (ya: number, yb: number) => {
       const u0 = Math.max(0, (ya - sp.y) / H), u1 = (yb - sp.y) / H
-      return [u0 + 1e-4, u1, ...col.rings.filter((u) => u > u0 && u < u1)]
-    }
-    const lower = sections(base, body), upper = sections(body, top)
-    let best = { r: 0, x: 0, z: 0 }
-    for (let i = -2; i <= 2; i++) {
-      for (let j = -2; j <= 2; j++) {
-        const cx = i * 0.06 * m, cz = j * 0.06 * m
-        const at = (u: number) => sectionRadius(col, u, sx, sz, cx, cz)
-        const r = Math.min(...lower.map(at), 1.1 * Math.min(...upper.map(at)))
-        if (r > best.r) best = { r, x: cx, z: cz }
+      let a = Infinity, b = Infinity, longX = true, cx = 0, cz = 0, n = 0
+      for (const u of [u0 + 1e-4, u1, ...col.rings.filter((v) => v > u0 && v < u1)]) {
+        const h = sectionHalfWidths(col, u + 1e-5, sx, sz)
+        if (!h) continue
+        if (h.b < b) (b = h.b), (longX = h.longX)
+        a = Math.min(a, h.a)
+        cx += h.cx
+        cz += h.cz
+        n++
       }
+      return { a, b, longX, cx: cx / n, cz: cz / n }
     }
+    const foot = band(Math.max(base, g0 - 0.6), body), up = band(body, top), padUp = pad + (pad > 0.2 ? 0.1 : 0.2)
+    const r = Math.min(foot.b + pad, up.b + padUp), d = Math.min(foot.a + pad, up.a + padUp) - r
     const c = Math.cos(sp.ry ?? 0), sn = Math.sin(sp.ry ?? 0)
-    const x = sp.x + best.x * c + best.z * sn, z = sp.z - best.x * sn + best.z * c, r = best.r * 0.98
-    if (!offRail(x, z, r)) {
+    const at = (lx: number, lz: number) => [sp.x + lx * c + lz * sn, sp.z - lx * sn + lz * c]
+    const feet = d < 0.15 ? [at(foot.cx, foot.cz)] : [-d, d].map((e) => (foot.longX ? at(foot.cx + e, foot.cz) : at(foot.cx, foot.cz + e)))
+    if (!(r > 0.3) || feet.some(([x, z]) => !(offRail(x, z, r) && Number.isFinite(x + z)))) {
       if (old) C.push(old)
       return
     }
-    C.push({ kind: 'cyl', x, y: (base + top) / 2, z, r, hh: (top - base) / 2 })
+    for (const [x, z] of feet) C.push({ kind: 'cyl', x, y: (base + top) / 2, z, r, hh: (top - base) / 2 })
   }
 
   // --- the wash: rock banks on its walls, junipers and dead wood on its rims, scree and driftwood on its floor -
@@ -507,7 +535,7 @@ export const L = (() => {
       const w = 1.8 + p.u * 1.6
       const item: Item = { x: p.x, y: p.y - 0.6, z: p.z, sx: w, sy: h, sz: w * 0.85, ry: p.t * TAU }
       lists[i % 3].push(item)
-      spireCols(item, i % 3, { kind: 'cyl', x: p.x, y: p.y + h * 0.3, z: p.z, r: w * 0.75, hh: h * 0.3 })
+      spireCols(item, i % 3, { kind: 'cyl', x: p.x, y: p.y + h * 0.3, z: p.z, r: w * 0.75, hh: h * 0.3 }, 0.3)
       for (let k = 0; k < 3; k++) {
         const aa = R() * TAU, d = w + 1 + R() * 3
         const x = p.x + Math.cos(aa) * d, z = p.z + Math.sin(aa) * d
@@ -977,7 +1005,7 @@ export const L = (() => {
   for (const b of out.barrels) if (offRail(b.x, b.z, 0.27)) C.push({ kind: 'cyl', x: b.x, y: b.y + 0.375, z: b.z, r: 0.27, hh: 0.475 })
   for (const l of out.lanterns) if (offRail(l.x, l.z, 0.12)) C.push({ kind: 'cyl', x: l.x, y: l.y + 1.125, z: l.z, r: 0.12, hh: 1.325 })
   // the spires last, so each stands clear of a jump from whatever is beside it
-  for (const [sp, kind, old] of spires) fitSpire(sp, kind, old)
+  for (const [sp, kind, old, pad] of spires) fitSpire(sp, kind, old, pad)
   return out
 })()
 
