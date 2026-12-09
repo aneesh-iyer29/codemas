@@ -84,12 +84,12 @@ function build(): Layout {
     barrels: { top: 0.91, pad: 0.29, cyl: [[0, 0, 0.29, 0, 0.86]] },
     // the seat and the back
     benches: { top: 0.93, pad: 0.85, box: [[0, 0.01, 0.8, 0.19, 0, 0.42, 0.48], [0, -0.23, 0.8, 0.025, 0, 0.62, 0.9]] },
-    // the row of pots and the one on top
-    potstacks: { top: 1.21, pad: 0.9, box: [[0, 0.03, 0.84, 0.24, 0.035, 0, 0.57], [0.02, 0.04, 0.4, 0.22, 0.14, 0, 0.97]] },
+    // the pots stacked highest (the row beside them is a step)
+    potstacks: { top: 1.21, pad: 0.9, box: [[0.02, 0.04, 0.4, 0.22, 0.14, 0, 0.97]] },
     // two barrels with a third on them (too tall to step onto from the two), and the crates
     'clutter-a': { top: 1.82, pad: 1.25, cyl: [[0.36, 0.06, 0.27, 0.87, 1.72]], box: [[0.35, 0.05, 0.49, 0.24, -0.14, 0, 0.87], [-0.95, 0.16, 0.27, 0.22, -0.21, 0, 0.97]] },
-    // the row of crates and the one on top
-    'clutter-b': { top: 1.2, pad: 1.25, box: [[0.43, 0.01, 0.79, 0.25, 0, 0, 0.55], [0.4, 0.02, 0.37, 0.27, -0.14, 0, 1.17]] },
+    // the crates stacked highest (the row beside them is a step)
+    'clutter-b': { top: 1.2, pad: 1.25, box: [[0.4, 0.02, 0.37, 0.27, -0.14, 0, 1.17]] },
     // the upturned hull: one box under its crown, from under the gunwales (the trestles leave it open lower down) to
     // just under the hull's top there, so it stands 0.9 m or more over the ground beside it and is not stepped onto
     // across the beam or along the keel (a wider box would have to be lower, under the hull's fall to the gunwales)
