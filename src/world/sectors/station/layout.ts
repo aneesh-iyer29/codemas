@@ -13,6 +13,7 @@
  */
 import * as THREE from 'three'
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js'
+import { railBlocked, trackCoords } from '../../rail/route'
 import { groundHeight, rng } from '../../shape'
 import { sectorOffset } from '../frame'
 import { slopeAt, type Item, type Prop, type Shape } from '../scatter'
@@ -155,6 +156,46 @@ export function buildLayout(): Layout {
   for (const k of POI_KEEP) reserve(wX(330 - k.z, k.x), wZ(330 - k.z, k.x), k.r)
   const box = (x: number, z: number, y0: number, hx: number, hy: number, hz: number, ry = 0) => colliders.push({ kind: 'box', x, y: y0 + hy, z, hx, hy, hz, ry })
   const cyl = (x: number, z: number, y0: number, r: number, hh: number) => colliders.push({ kind: 'cyl', x, y: y0 + hh, z, r, hh })
+  // props made solid (the yard's drums and crates, benches, churns, braziers, signs and posts, stacks, stones, logs):
+  // none within 6 m of the line's centreline, in a halt's reserve or in Central's footprint, as the rail survey
+  // measures them (the shape's reach out from its centre, plus half a metre to spare), nor within 34 m of (252, 0),
+  // which Central lays out
+  const tc = { s: 0, d: 0 }
+  const solidOK = (x: number, z: number, reach: number) => {
+    if (Math.hypot(uOf(x, z) - 252, vOf(x, z)) < 34 || railBlocked(x, z, reach + 0.5)) return false
+    trackCoords(x, z, tc)
+    return Math.abs(tc.d) - reach >= 6.5
+  }
+  const solidBox = (x: number, z: number, y0: number, hx: number, hy: number, hz: number, ry = 0) => {
+    if (solidOK(x, z, Math.hypot(hx, hz))) box(x, z, y0, hx, hy, hz, ry)
+  }
+  /** each solid prop's collider at scale 1, inside its drawn shape and under its top (box: half-sizes along the prop's
+   * own axes; cyl: radius and half-height), standing on the item's base */
+  const SOLID: Partial<Record<Fam, { box?: [number, number, number]; cyl?: [number, number] }>> = {
+    barrel: { cyl: [0.32, 0.45] },
+    crate: { box: [0.46, 0.48, 0.46] },
+    churn: { cyl: [0.24, 0.42] },
+    bench: { box: [0.9, 0.45, 0.3] },
+    brazier: { cyl: [0.3, 0.6] },
+    warn: { box: [0.26, 1.12, 0.08] }, // the pole, and as far out as the board (1.27 m up and higher) meets a walker
+    milepost: { box: [0.2, 0.56, 0.06] },
+    snowPole: { cyl: [0.06, 0.87] },
+    snowman: { cyl: [0.5, 1] },
+    sleeperStack: { box: [1.15, 0.36, 1.15] },
+    railStack: { box: [4.3, 0.27, 0.45] },
+    logPile: { box: [1.43, 0.8, 2.0] }, // out to the end posts and up to their tops
+    fallenLog: { box: [1.55, 0.18, 0.18] }, // wide enough on top to step up onto
+  }
+  const solid = (fam: Fam, x: number, z: number, y0: number, s = 1, ry = 0) => {
+    const c = SOLID[fam]
+    if (c?.box) solidBox(x, z, y0, c.box[0] * s, c.box[1] * s, c.box[2] * s, ry)
+    else if (c?.cyl && solidOK(x, z, c.cyl[0] * s)) cyl(x, z, y0, c.cyl[0] * s, c.cyl[1] * s)
+  }
+  /** add() with the prop's collider */
+  const addSolid = (fam: Fam, x: number, z: number, o: Opt = {}) => {
+    add(fam, x, z, o)
+    solid(fam, x, z, items[fam][items[fam].length - 1].y, o.s, o.ry)
+  }
   const poseUV = (u: number, v: number, ry: number, sink = 0.05): Pose => {
     const x = wX(u, v), z = wZ(u, v)
     return { x, z, y: groundHeight(x, z) - sink, ry }
@@ -181,6 +222,7 @@ export function buildLayout(): Layout {
     })
   }
   const placeAt = (fam: Fam, q: Pose, o: Opt = {}) => add(fam, q.x, q.z, { y: q.y, ry: q.ry, ...o })
+  const placeSolid = (fam: Fam, q: Pose, o: Opt = {}) => addSolid(fam, q.x, q.z, { y: q.y, ry: q.ry, ...o })
 
   // baking one-offs into district meshes
   const buckets = new Map<string, THREE.BufferGeometry[]>()
@@ -490,7 +532,7 @@ export function buildLayout(): Layout {
       const a = rand() * Math.PI * 2, d = Math.sqrt(rand()) * rad
       const x = wX(u, v) + Math.cos(a) * d, z = wZ(u, v) + Math.sin(a) * d
       if (!isFree(x, z, 0.3)) continue
-      add(fam, x, z, { ry: rand() * Math.PI * 2, s: s0 + rand() * (s1 - s0), color: colors ? colors[Math.floor(rand() * colors.length)] : undefined })
+      addSolid(fam, x, z, { ry: rand() * Math.PI * 2, s: s0 + rand() * (s1 - s0), color: colors ? colors[Math.floor(rand() * colors.length)] : undefined })
       reserve(x, z, 0.7)
       placed++
     }
@@ -526,7 +568,7 @@ export function buildLayout(): Layout {
     breakRun()
     for (const u of [163, 251]) {
       const q = poseUV(u, -6.3, yawUV(0, 1), 0.05)
-      placeAt('warn', q)
+      placeSolid('warn', q)
       reserve(q.x, q.z, 0.8)
     }
   }
@@ -575,7 +617,7 @@ export function buildLayout(): Layout {
   signalAt(BRANCH_TRACK, 128, -1, true, 'pithead')
   for (const [s, off] of [[40, -3.3], [240, -3.3], [360, 3.3], [420, 3.3]] as const) {
     const b = besideTrack(MAIN_TRACK, s, off)
-    add('milepost', b.x, b.z, { ry: Math.atan2(-b.t.dz * Math.sign(off), b.t.dx * Math.sign(off)) })
+    addSolid('milepost', b.x, b.z, { ry: Math.atan2(-b.t.dz * Math.sign(off), b.t.dx * Math.sign(off)) })
     reserve(b.x, b.z, 0.8)
   }
 
@@ -682,7 +724,7 @@ export function buildLayout(): Layout {
     reserve(ms.x, ms.z, 2.4)
     for (const [lx, lz] of [[-0.6, 0.9], [0.5, 1.0]] as const) {
       const [x, , z] = at(ms, lx, 0, lz)
-      add('churn', x, z, { ry: lx * 4 })
+      addSolid('churn', x, z, { ry: lx * 4 })
     }
     const nb = poseUV(131, -8.4, yawUV(0, 1), 0.04)
     one('gateway', NOTICE, nb)
@@ -732,9 +774,9 @@ export function buildLayout(): Layout {
       add('oldSleepers', x, z, { ry: dir + 0.4 })
       reserve(x, z, 1.6)
       const [cx, , cz] = at(vq, 2.3, 0, 5.2)
-      add('churn', cx, cz, { ry: 1 })
+      addSolid('churn', cx, cz, { ry: 1 })
       const [dx, , dz] = at(vq, 2.6, 0, 5.6)
-      add('churn', dx, dz, { ry: 2, s: 0.95 })
+      addSolid('churn', dx, dz, { ry: 2, s: 0.95 })
     }
     // the avenue: birches either side of the path, kept clear of the gate, the notice board and the van
     for (const [u, v] of [[103.5, 8.4], [116.5, 8.6], [141, 8.6], [154.5, 8.9], [168, 8.4], [103.5, -9.6], [141, -10], [152.5, -10.2], [166, -9.8], [120.5, -10.4]] as const) {
@@ -833,11 +875,11 @@ export function buildLayout(): Layout {
       reserve(x, z, 1.5)
     }
     const [bx, , bz] = at(q, 2.4, 0, 3.4)
-    add('bench', bx, bz, { ry: q.ry })
+    addSolid('bench', bx, bz, { ry: q.ry })
     const [hx, , hz] = at(q, -2.6, 0, 3.3)
     add('holly', hx, hz, { s: 0.9 })
     const [cx, , cz] = at(q, 1.0, 0, 5.7)
-    add('churn', cx, cz, { ry: seed })
+    addSolid('churn', cx, cz, { ry: seed })
     if (seed === 2) {
       // a snowman on the verge and a sledge against the garden fence
       const [mx, , mz] = at(q, -3.2, 0, 7.6)
@@ -871,7 +913,7 @@ export function buildLayout(): Layout {
     cyl(pq.x, pq.z, pq.y, 0.3, 0.75)
     reserve(pq.x, pq.z, 1)
     const gb = laneSide(47, 5.4)
-    add('bench', gb.x, gb.z, { ry: Math.atan2(tree.x - gb.x, tree.z - gb.z) })
+    addSolid('bench', gb.x, gb.z, { ry: Math.atan2(tree.x - gb.x, tree.z - gb.z) })
     reserve(gb.x, gb.z, 1.3)
     // lanterns along the lane
     for (const s of [12, 66, 94, 126, 160]) {
@@ -887,7 +929,7 @@ export function buildLayout(): Layout {
       if (Math.abs(s - laneLen[6]) < 15) continue
       const l = laneSide(s, k % 2 ? 2.8 : -2.8)
       if (!isFree(l.x, l.z, 0, { lane: 1.5 })) continue
-      add('snowPole', l.x, l.z, { ry: s, sink: 0.05 })
+      addSolid('snowPole', l.x, l.z, { ry: s, sink: 0.05 })
       reserve(l.x, l.z, 0.6)
     }
   }
@@ -929,6 +971,8 @@ export function buildLayout(): Layout {
     const q = poseUV(226, 41, yawUV(0, -1), 0.04)
     one('village', P.COAL_BAYS, q)
     box(...xz(q, 0, -1.6), q.y, 4.4, 0.8, 0.25, q.ry)
+    for (let i = 0; i < 4; i++) solidBox(...xz(q, -4 + i * 2.7, 0), q.y, 0.18, 0.67, 1.52, q.ry)
+    solidBox(...xz(q, 3.6, 2.2), q.y, 0.55, 0.43, 0.46, q.ry)
     reserve(q.x, q.z, 5.5)
     const c = poseUV(232.5, 34.5, yawUV(-0.4, -1), 0.03)
     one('village', P.COAL_CART, c)
@@ -1110,13 +1154,13 @@ export function buildLayout(): Layout {
   }
   for (const u of [116, 202, 268]) {
     const q = poseUV(u, 4.3, yawUV(0, -1), 0.03)
-    placeAt('bench', q)
+    placeSolid('bench', q)
     reserve(q.x, q.z, 1.3)
   }
   {
     // a bench at the lane's end looking over the gully
     const e = lane[lane.length - 1]
-    add('bench', e[0], e[1], { ry: yawUV(1, -0.3) })
+    addSolid('bench', e[0], e[1], { ry: yawUV(1, -0.3) })
   }
 
   // the lookout on the outer slope: a cairn with a fingerpost, a bench and a telescope looking back down the
@@ -1162,7 +1206,7 @@ export function buildLayout(): Layout {
   for (let u = gullyU(-40) - 18; u <= gullyU(-40) + 18; u += 3) reserve(wX(u, -40), wZ(u, -40), 2.6)
   for (const [ex, ez] of fb.ends) {
     const ry = Math.atan2(POI_X - ex, POI_Z - ez)
-    add('warn', ex + Math.cos(ry) * 1.6, ez - Math.sin(ry) * 1.6, { ry })
+    addSolid('warn', ex + Math.cos(ry) * 1.6, ez - Math.sin(ry) * 1.6, { ry })
   }
   const stream: [number, number][] = []
   for (let v = -96; v <= 96; v += 4) stream.push([wX(gullyU(v), v), wZ(gullyU(v), v)])
@@ -1202,9 +1246,9 @@ export function buildLayout(): Layout {
       add('oldSleepers', x, z, { ry: q.ry + r })
     }
     const [bx, , bz] = at(q, -3.4, 0, -0.6)
-    add('brazier', bx, bz, {})
+    addSolid('brazier', bx, bz, {})
     const [wx, , wz] = at(q, -2.6, 0, 5.2)
-    add('warn', wx, wz, { ry: q.ry + Math.PI })
+    addSolid('warn', wx, wz, { ry: q.ry + Math.PI })
   }
   {
     // the repair gang on the main line between the junction and the portal
@@ -1220,18 +1264,18 @@ export function buildLayout(): Layout {
     box(tn.x, tn.z, groundHeight(tn.x, tn.z), 1.4, 0.9, 1.4, Math.atan2(-t.dz, t.dx) + 0.3)
     reserve(tn.x, tn.z, 2.8)
     const br = side(8, -7.4)
-    add('brazier', br.x, br.z, {})
+    addSolid('brazier', br.x, br.z, {})
     reserve(br.x, br.z, 1)
     const ss = side(13, -6.8)
-    add('sleeperStack', ss.x, ss.z, { ry: Math.atan2(t.dx, t.dz) })
+    addSolid('sleeperStack', ss.x, ss.z, { ry: Math.atan2(t.dx, t.dz) })
     reserve(ss.x, ss.z, 2.2)
     const rs = side(-5, -6.4)
-    add('railStack', rs.x, rs.z, { ry: Math.atan2(t.dx, t.dz) - Math.PI / 2 })
+    addSolid('railStack', rs.x, rs.z, { ry: Math.atan2(t.dx, t.dz) - Math.PI / 2 })
     reserve(rs.x, rs.z, 4.6)
     const w1 = side(-14, -3.4)
-    add('warn', w1.x, w1.z, { ry: Math.atan2(-t.dx, -t.dz) })
+    addSolid('warn', w1.x, w1.z, { ry: Math.atan2(-t.dx, -t.dz) })
     const w2 = side(22, -3.4)
-    add('warn', w2.x, w2.z, { ry: Math.atan2(t.dx, t.dz) })
+    addSolid('warn', w2.x, w2.z, { ry: Math.atan2(t.dx, t.dz) })
   }
   {
     // the lineman's hut by the line, smoke from its chimney and a lantern by the door
@@ -1244,13 +1288,13 @@ export function buildLayout(): Layout {
     add('lamp', lx, lz, { ry: q.ry })
     cyl(lx, lz, groundHeight(lx, lz), 0.2, 2.9)
     const [bx, , bz] = at(q, -0.6, 0, 3.1)
-    add('bench', bx, bz, { ry: q.ry })
+    addSolid('bench', bx, bz, { ry: q.ry })
     const [cx, , cz] = at(q, -2.8, 0, 0.6)
     add('coal', cx, cz, { s: 0.6, sink: 0.08 })
     const [kx, , kz] = at(q, 3.4, 0, -0.5)
-    add('logPile', kx, kz, { ry: q.ry, s: 0.7 })
+    addSolid('logPile', kx, kz, { ry: q.ry, s: 0.7 })
     const [mx, , mz] = at(q, 3.2, 0, 5.4)
-    add('snowman', mx, mz, { ry: q.ry - 0.4, s: 0.85, sink: 0.06 })
+    addSolid('snowman', mx, mz, { ry: q.ry - 0.4, s: 0.85, sink: 0.06 })
     reserve(mx, mz, 1.2)
   }
   {
@@ -1284,7 +1328,7 @@ export function buildLayout(): Layout {
       const [x, , z] = at(q, lx + (rand() - 0.5) * 0.3, 0, lz + (rand() - 0.5) * 0.3)
       if (!isFree(x, z, 0, { rail: 6 })) continue
       const sink = fam === 'drift' ? 0.12 : fam === 'sledge' ? 0.02 : 0.05
-      add(fam, x, z, { s: sc, ry: q.ry + ry, sink })
+      addSolid(fam, x, z, { s: sc, ry: q.ry + ry, sink }) // (only the warning board among these has a collider)
     }
     reserve(...xz(q, 0, -0.4), 8.6)
   }
@@ -1318,7 +1362,7 @@ export function buildLayout(): Layout {
     cyl(lx, lz, groundHeight(lx, lz), 0.2, 2.9)
     reserve(lx, lz, 1)
     const [bx, , bz] = at(hq, 0.9, 0, 2.9)
-    add('brazier', bx, bz, {})
+    addSolid('brazier', bx, bz, {})
     reserve(bx, bz, 1)
   }
   {
@@ -1666,13 +1710,13 @@ export function buildLayout(): Layout {
   // ------------------------------------------------------------------------------------------------------
   // fill: every 15 m cell of open ground gets a few things that suit its zone
 
-  type Pick = { fam: Fam; w: number; s0: number; s1: number; sink?: number; n?: number; col?: 'birch' | 'clump' | 'stone' | 'log'; tall?: boolean }
+  type Pick = { fam: Fam; w: number; s0: number; s1: number; sink?: number; n?: number; col?: 'birch' | 'clump' | 'stone' | 'log' | 'prop'; tall?: boolean }
   const PAL_FILL: Record<string, Pick[]> = {
     yard: [
       { fam: 'oldSleepers', w: 3, s0: 0.9, s1: 1.1 },
       { fam: 'coal', w: 2, s0: 0.35, s1: 0.7, sink: 0.1 },
-      { fam: 'barrel', w: 1.5, s0: 0.9, s1: 1.05 },
-      { fam: 'crate', w: 1.5, s0: 0.8, s1: 1.15 },
+      { fam: 'barrel', w: 1.5, s0: 0.9, s1: 1.05, col: 'prop' },
+      { fam: 'crate', w: 1.5, s0: 0.8, s1: 1.15, col: 'prop' },
       { fam: 'drift', w: 2, s0: 0.7, s1: 1.2, sink: 0.1 },
       { fam: 'tuft', w: 1, s0: 0.8, s1: 1.2, n: 4 },
     ],
@@ -1680,7 +1724,7 @@ export function buildLayout(): Layout {
       { fam: 'oreHeap', w: 2.5, s0: 0.6, s1: 1.1, sink: 0.1 },
       { fam: 'stone', w: 3, s0: 0.6, s1: 1.6, col: 'stone' },
       { fam: 'oldSleepers', w: 1, s0: 0.9, s1: 1.1 },
-      { fam: 'barrel', w: 0.8, s0: 0.9, s1: 1.05 },
+      { fam: 'barrel', w: 0.8, s0: 0.9, s1: 1.05, col: 'prop' },
       { fam: 'tuft', w: 1, s0: 0.8, s1: 1.2, n: 3 },
       { fam: 'drift', w: 1.5, s0: 0.7, s1: 1.3, sink: 0.1 },
     ],
@@ -1796,8 +1840,15 @@ export function buildLayout(): Layout {
           } else if (pk.col === 'stone' && s > 1.25) {
             colliders.push({ kind: 'ball', x, y: groundHeight(x, z) + 0.15 * s, z, r: 0.75 * s })
             reserve(x, z, s)
-          } else if (pk.col === 'log') reserve(x, z, 2.2)
-          else reserve(x, z, 0.6)
+          } else {
+            // everything else: stones from 0.85 (0.76 m tall) get the same ball as the big ones, and the logs and
+            // the yard's and the mine's drums and crates (one item each, the last added) their props' colliders; the
+            // reserves stay as they were, so the rest of the fill lands where it always has
+            const it = items[pk.fam][items[pk.fam].length - 1]
+            if (pk.col === 'stone' && s > 0.85 && solidOK(x, z, 0.75 * s)) colliders.push({ kind: 'ball', x, y: groundHeight(x, z) + 0.15 * s, z, r: 0.75 * s })
+            else if (pk.col === 'log' || pk.col === 'prop') solid(pk.fam, x, z, it.y, s, it.ry)
+            reserve(x, z, pk.col === 'log' ? 2.2 : 0.6)
+          }
         }
         if (!ok) have.add(`skip-${guard}`)
       }
