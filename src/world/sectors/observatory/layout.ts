@@ -191,18 +191,22 @@ export function buildLayout() {
   }
   // tor colliders (play area only): a few shapes per kind fitted inside its stacks and slabs, in the tor's own frame
   // (turned by ry, scaled by s; its ground is at local y 0.35): cylinders [x, z, r, bottom, top] (the tallest stacks
-  // step in where their upper blocks narrow) and boxes [x, z, half x, half z, bottom, top] (the low outcrop's middle,
-  // its spine and its two low ends). Each is padded 0.2 m out, inside the old cylinders: the slabs' square corners
-  // would otherwise stand 0.5 m or more past a round fit.
-  const TOR_R = [4.2, 5.2, 3.4], TOR_PAD = 0.2
+  // step in where their upper blocks narrow) and boxes [x, z, half x, half z, bottom, top, turn from the tor's ry].
+  // Not padded out all round: the low outcrop's three drums and five boxes were picked, from shapes that keep within
+  // 0.35 m of its slabs (out past them only where a slab's corner or edge leans out), for the most faces at body height
+  // over the real ground round its eight tors in the play area that they stand within 0.4 m of.
+  const TOR_R = [4.2, 5.2, 3.4]
   const TOR_CYL: [number, number, number, number, number][][] = [
     [[-2.4, 0.3, 1.35, -0.35, 3.0], [0.3, -0.4, 1.5, -0.35, 1.8], [0.3, -0.4, 1.2, 1.8, 5.45], [2.8, 0.5, 1.25, -0.35, 2.75], [0.9, 2.2, 1.05, -0.35, 1.95]],
-    [],
+    [[0.22, 0.25, 1.65, -0.35, 1.61], [3.89, -0.43, 1.24, -0.35, 1.01], [-1.56, 0, 1.1, -0.35, 2.35]],
     [[0, 0, 1.55, -0.35, 1.4], [0, 0, 1.15, 1.4, 7.0], [2.6, 0.8, 1.1, -0.35, 2.85]],
   ]
-  const TOR_BOX: [number, number, number, number, number, number][][] = [
+  const TOR_BOX: [number, number, number, number, number, number, number][][] = [
     [],
-    [[-0.25, 0.13, 3.25, 1.13, -0.35, 2.64], [0.25, 0.63, 1.25, 0.88, -0.35, 3.57], [-2.6, 0.4, 2.4, 1.35, -0.35, 1.1], [2.75, -0.4, 2.25, 1.1, -0.35, 1.25]],
+    [
+      [-0.95, -0.1, 3.15, 1.2, -0.35, 1.3, 0], [1.2, -0.15, 0.7, 1.0, -0.35, 2.5, 0.11], [-0.25, -0.25, 5.15, 1.05, -0.35, 0.85, 0],
+      [-2.29, 0.39, 0.3, 1.0, -0.35, 2.95, 0.13], [-1.71, 0.01, 3.25, 1.05, -0.35, 1.15, 0.27],
+    ],
     [],
   ]
   for (const t of playTors) {
@@ -212,13 +216,13 @@ export function buildLayout() {
     // shapes in the rail's keep-out are left out (the small outcrop by the crossing stands on the line: it has none)
     for (const [lx, lz, r, y0, y1] of TOR_CYL[t.kind]) {
       const [x, z] = at(lx, lz)
-      const rr = r * t.s + TOR_PAD
+      const rr = r * t.s
       if (!railBlocked(x, z, rr)) colliders.push({ kind: 'cyl', x, y: t.y + (t.s * (y0 + y1)) / 2, z, r: rr, hh: (t.s * (y1 - y0)) / 2 })
     }
-    for (const [lx, lz, hx, hz, y0, y1] of TOR_BOX[t.kind]) {
+    for (const [lx, lz, hx, hz, y0, y1, dry] of TOR_BOX[t.kind]) {
       const [x, z] = at(lx, lz)
-      const bx = hx * t.s + TOR_PAD, bz = hz * t.s + TOR_PAD
-      if (!railBlocked(x, z, Math.hypot(bx, bz))) colliders.push({ kind: 'box', x, y: t.y + (t.s * (y0 + y1)) / 2, z, hx: bx, hy: (t.s * (y1 - y0)) / 2, hz: bz, ry: t.ry })
+      const bx = hx * t.s, bz = hz * t.s
+      if (!railBlocked(x, z, Math.hypot(bx, bz))) colliders.push({ kind: 'box', x, y: t.y + (t.s * (y0 + y1)) / 2, z, hx: bx, hy: (t.s * (y1 - y0)) / 2, hz: bz, ry: t.ry + dry })
     }
     keepAdds.push({ x: t.x, z: t.z, r: TOR_R[t.kind] * t.s + 1 })
   }
