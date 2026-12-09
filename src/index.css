@@ -204,6 +204,17 @@ kbd, .key {
 .decode .cell.on { color: #fff; animation: lock 0.45s cubic-bezier(0.2, 0.8, 0.2, 1); }
 @keyframes lock { from { transform: translateY(-0.12em); color: #f4c56a; filter: blur(3px); } }
 .loading-step { margin: 0; font: 600 17px var(--font); color: rgb(255 248 240 / 0.92); text-shadow: 0 1px 8px rgb(90 30 40 / 0.4); letter-spacing: 0.01em; min-height: 1.5em; }
+/* the loader's foot: what Codemas is and the links, over a soft shade so the photo can't swallow them */
+.loading-about {
+  position: absolute; left: 0; right: 0; bottom: 0; display: grid; justify-items: center; gap: 6px;
+  padding: 48px 24px max(22px, env(safe-area-inset-bottom)); text-align: center;
+  background: linear-gradient(rgb(40 18 28 / 0), rgb(40 18 28 / 0.35) 30%, rgb(40 18 28 / 0.6));
+  color: rgb(255 248 240 / 0.96); font-size: 14px; line-height: 1.45; text-shadow: 0 1px 6px rgb(40 18 28 / 0.6);
+}
+.loading-about p { margin: 0; max-width: 62ch; text-wrap: pretty; }
+.loading-about a { color: inherit; text-decoration: underline; text-underline-offset: 3px; }
+/* the foot fades first, so its lines don't cross the landing card's while the loader fades out */
+.loading.leaving .loading-about { opacity: 0; transition: opacity 0.2s; }
 
 /* ---------- HUD ---------- */
 .hud { position: fixed; inset: 0; pointer-events: none; z-index: 5; }
@@ -482,10 +493,19 @@ kbd, .key {
 .local-login .field input { height: 42px; }
 .local-login .hint { grid-column: 1 / -1; margin: 0; }
 .landing-card .btn.google { justify-self: stretch; }
+/* what Codemas is, under the title */
+.landing-about { margin: 0; font-size: 15px; line-height: 1.5; color: var(--text-2); text-wrap: pretty; }
+/* the notice and the policy links at the foot of the sign-in and narrow-screen cards */
+.landing-legal { margin: 0; font-size: 12.5px; line-height: 1.5; color: var(--text-2); text-wrap: pretty; }
+.landing-legal a { color: var(--text); text-decoration: underline; text-underline-offset: 3px; }
+/* on a short screen the card scrolls instead of losing its title or its links */
+.landing, .desktop-only { overflow-y: auto; }
+.landing { align-items: safe center; }
 .desktop-only {
   position: fixed; inset: 0; z-index: 10; display: grid; place-items: center; padding: 24px;
   background: #e7a07e url(/loading.jpg) center / cover no-repeat;
 }
+.desktop-only { place-items: safe center; }
 .desktop-card p.body { margin: 0; font-size: 15px; line-height: 1.55; }
 .onboarding { position: fixed; inset: 0; z-index: 10; display: grid; place-items: center; padding: 32px; }
 /* the profile window's frame: its width, title and padding, so the same form looks the same in both places */

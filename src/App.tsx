@@ -5,6 +5,7 @@ import { closeMenu, freePointer, noteMapOpen, openMenu, resumePointer, useMenu }
 import { Modals } from './ui/Modals'
 import { DesktopOnly, Landing, Onboarding } from './ui/Screens'
 import { Loading } from './ui/Loading'
+import { WorldBoundary } from './ui/WorldBoundary'
 import { useGame } from './lib/store'
 import { interactables, player } from './lib/runtime'
 import { startAudio } from './lib/audio'
@@ -55,6 +56,17 @@ let unlockedAt = 0
 
 /** Keys a running activity always gets (and a focused HUD button never does): Space, Enter, Shift and the arrows. */
 const ACTIVITY_KEYS = new Set(['Space', 'Enter', 'NumpadEnter', 'ShiftLeft', 'ShiftRight', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'])
+
+/** WebGL 2, which three.js needs. Without it the world can't start, so the narrow-screen card shows instead. */
+const hasWebGL2 = (() => {
+  try {
+    const gl = document.createElement('canvas').getContext('webgl2')
+    gl?.getExtension('WEBGL_lose_context')?.loseContext()
+    return !!gl
+  } catch {
+    return false
+  }
+})()
 
 export default function App() {
   const phase = useGame((s) => s.phase)
@@ -215,22 +227,25 @@ export default function App() {
         {HUD && <NewVersion />}
       </>
     )
-  if (!desktop)
+  if (!desktop || !hasWebGL2)
     return (
       <>
-        <DesktopOnly tooNarrow={finePointer()} />
+        <DesktopOnly tooNarrow={finePointer()} noWebGL={!hasWebGL2} />
         <NewVersion />
       </>
     )
 
+  // the new-version notice sits outside the boundary, so it still shows over the fallback
   return (
     <>
-      <World />
-      {phase === 'ready' && <Hud />}
-      {phase === 'signed-out' && <Landing />}
-      {phase === 'onboarding' && <Onboarding />}
-      <Modals />
-      <Loading />
+      <WorldBoundary fallback={<DesktopOnly noWebGL />}>
+        <World />
+        {phase === 'ready' && <Hud />}
+        {phase === 'signed-out' && <Landing />}
+        {phase === 'onboarding' && <Onboarding />}
+        <Modals />
+        <Loading />
+      </WorldBoundary>
       <NewVersion />
     </>
   )

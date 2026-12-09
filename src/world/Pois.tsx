@@ -66,12 +66,12 @@ function Plaza({ poi, discovered }: { poi: Poi; discovered: boolean }) {
   )
 }
 
-/** The floating marker over each POI: a "?" until discovered, then a small gold diamond. */
-function Marker({ discovered }: { discovered: boolean }) {
+/** The floating marker over each POI, `y` m above its centre: a "?" until discovered, then a small gold diamond. */
+function Marker({ discovered, y = 18 }: { discovered: boolean; y?: number }) {
   const ref = useRef<THREE.Group>(null)
   const glow = useGlowTexture()
   useFrame(({ clock }) => {
-    ref.current!.position.y = 18 + Math.sin(clock.elapsedTime * 1.4) * 0.4
+    ref.current!.position.y = y + Math.sin(clock.elapsedTime * 1.4) * 0.4
     ref.current!.rotation.y = clock.elapsedTime * 0.8
   })
   const color = discovered ? '#9fd8ff' : '#f3ead6'
@@ -133,7 +133,8 @@ export function Pois() {
                 <Rushmore position={[rx, groundHeight(rx, rz) - 0.5, rz]} yaw={yaw} />
               </Safe>
               <group position={c}>
-                <Marker discovered={discovered} />
+                {/* above the cliff's skyline: at 18 m it would hang on the faces seen from the viewing terrace */}
+                <Marker discovered={discovered} y={46} />
               </group>
             </group>
           )

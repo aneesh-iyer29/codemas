@@ -1,0 +1,10 @@
+# Offline dev tool for scripts/rushmore/make_head.py (not part of the game build). Keep the venv outside the repo:
+#   uv venv --python 3.12 <venv>
+#   uv pip install --python <venv>/bin/python -r scripts/rushmore/requirements.txt
+mediapipe>=0.10.14
+torch>=2.3
+transformers>=4.45
+numpy>=1.26
+scipy>=1.11
+pillow>=10
+contourpy>=1.2
