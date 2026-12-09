@@ -265,7 +265,7 @@ export const L = (() => {
    * `pad` + 0.2 m (0.1 m on the lone ones) wider than its outline higher up. An oval one gets two, side by side along
    * its long axis, so together they reach its ends. They stand the same height, so there is no ledge to climb. One the
    * rail's keep-out would reach keeps its old cylinder (`old`). Fitted last (see the end), once everything beside
-   * them stands. (`pad`: 0.15 m; 0.3 m on the four short lone spires, whose shallower flutes hide a wider one.)
+   * them stands. (`pad`: 0.15 m; 0.35 m on the four short lone spires, whose shallower flutes hide a wider one.)
    */
   const spires: [Item, number, Shape | null, number][] = []
   /** How far (x, z) is from a collider's footprint (less than 0 inside it). */
@@ -575,7 +575,7 @@ export const L = (() => {
       const w = 1.8 + p.u * 1.6
       const item: Item = { x: p.x, y: p.y - 0.6, z: p.z, sx: w, sy: h, sz: w * 0.85, ry: p.t * TAU }
       lists[i % 3].push(item)
-      spireCols(item, i % 3, { kind: 'cyl', x: p.x, y: p.y + h * 0.3, z: p.z, r: w * 0.75, hh: h * 0.3 }, 0.3)
+      spireCols(item, i % 3, { kind: 'cyl', x: p.x, y: p.y + h * 0.3, z: p.z, r: w * 0.75, hh: h * 0.3 }, 0.35)
       for (let k = 0; k < 3; k++) {
         const aa = R() * TAU, d = w + 1 + R() * 3
         const x = p.x + Math.cos(aa) * d, z = p.z + Math.sin(aa) * d
