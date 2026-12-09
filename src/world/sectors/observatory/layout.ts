@@ -262,7 +262,7 @@ export function buildLayout() {
    * 0.8 m or more over the ground at a face (just past the stones, where a player touching them stands: on a
    * cross-slope it is higher than the base on the uphill side), the box stands CLIMB + 0.05 over that ground, up to
    * OVER (0.2 m) over the lowest stones or slats along it. A box ends where the drawn tops along it stand more than
-   * `fit.fill` over its top (so it fills 85% or more of every section's height), where the ground varies by more than
+   * `fit.fill` over its top (so it fills 75% or more of every section's height), where the ground varies by more than
    * 0.4 m, where it would stand under 0.8 m (MIN_H, the player's step, plus 0.1) over a section's base, or where
    * blocking would lift it more than OVER over the stones; a steep section is cut into pieces short enough for all that.
    */
@@ -344,9 +344,10 @@ export function buildLayout() {
     })
     return out
   }
-  // walls: the coping stones stand 1.25 m over the base and the courses are 0.52–0.72 m deep, boxes to within 0.2 m of
-  // the coping; snow fences: slats to 1.3 m, 0.16 m from the posts' backs to the slats' fronts, boxes to within 0.25 m
-  const walls = runs(wallLines, 3, 1, { top: 1.25, hz: 0.25, dz: 0, fill: 0.2 }, 2)
+  // walls: the coping stones stand 1.25 m over the base and the courses are 0.52–0.72 m deep, boxes to within 0.3 m of
+  // the coping (0.2 m takes 13 more boxes and blocks no more of the faces); snow fences: slats to 1.3 m, 0.16 m from the
+  // posts' backs to the slats' fronts, boxes to within 0.25 m
+  const walls = runs(wallLines, 3, 1, { top: 1.25, hz: 0.25, dz: 0, fill: 0.3 }, 2)
   const fences = runs(fenceLines, 3, 5, { top: 1.25, hz: 0.07, dz: 0.03, fill: 0.25 })
 
   // ---- trail cairns, path lamps, waymarks ------------------------------------------------------------------
