@@ -65,24 +65,10 @@ const RULES: Record<string, (it: Item, s: number, ry: number) => SkiShape[]> = {
   akja: (it, s) => [tilted(it, s, [0, 0.9, 0], [0.33, 0.054, 0.9], [1.2, 0, 0])],
   // the log stack, and the roof over it at head height
   woodpile: (it, s, ry) => [box(it, s, ry, -0.03, 0.5, 0, 1.14, 0.5, 0.42), tilted(it, s, [0, 1.675, 0], [1.52, 0.09, 0.64], [0.25, 0, 0])],
-  // the ramp as three slabs just under its curved top (the last stops short of the lip so it cannot jut
-  // past it), a block under them and a taller one filling the lip
-  handkicker: (it, s) => {
-    const out: SkiShape[] = []
-    const zs = [-1.6, -0.4, 0.6, 1.45]
-    for (let i = 0; i < 3; i++) {
-      const z0 = zs[i], z1 = zs[i + 1], y0 = kickTop(z0) - 0.08, y1 = kickTop(z1) - 0.08
-      const th = Math.atan2(y1 - y0, z1 - z0)
-      const hw = 1.2 * (0.8 + 0.2 * ((z0 + 1.6) / 3.2))
-      out.push(tilted(it, s, [0, (y0 + y1) / 2 - 0.15 * Math.cos(th), (z0 + z1) / 2 + 0.15 * Math.sin(th)], [hw, 0.15, Math.hypot(z1 - z0, y1 - y0) / 2], [-th, 0, 0]))
-    }
-    out.push(tilted(it, s, [0, 0.37, 1.25], [1.1, 0.37, 0.25]), tilted(it, s, [0, 0.515, 1.5], [1.1, 0.515, 0.08]))
-    return out
-  },
 }
 
 /** Prop types whose shapes leave the rail's keep-out clear (the older rules above predate it). */
-const OFF_RAIL = new Set(['bench', 'picnic', 'lamp', 'signpost', 'hydrant', 'distboard', 'board', 'akja', 'woodpile', 'handkicker'])
+const OFF_RAIL = new Set(['bench', 'picnic', 'lamp', 'signpost', 'hydrant', 'distboard', 'board', 'akja', 'woodpile'])
 const reach = (sh: SkiShape) => (sh.kind === 'ball' || sh.kind === 'cyl' ? sh.r : sh.kind === 'box' ? Math.hypot(sh.hx, sh.hz) : Math.max(sh.hx, sh.hy, sh.hz))
 
 export function itemColliders(bags: Bag[]): SkiShape[] {
@@ -97,9 +83,32 @@ export function itemColliders(bags: Bag[]): SkiShape[] {
   return out
 }
 
-/** The park rails' bars, for the sector's body of 'rideable' colliders. */
-export function rideColliders(bags: Bag[]): Shape[] {
-  const out: Shape[] = []
-  for (const bag of bags) for (const it of bag.get('rail') ?? []) out.push(box(it, it.s ?? 1, it.ry ?? 0, 0, 0.95, 0, 0.06, 0.06, 3))
+/**
+ * The hand kicker: the ramp as three slabs just under its curved top (the last stops short of the lip so it cannot
+ * jut past it), a block under them and a taller one filling the lip.
+ */
+function kicker(it: Item, s: number): SkiShape[] {
+  const out: SkiShape[] = []
+  const zs = [-1.6, -0.4, 0.6, 1.45]
+  for (let i = 0; i < 3; i++) {
+    const z0 = zs[i], z1 = zs[i + 1], y0 = kickTop(z0) - 0.08, y1 = kickTop(z1) - 0.08
+    const th = Math.atan2(y1 - y0, z1 - z0)
+    const hw = 1.2 * (0.8 + 0.2 * ((z0 + 1.6) / 3.2))
+    out.push(tilted(it, s, [0, (y0 + y1) / 2 - 0.15 * Math.cos(th), (z0 + z1) / 2 + 0.15 * Math.sin(th)], [hw, 0.15, Math.hypot(z1 - z0, y1 - y0) / 2], [-th, 0, 0]))
+  }
+  out.push(tilted(it, s, [0, 0.37, 1.25], [1.1, 0.37, 0.25]), tilted(it, s, [0, 0.515, 1.5], [1.1, 0.515, 0.08]))
+  return out
+}
+
+/**
+ * The park's rideable things, for the sector's body of 'rideable' colliders: the rails' bars and the hand kicker
+ * (its shapes, like the props', leave the rail's keep-out clear).
+ */
+export function rideColliders(bags: Bag[]): SkiShape[] {
+  const out: SkiShape[] = []
+  for (const bag of bags) {
+    for (const it of bag.get('rail') ?? []) out.push(box(it, it.s ?? 1, it.ry ?? 0, 0, 0.95, 0, 0.06, 0.06, 3))
+    for (const it of bag.get('handkicker') ?? []) for (const sh of kicker(it, it.s ?? 1)) if (!railBlocked(sh.x, sh.z, reach(sh))) out.push(sh)
+  }
   return out
 }
