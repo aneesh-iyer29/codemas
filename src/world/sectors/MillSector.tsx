@@ -7,9 +7,8 @@
 import { useMemo, useRef } from 'react'
 import { useFrame } from '@react-three/fiber'
 import { Text } from '@react-three/drei'
-import { BallCollider, CuboidCollider, CylinderCollider, RigidBody } from '@react-three/rapier'
 import * as THREE from 'three'
-import { glowMaterial, InstancedProps, PropInstances, propMaterial, propMaterialBare, type Prop } from './scatter'
+import { type ColliderDef, FixedColliders, glowMaterial, InstancedProps, PropInstances, propMaterial, propMaterialBare, type Prop } from './scatter'
 import { FONT_DISPLAY } from '../places/kit'
 import { Asm, type Built, type V3 } from './mill/asm'
 import * as P from './mill/props'
@@ -216,21 +215,17 @@ function Group({ name, b, shadow, bareName }: { name: string; b: Built; shadow: 
   )
 }
 
+/** A mill shape as collider props: a box turns about Y, then tilts about its own X (Euler order YXZ). */
+function millDef(s: CShape): ColliderDef {
+  if (s.kind === 'box') return { shape: 'cuboid', args: [s.hx, s.hy, s.hz], position: [s.x, s.y, s.z], rotation: [s.rx ?? 0, s.ry ?? 0, 0, 'YXZ'] }
+  if (s.kind === 'cyl') return { shape: 'cylinder', args: [s.hh, s.r], position: [s.x, s.y, s.z] }
+  return { shape: 'ball', args: [s.r], position: [s.x, s.y, s.z] }
+}
+
 /** All the sector's colliders in one fixed body (boxes may tilt about their own X, for the stone bridge's hump). */
 function Colliders({ shapes }: { shapes: CShape[] }) {
-  return (
-    <RigidBody type="fixed" colliders={false}>
-      {shapes.map((s, i) =>
-        s.kind === 'box' ? (
-          <CuboidCollider key={i} args={[s.hx, s.hy, s.hz]} position={[s.x, s.y, s.z]} rotation={[s.rx ?? 0, s.ry ?? 0, 0, 'YXZ']} />
-        ) : s.kind === 'cyl' ? (
-          <CylinderCollider key={i} args={[s.hh, s.r]} position={[s.x, s.y, s.z]} />
-        ) : (
-          <BallCollider key={i} args={[s.r]} position={[s.x, s.y, s.z]} />
-        ),
-      )}
-    </RigidBody>
-  )
+  const defs = useMemo(() => shapes.map(millDef), [shapes])
+  return <FixedColliders colliders={defs} />
 }
 
 // ---------------------------------------------------------------------------------------------------------
