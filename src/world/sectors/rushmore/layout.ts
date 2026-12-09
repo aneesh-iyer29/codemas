@@ -21,6 +21,7 @@ import type { LShape } from './landmarks'
 import { inPoi } from './poi'
 import { spire as spireProp } from './props'
 import { railBlocked } from '../../rail/route'
+import { meshY } from '../castle/util'
 
 export const HOUR = 12
 const D = Math.PI / 180
@@ -405,6 +406,27 @@ export const L = (() => {
       // its wall: a box turned with the rock, its face 1.0 m out from the rock's middle (the rock's face stands 0.7-1.5
       // m out at body height over the apron) and its back 1.3 m in (where the rock's back is, on the View Butte's top)
       C.push({ kind: 'box', x: cx - Math.sin(ry) * 0.15, y: f.bottom + f.h / 2, z: cz - Math.cos(ry) * 0.15, hx: 4.6, hy: f.h / 2, hz: 1.15, ry })
+      // on the View Butte a shelf fills the crack between the rim and the wall's back (a player walking off the rim slid
+      // into it and could not climb out): its top 0.3 m under the wall's lowest drawn crest (the highest drawn ground
+      // 0.5-7 m in from the wall's back; meshY, the walked mesh, a vertex every 4 m, so rough along the rim), its inner
+      // face where the drawn ground rises to that height, its outer face 0.25 m into the wall
+      if (walk) {
+        const bx = cx - Math.sin(ry) * 0.15, bz = cz - Math.cos(ry) * 0.15, ux = Math.cos(ry), uz = -Math.sin(ry), wx = Math.sin(ry), wz = Math.cos(ry)
+        const at = (u: number, w: number) => meshY(bx + ux * u + wx * w, bz + uz * u + wz * w)
+        let top = Infinity, inner = -1.15
+        for (let u = -4.6; u <= 4.61; u += 0.2) {
+          let c = -Infinity
+          for (let w = -1.65; w >= -8.15; w -= 0.25) c = Math.max(c, at(u, w))
+          top = Math.min(top, c - 0.3)
+        }
+        for (let u = -4.6; u <= 4.61; u += 0.2) {
+          let w = -1.15
+          while (w > -8.5 && at(u, w) < top) w -= 0.1
+          inner = Math.min(inner, w - 0.05)
+        }
+        const mw = (inner - 0.9) / 2, hz = (-0.9 - inner) / 2, x = bx + wx * mw, z = bz + wz * mw
+        if (offRail(x, z, Math.hypot(4.6, hz))) C.push({ kind: 'box', x, y: top - 3, z, hx: 4.6, hy: 3, hz, ry })
+      }
       // the apron below: scree fans and boulders
       for (let k = 0; k < 4; k++) {
         const d = b.W + 1 + R() * 13
