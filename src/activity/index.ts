@@ -78,17 +78,20 @@ export { findStandSpot, registerSoftBlocker } from './standSpot'
 export { prefersReducedMotion } from './hooks'
 
 /**
- * Presence (§2.9): how other players see you, and how you see them. All of it is off while SHOW_OTHER_PLAYERS
- * (lib/config.ts) is false: no remotes arrive or get drawn, `injectRemote` does nothing, and activity events and
- * effects reach nobody. Build every feature to work solo.
+ * Presence (§2.9): how other players see you, and how you see them. While SHOW_OTHER_PLAYERS (lib/config.ts) is
+ * false, no remotes arrive or get drawn, `injectRemote` does nothing, and activity events and effects reach nobody, so
+ * build every feature to work solo. Views still pose your own avatar, so keep registering them (below).
  * - `registerPresenceView(k, view)` poses remotes running activity `k` from their packet's `act` (the train from
  *   `worldSec()`, a seat from `act.s`…): `view.pose(r, out, dt)` gets `out` filled by the default walk view and changes
  *   what it needs, allocation-free; `view.badge(r)` overrides the def's badge on the name tag. Returns the unregister.
+ *   The same view poses your own avatar while a `'motor'` activity's camera sets `showSelf`, fed by your module's
+ *   `presence()`; without one you walk or stand. `'pose'` activities use their `PoseOut` instead.
  * - `remoteAnchor(id)` is a group that follows a remote's avatar root (position and yaw), with children `hand-l`,
  *   `hand-r`, `feet` and `seat` that follow the posed avatar: hang props on it (sled, skis, rod). Null for no remote.
  * - `forEachRemote(cb)` walks every remote with this frame's pose (`r.bot` marks demo players).
- * - `injectRemote(state)` adds or updates a demo player (`bot:` or `ghost:` ids; only in dev builds or with `?demo=1`,
- *   never with `?bots=0`); `removeRemote(id)` takes one away. Bots never count toward `remoteCount`.
+ * - `injectRemote(state)` adds or updates a demo player (`bot:` or `ghost:` ids; only while SHOW_OTHER_PLAYERS is on,
+ *   in dev builds or with `?demo=1`, never with `?bots=0`); `removeRemote(id)` takes one away. Bots never count toward
+ *   `remoteCount`.
  * Positions follow the `player.pos` convention (avatar root + 1.6 m); each pose's contact points are in Avatar.tsx.
  *
  * Remotes come and go at any time, so key per-remote state by id and drop it when the remote leaves. Anything every
