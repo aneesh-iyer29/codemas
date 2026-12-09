@@ -150,7 +150,7 @@ export const spawnLocked = (at: Date) => LOCK_SPAWN && at.getTime() < LAUNCH.get
 export const PRIVACY_URL = 'https://codemas.aneeshiyer.com/privacy'
 export const TERMS_URL = 'https://codemas.aneeshiyer.com/terms'
 /** What Codemas is, in one line (keep in step with the static intro in index.html). */
-export const ABOUT_LINE = `A new Codebusters cipher every day at noon ET, ${DATES_LABEL}, 2026, in a snowy 3D world you explore with other players.`
+export const ABOUT_LINE = `A new Codebusters cipher every day at noon ET, ${DATES_LABEL}, 2026, in a snowy 3D world you explore.`
 /** Why Codemas uses Google sign-in, wherever someone can sign in or read about it. */
 export const SIGNIN_LINE = 'For players 13 and older. Sign in to save your progress: Google shares your name, email address, profile picture and Google account ID with Codemas. Other players never see them.'
 export const SCHOOL_TIP = 'School account blocked? Try a personal Google account.'
