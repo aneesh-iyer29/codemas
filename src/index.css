@@ -514,6 +514,9 @@ kbd, .key {
 .onboarding-card { width: min(760px, 100%); max-height: calc(100vh - 64px); display: flex; flex-direction: column; animation: pop 0.34s var(--ease-panel) backwards, fade 0.16s ease-out backwards; }
 .onboarding-card h1 { margin: 0; padding: 23px 28px 0; font-size: 27px; line-height: 1.15; }
 .onboarding-body { padding: 16px 28px 26px; overflow: auto; }
+/* the way back to Google's account chooser, as quiet as the policy links */
+.onboarding-switch { margin: 18px 0 0; font-size: 12.5px; line-height: 1.5; color: var(--text-2); }
+.onboarding-switch button { padding: 0; border: 0; background: none; font: inherit; color: var(--text); text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
 
 /* ---------- fields ---------- */
 .profile-form { display: grid; grid-template-columns: 1fr 248px; gap: 32px; }

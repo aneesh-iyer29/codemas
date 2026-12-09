@@ -136,6 +136,15 @@ export function Onboarding() {
         </h1>
         <div className="onboarding-body">
           <ProfileForm submitLabel="Enter the world" />
+          {/* the only way out before a profile exists: signing out of Codemas, with Google's chooser on the way back */}
+          {backend.mode !== 'local' && (
+            <p className="onboarding-switch">
+              Signed in with the wrong account?{' '}
+              <button type="button" onClick={() => void backend.signOut()}>
+                Use a different Google account
+              </button>
+            </p>
+          )}
         </div>
       </main>
     </div>

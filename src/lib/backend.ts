@@ -459,7 +459,12 @@ function supabaseBackend(sb: SupabaseClient): Backend {
       return () => data.subscription.unsubscribe()
     },
     async signIn() {
-      const { error } = await sb.auth.signInWithOAuth({ provider: 'google', options: { redirectTo: window.location.origin } })
+      // select_account: Google always asks which account, so someone signed in to a school or family account can pick
+      // their own (signing out of Codemas doesn't sign them out of Google)
+      const { error } = await sb.auth.signInWithOAuth({
+        provider: 'google',
+        options: { redirectTo: window.location.origin, queryParams: { prompt: 'select_account' } },
+      })
       if (error) throw friendlyError(error)
     },
     async signOut() {
