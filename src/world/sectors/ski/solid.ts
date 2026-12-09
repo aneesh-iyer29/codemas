@@ -50,8 +50,8 @@ const RULES: Record<string, (it: Item, s: number, ry: number) => SkiShape[]> = {
   },
   // the seat down to the snow (a step up), and the back leaning over it
   bench: (it, s, ry) => [box(it, s, ry, 0, 0.245, 0, 0.86, 0.245, 0.2), tilted(it, s, [0, 0.72, -0.2], [0.86, 0.17, 0.035], [-0.12, 0, 0])],
-  // table and both benches up to the 0.79 m top: a ledge
-  picnic: (it, s, ry) => [box(it, s, ry, 0, 0.395, 0, 0.95, 0.395, 0.62)],
+  // the table up to its 0.79 m top, inside the tabletop (half-depth 0.425); the 0.48 m benches pass through
+  picnic: (it, s, ry) => [box(it, s, ry, 0, 0.395, 0, 0.95, 0.395, 0.38)],
   // posts just inside their six-sided meshes
   lamp: (it, s) => [post(it, s, 0.05, 3.5)],
   signpost: (it, s) => [post(it, s, 0.075, 2.6)],
