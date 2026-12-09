@@ -11,7 +11,7 @@ npm run dev
 ```
 
 Without Supabase keys the site runs as a **local demo**: "sign in" is instant, progress is kept in the
-browser, other tabs show up as other players, and three sample puzzles are included
+browser, and three sample puzzles are included
 (Day 1 `MERRY CODEMAS`, Day 2 at Mount Rushmore `SNOWFLAKE`, Day 3 `HELLO`).
 Pretend it's another day with `?asof=2026-12-20T18:00:00Z` (the default is Dec 16, 1pm ET).
 
@@ -151,11 +151,12 @@ whole leaderboard.
 Checked as you type with the `obscenity` library, and enforced in the database by a trigger against
 `banned_terms` (leetspeak and repeated letters are folded first). Add rows to `banned_terms` to block more.
 
-## Multiplayer
+## Other players
 
-Players see each other through a Supabase Realtime broadcast channel (`world`), about 8 position updates a
-second while moving and a heartbeat every 2s when idle. On Supabase's free tier that's fine for a few dozen
-players at once. Past that, upgrade the plan or lower `SEND_HZ` in `src/world/Players.tsx`.
+Switched off: players don't see each other in the world (`SHOW_OTHER_PLAYERS` in `src/lib/config.ts`). The code
+stays. Switched on, players see each other over a private Supabase Realtime channel (`world`), at most 5 position
+updates a second while moving and a heartbeat every 2 s, slowed down to keep the whole project under
+`PRESENCE_BUDGET`. Before switching it back on, check it with two accounts in two browsers.
 
 ## Deploy
 
