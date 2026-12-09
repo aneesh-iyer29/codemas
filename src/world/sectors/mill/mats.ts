@@ -11,10 +11,12 @@ export const decalMaterial = () => (_decal ??= new THREE.MeshStandardMaterial({ 
 
 let _fur: THREE.MeshStandardMaterial | null = null
 /** The furrows: the decal material, fading out 120-175 m from the camera, where the field colours carry the
- *  patchwork (and the ridges would only shimmer). */
+ *  patchwork (and the ridges would only shimmer). Faded-out fragments are discarded (alphaTest) rather than blended
+ *  in at zero: seen from far off (the map's 1350 m), a sub-pixel strip's lighting can come out NaN, NaN times zero is
+ *  still NaN, and the bloom spread that one pixel over the whole screen as a light-grey flash. */
 export const furrowMaterial = () => {
   if (_fur) return _fur
-  const m = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.95, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2, transparent: true, depthWrite: false })
+  const m = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.95, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2, transparent: true, depthWrite: false, alphaTest: 0.01 })
   m.onBeforeCompile = (sh) => {
     sh.vertexShader = sh.vertexShader
       .replace('#include <common>', '#include <common>\nvarying float vFurDist;')
