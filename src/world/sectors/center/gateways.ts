@@ -477,12 +477,25 @@ function castle(b: Bake): GateOut {
   b.box('snow', '#dde4ee', [0, 1.45, 0], [0.08, 0.5, 0.08])
   b.box('snow', '#dde4ee', [0, 1.5, 0], [0.3, 0.08, 0.08])
   b.pop()
-  // the outer crystal and the dark back crystal lean past the post box: a box inside each, the back one only
-  // over the upper part that pokes out (the two lean differently, so each has its own)
+  // the outer crystal and the dark back crystal lean out past the post box. An upright box can't follow a lean, so
+  // each is covered by stacked boxes from where it leaves the post box (the cw outer one needs only one), every box
+  // inside the drawn crystal to within a few cm. The crystals turn the same way on both sides (not mirrored), so each
+  // side has its own boxes.
   const lean: LocalBox[] = [
-    ...[-1, 1].map((s) => ({ x: s * 4.93, y: 1.8, z: s > 0 ? 0.22 : 0.16, hx: 0.28, hy: 1.8, hz: 0.28 })),
-    { x: -5.03, y: 2.025, z: -0.61, hx: 0.18, hy: 0.575, hz: 0.18 },
-    { x: 5.02, y: 1.9, z: -0.82, hx: 0.18, hy: 0.7, hz: 0.18 },
+    // ccw outer
+    { x: -4.95, y: 1.5, z: 0.16, hx: 0.25, hy: 0.3, hz: 0.2 },
+    { x: -5.04, y: 2.1, z: 0.26, hx: 0.24, hy: 0.3, hz: 0.23 },
+    { x: -5.31, y: 3.0, z: 0.37, hx: 0.05, hy: 0.6, hz: 0.24 },
+    // ccw back
+    { x: -4.84, y: 1.2, z: -0.55, hx: 0.14, hy: 0.2, hz: 0.23 },
+    { x: -4.93, y: 1.6, z: -0.58, hx: 0.17, hy: 0.2, hz: 0.18 },
+    { x: -5.04, y: 2.0, z: -0.61, hx: 0.16, hy: 0.2, hz: 0.19 },
+    // cw outer
+    { x: 5.16, y: 2.6, z: 0.24, hx: 0.11, hy: 1.0, hz: 0.18 },
+    // cw back
+    { x: 4.93, y: 1.45, z: -0.63, hx: 0.08, hy: 0.2, hz: 0.21 },
+    { x: 4.98, y: 1.85, z: -0.83, hx: 0.15, hy: 0.2, hz: 0.17 },
+    { x: 5.1, y: 2.25, z: -0.93, hx: 0.12, hy: 0.2, hz: 0.15 },
   ]
   return { boxes: [...post(0.75, 2.8, 0.7), ...lean], perches: [[-2.8, 5.92, 0], [3.4, 5.92, 0]] }
 }
