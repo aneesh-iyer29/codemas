@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef } from 'react'
 import * as THREE from 'three'
-import { TrimeshCollider, type RapierCollider } from '@react-three/rapier'
+import { RigidBody, TrimeshCollider, type RapierCollider } from '@react-three/rapier'
 import { biomeAt, groundHeight, pathMask, smoothstep } from './shape'
 import { CLEARING_RADIUS, PLAY_RADIUS } from '../lib/config'
 import { BIOMES } from './sectors/biomes'
@@ -89,22 +89,29 @@ function makeSnowMaterial() {
   return m
 }
 
+// The terrain and its collider's arrays, built once a page: until the last lazy sector loads, the world's loading
+// Suspense renders the ground again on every pass (17 to 21 times a load, as measured), and building it on each pass
+// took about a fifth of the load's CPU time
+let terrainBuilt: { geometry: THREE.BufferGeometry; vertices: Float32Array; indices: Uint32Array } | undefined
+function terrain() {
+  if (!terrainBuilt) {
+    const geometry = buildGround()
+    const vertices = new Float32Array(geometry.attributes.position.array as Float32Array)
+    const indices = new Uint32Array(geometry.index!.array as Uint32Array)
+    terrainBuilt = { geometry, vertices, indices }
+  }
+  return terrainBuilt
+}
+
+/**
+ * The drawn terrain and the ring walls. Its trimesh collider is GroundCollider, which World renders last. The ground
+ * itself keeps its early place there, so its material is made at the same point in the load as ever and three.js
+ * (which sorts opaque things by when their material was made) draws it in the same order as ever against the surfaces
+ * laid on it: in far views, whichever of two is drawn second wins their depth ties.
+ */
 export function Ground() {
-  const geometry = useMemo(buildGround, [])
+  const { geometry } = terrain()
   const material = useMemo(makeSnowMaterial, [])
-  const [vertices, indices] = useMemo(() => {
-    const v = geometry.attributes.position.array as Float32Array
-    const idx = geometry.index!.array as Uint32Array
-    return [new Float32Array(v), new Uint32Array(idx)]
-  }, [geometry])
-  // the terrain's collider is tagged 'ground' (activity/colliders.ts)
-  const trimesh = useRef<RapierCollider>(null)
-  useEffect(() => {
-    const h = trimesh.current?.handle
-    if (h === undefined) return
-    tagCollider(h, 'ground')
-    return () => tagCollider(h, '')
-  }, [vertices, indices])
 
   // Invisible wall a little past where the hills start, so nobody wanders off the map.
   const walls = useMemo(() => {
@@ -120,8 +127,29 @@ export function Ground() {
     <>
       {/* named for the rail surveys (conflicts.ts skips 'ground') */}
       <mesh name="ground" geometry={geometry} material={material} receiveShadow />
-      {/* one fixed body: the terrain's trimesh (a component, for its 'ground' tag) and the walls */}
-      <FixedColliders colliders={walls}>{(!SHOT || PLAY) && <TrimeshCollider ref={trimesh} args={[vertices, indices]} />}</FixedColliders>
+      <FixedColliders colliders={walls} />
     </>
+  )
+}
+
+/**
+ * The terrain's trimesh collider, tagged 'ground' (activity/colliders.ts). World renders it last in the overworld: its
+ * box covers the whole world, and Rapier's first step took 174 ms with the world's other colliders made after it and
+ * 14 ms with them made before.
+ */
+export function GroundCollider() {
+  const { vertices, indices } = terrain()
+  const trimesh = useRef<RapierCollider>(null)
+  useEffect(() => {
+    const h = trimesh.current?.handle
+    if (h === undefined) return
+    tagCollider(h, 'ground')
+    return () => tagCollider(h, '')
+  }, [vertices, indices])
+  if (SHOT && !PLAY) return null
+  return (
+    <RigidBody type="fixed" colliders={false}>
+      <TrimeshCollider ref={trimesh} args={[vertices, indices]} />
+    </RigidBody>
   )
 }
