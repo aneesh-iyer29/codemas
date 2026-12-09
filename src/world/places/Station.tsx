@@ -11,10 +11,10 @@ import { useLayoutEffect, useMemo, useRef } from 'react'
 import { useFrame } from '@react-three/fiber'
 import { Text } from '@react-three/drei'
 import * as THREE from 'three'
-import { CuboidCollider, CylinderCollider, RigidBody } from '@react-three/rapier'
+import { RigidBody } from '@react-three/rapier'
 import { makePineGeometry } from '../Forest'
 import { pineAtlas } from '../textures'
-import { glowMaterial, propMaterial, propMaterialBare } from '../sectors/scatter'
+import { type ColliderDef, FixedColliders, glowMaterial, propMaterial, propMaterialBare } from '../sectors/scatter'
 import { PUFF } from '../sectors/station/critters'
 import { buildStationPoi, S_FRAME, SPOT_CAB, SPOT_CART, type StationPoi } from '../sectors/station/poi'
 import { Detail, FONT_BODY, FONT_DISPLAY, type HidingSpot, NameSign } from './kit'
@@ -156,10 +156,7 @@ const DEPARTURES = ['North Pole Express   12:00', 'Tree Junction          12:25'
 export function Station() {
   const { poi } = station()
   const colliders = useMemo(
-    () =>
-      poi.colliders.map((c, i) =>
-        'box' in c ? <CuboidCollider key={i} args={c.box} position={c.pos} rotation={c.rot} /> : <CylinderCollider key={i} args={c.cyl} position={c.pos} />,
-      ),
+    () => poi.colliders.map((c): ColliderDef => ('box' in c ? { shape: 'cuboid', args: c.box, position: c.pos, rotation: c.rot } : { shape: 'cylinder', args: c.cyl, position: c.pos })),
     [poi],
   )
   const { tickets, timetable, streetBoard, platformBoard } = poi.signs
@@ -176,9 +173,7 @@ export function Station() {
         </Detail>
         <Moving poi={poi} />
         <Pines list={poi.pines} />
-        <RigidBody type="fixed" colliders={false}>
-          {colliders}
-        </RigidBody>
+        <FixedColliders colliders={colliders} />
         <Text font={FONT_DISPLAY} fontSize={0.3} color="#f4d27a" position={tickets} anchorY="middle" outlineWidth={0.01} outlineColor="#1b2a22">
           Tickets
         </Text>
