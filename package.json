@@ -7,7 +7,8 @@
     "dev": "vite",
     "build": "tsc -b && vite build",
     "lint": "oxlint",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "test": "node tests/setup.mjs"
   },
   "dependencies": {
     "@fontsource/courier-prime": "^5.3.1",
