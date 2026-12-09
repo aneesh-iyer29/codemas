@@ -253,6 +253,15 @@ export function quarryRock() {
   // (the knoll's back and flanks: boxes and two balls inside its 26 x 14 x 17 m dome, short of its rough flanks; the
   // low box fills between the balls and the back under body height)
   cols.push(box(-17, 3, -12, 8.5, 3, 9.5), box(17, 3, -12, 8.5, 3, 9.5), box(0, 6, -24, 15, 6, 6), box(0, 3.5, -33, 11, 3.5, 5.5), box(0, 0, -33, 14.5, 1.5, 5.5), ball(-16, -0.4, -27, 8.5), ball(16, -0.4, -27, 8.5))
+  // ... and round its back from flank to flank, 6 m deep boxes (x y z, half-extents, yaw) whose outer faces follow its
+  // rough rock at body height, fitted to this mesh: about 0.3 m inside it, up to 1.9 m over the ground there (the rock
+  // leans in as it rises). Short ones behind the right flank, clear of the rail's keep-out.
+  const back: [number, number, number, number, number, number, number][] = [
+    [-21.57, -0.6, -26.77, 4.85, 2, 3, 2.016], [-23.04, -0.7, -31.7, 2.6, 1.9, 3, 1.455], [-21.34, -0.7, -35.26, 3.52, 1.9, 3, 0.93],
+    [-15.75, -0.8, -39.05, 5.5, 1.8, 3, 0.402], [-1.46, -0.9, -40.12, 11.04, 1.7, 3, -0.066], [12.63, -1.05, -36.41, 6.15, 1.55, 3, -0.6],
+    [20.43, -0.9, -30.96, 4.22, 1.7, 3, -0.686], [22.22, -0.9, -26.79, 4.25, 1.7, 3, -1.643],
+  ]
+  for (const [x, y, z, hx, hy, hz, ry] of back) cols.push(box(x, y, z, hx, hy, hz, ry))
   return { built: a.build(), cols }
 }
 
