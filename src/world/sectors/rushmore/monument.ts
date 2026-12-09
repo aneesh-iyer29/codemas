@@ -601,7 +601,11 @@ export function buildMonument(f: Frame): Monument {
     b.beam([26, seat + 1.25, 6.4], [26.4, seat + 0.05, 6.4], 0.025, '#c9b48a', 4)
     b.box(0.8, 0.07, 0.35, wood, [26, seat, 6.4])
     b.beam([x1, y0 + 26, zA], [26.5, top, 1.0], 0.03, '#c9b48a', 4)
-    cols.push({ kind: 'box', x: (x0 + x1) / 2 + 0.2, y: y0 + 13, z: (zA + zB) / 2 + 0.2, hx: (x1 - x0) / 2 + 0.7, hy: 13, hz: (zB - zA) / 2 + 0.6 })
+    // its poles and the ladder's rails collide as they stand, so a walker can go in under the decks (6 m up and more,
+    // out of reach). The rails keep a walker off the rungs, and the braces' 6 cm slants stay open, as anything leaning
+    // reads as ground to the controller and a held jump would climb it: the scaffold stays unclimbable
+    for (const x of [x0, (x0 + x1) / 2, x1]) for (const z of [zA, zB]) cols.push({ kind: 'cyl', x, y: y0 + 13, z, r: 0.13, hh: 13.25 })
+    for (const z of [zB - 0.3, zB + 0.4]) cols.push({ kind: 'cyl', x: x1 + 0.45, y: y0 + 12.8, z, r: 0.05, hh: 12.8 })
     // timber offcuts at the foot
     for (let i = 0; i < 4; i++) b.bar([x0 - 1 + i * 0.4, y0 + 0.12 + i * 0.13, zB + 1.6], [x0 + 4 + i * 0.4, y0 + 0.12 + i * 0.13, zB + 2.4], 0.22, 0.13, i % 2 ? tim : timDk)
   }
