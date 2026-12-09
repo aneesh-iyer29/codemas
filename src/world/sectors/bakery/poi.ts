@@ -1355,9 +1355,7 @@ export function colliders(): Shape[] {
   }
   // T Bakery 5: the marshmallow piles and the meringue mushrooms drawn 0.8 m or more tall, fitted to the drawn props as in
   // layout.ts: a pile's bottom layer, then a slim post up its top marshmallow; a slim post up a mushroom's stalk into its
-  // cap. Then the garden's own mushrooms, its lollipop tree and the gingerbread children by its fence (as layout.ts's
-  // gingerbread figures: a box up the figure's middle from the hips to the shoulders, then one in the head above the neck,
-  // to 0.9 m; each thinner by its in-plane lean, so its ends stay inside the figure).
+  // cap. Then the garden's own mushrooms.
   const mush = (x: number, z: number, sc: number) => {
     if (0.58 * sc - 0.02 >= 0.8) cy(x, (0.55 * sc - 0.02) / 2, z, 0.06 * sc, (0.55 * sc - 0.02) / 2)
   }
@@ -1369,14 +1367,5 @@ export function colliders(): Shape[] {
     } else if (b.kind === 'mush') mush(b.x, b.z, b.s)
   }
   for (const { i, x, z } of gardenRing()) if (i % 4 === 3) mush(x, z, 1.6)
-  cy(GARDEN_LOLLY.x, 1.6 - 0.12, GARDEN_LOLLY.z, 0.16, 1.6)
-  for (const [dx, dz, ry, sc, , lean] of KIDS) {
-    const ux = -Math.sin(lean) * Math.cos(ry), uy = Math.cos(lean), uz = Math.sin(lean) * Math.sin(ry), t = Math.min(1.68, Math.max(1.13, 0.95 / (sc * uy)))
-    const head = Math.max(t, 1.34), w = Math.min(0.2, Math.sqrt(Math.max(0, 0.27 * 0.27 - Math.max(0, head - 1.44) ** 2)))
-    for (const [lo, hi, w2] of t > 1.15 ? [[0.45, 1.13, 0.29], [1.26, head, w]] : [[0.45, t, 0.29]]) {
-      const hy = ((hi - lo) * sc * uy) / 2, k = ((hi + lo) / 2) * sc
-      bx(GARDEN.x + dx + ux * k, -0.05 + uy * k, GARDEN.z + dz + uz * k, Math.max(0.04 * sc, w2 * sc - hy * Math.tan(Math.abs(lean))), hy, 0.12 * sc, ry)
-    }
-  }
   return s
 }
