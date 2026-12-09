@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef } from 'react'
 import * as THREE from 'three'
-import { CuboidCollider, RigidBody, TrimeshCollider, type RapierCollider } from '@react-three/rapier'
+import { TrimeshCollider, type RapierCollider } from '@react-three/rapier'
 import { biomeAt, groundHeight, pathMask, smoothstep } from './shape'
 import { CLEARING_RADIUS, PLAY_RADIUS } from '../lib/config'
 import { BIOMES } from './sectors/biomes'
@@ -9,6 +9,7 @@ import { snowNormal } from './textures'
 import { PLAY, SHOT } from '../lib/devflags'
 import { railTint } from './rail/route'
 import { tagCollider } from '../activity/colliders'
+import { type ColliderDef, FixedColliders } from './sectors/scatter'
 
 /** The rail bed's stone (the station track kit's ballast), tinted into the snow under the ring line. */
 const BALLAST = new THREE.Color('#6d655c')
@@ -109,9 +110,9 @@ export function Ground() {
   const walls = useMemo(() => {
     const n = 120
     const r = PLAY_RADIUS + 34
-    return Array.from({ length: n }, (_, i) => {
+    return Array.from({ length: n }, (_, i): ColliderDef => {
       const a = (i / n) * Math.PI * 2
-      return { pos: [Math.cos(a) * r, 20, Math.sin(a) * r] as [number, number, number], rot: [0, -a, 0] as [number, number, number] }
+      return { shape: 'cuboid', args: [1, 40, (2 * Math.PI * (PLAY_RADIUS + 34)) / 120 / 2 + 0.5], position: [Math.cos(a) * r, 20, Math.sin(a) * r], rotation: [0, -a, 0] }
     })
   }, [])
 
@@ -119,12 +120,8 @@ export function Ground() {
     <>
       {/* named for the rail surveys (conflicts.ts skips 'ground') */}
       <mesh name="ground" geometry={geometry} material={material} receiveShadow />
-      <RigidBody type="fixed" colliders={false}>
-        {(!SHOT || PLAY) && <TrimeshCollider ref={trimesh} args={[vertices, indices]} />}
-        {walls.map((w, i) => (
-          <CuboidCollider key={i} args={[1, 40, (2 * Math.PI * (PLAY_RADIUS + 34)) / 120 / 2 + 0.5]} position={w.pos} rotation={w.rot} />
-        ))}
-      </RigidBody>
+      {/* one fixed body: the terrain's trimesh (a component, for its 'ground' tag) and the walls */}
+      <FixedColliders colliders={walls}>{(!SHOT || PLAY) && <TrimeshCollider ref={trimesh} args={[vertices, indices]} />}</FixedColliders>
     </>
   )
 }
