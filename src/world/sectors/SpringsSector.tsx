@@ -209,12 +209,14 @@ function build() {
   const reachable = (x: number, z: number, r: number) => Math.hypot(x, z) < 594 && !railBlocked(x, z, r)
   // lava and granite boulders that stand 0.8 m or more over the ground round them (either side of the drawn split at
   // 1.3; lower ones are steps): boxes in the rock's own frame (turned and scaled with it), centred on it, in tiers
-  // topped 0.78 m (so the lowest can't be stepped onto), 1.35 m and 1.95 m over the highest ground at its foot and
-  // never within 0.1 of its height of its top. Each is the largest that keeps its sides within 0.35 m outside the
-  // rock's surface points showing between its foot and 0.35 m under its top (the rock is lumpy: kept strictly inside,
-  // a box would stand a metre in from most of its faces); the lowest tier of a rock 1.5 m or more across adds the
-  // widest along each axis. Only points on its surface are read (its corners, edge middles and face middles, gathered
-  // once per shape), so this costs next to nothing at mount.
+  // topped 0.78 m (so the lowest can't be stepped onto) over the highest ground at its foot and then every 0.6 m up to
+  // 0.1 of its height under its top. Each is the largest that keeps its sides within `slack` outside the rock's surface
+  // points showing between its foot and 0.35 m under its top (the rock is lumpy: kept strictly inside, a box would
+  // stand a metre in from most of its faces): 0.35 m round the lava, 0.6 m round the granite, whose rounder, smoother
+  // sides would otherwise stand more than 0.4 m out past a box's sides over a quarter of their faces. The lowest tier of
+  // a rock 1.5 m or more across adds the largest box turned 45 degrees, for its round corners. Only points on its
+  // surface are read (its corners, edge middles and face middles, gathered once per shape), so this costs next to
+  // nothing at mount.
   const surfacePoints = new Map<THREE.BufferGeometry, Float32Array>()
   const pointsOf = (geo: THREE.BufferGeometry) => {
     let pts = surfacePoints.get(geo)
@@ -235,7 +237,7 @@ function build() {
     surfacePoints.set(geo, pts)
     return pts
   }
-  const rockBoxes = (geo: THREE.BufferGeometry, it: Item) => {
+  const rockBoxes = (geo: THREE.BufferGeometry, it: Item, slack: number) => {
     const s = it.s ?? 1, sx = it.sx ?? s, sy = it.sy ?? s, sz = it.sz ?? s, W = Math.max(sx, sz)
     if (!reachable(it.x, it.z, W)) return
     const ry = it.ry ?? 0, c = Math.cos(ry), sn = Math.sin(ry)
@@ -248,26 +250,29 @@ function build() {
       const a = G[i * 3 + j], b = G[(i + 1) * 3 + j], c0 = G[i * 3 + j + 1], d = G[(i + 1) * 3 + j + 1]
       return (a * (1 - fu) + b * fu) * (1 - fv) + (c0 * (1 - fu) + d * fu) * fv
     }
-    // its surface points in its frame (scaled, not turned): |x|, world y, |z|, and how far they show over the ground
+    // its surface points in its frame (scaled, not turned), and in that frame turned 45 degrees: |x|, world y, |z|, and
+    // how far they show over the ground
     const pts = pointsOf(geo)
-    const V = new Float32Array((pts.length / 3) * 4)
+    const V = new Float32Array((pts.length / 3) * 4), V45 = new Float32Array(V.length)
     let top = -Infinity, prot = -Infinity
     for (let i = 0, o = 0; i < pts.length; i += 3, o += 4) {
       const lx = pts[i] * sx, y = it.y + pts[i + 1] * sy, lz = pts[i + 2] * sz
       const over = y - ground(it.x + lx * c + lz * sn, it.z - lx * sn + lz * c)
       V[o] = Math.abs(lx)
-      V[o + 1] = y
       V[o + 2] = Math.abs(lz)
-      V[o + 3] = over
+      V45[o] = Math.abs(lx - lz) * Math.SQRT1_2
+      V45[o + 2] = Math.abs(lx + lz) * Math.SQRT1_2
+      V[o + 1] = V45[o + 1] = y
+      V[o + 3] = V45[o + 3] = over
       top = Math.max(top, y)
       prot = Math.max(prot, over)
     }
     if (prot < 0.8) return
-    // the centred rectangles whose sides stand at most 0.35 m out past the points showing between y0 and y1: for each
-    // half width along x, the half depth along z it leaves (a staircase), shrunk 4% and 3 cm
-    const rects = (y0: number, y1: number) => {
+    // the centred rectangles whose sides stand at most `slack` past the points showing between y0 and y1: for each half
+    // width along x, the half depth along z it leaves (a staircase), shrunk 4% and 3 cm
+    const rects = (y0: number, y1: number, VV = V) => {
       const P: [number, number][] = []
-      for (let o = 0; o < V.length; o += 4) if (V[o + 3] > 0.02 && V[o + 1] >= y0 && V[o + 1] <= y1) P.push([V[o] + 0.35, V[o + 2] + 0.35])
+      for (let o = 0; o < VV.length; o += 4) if (VV[o + 3] > 0.02 && VV[o + 1] >= y0 && VV[o + 1] <= y1) P.push([VV[o] + slack, VV[o + 2] + slack])
       P.sort((a, b) => a[0] - b[0])
       const out: [number, number][] = []
       let hz = Infinity
@@ -277,7 +282,8 @@ function build() {
       }
       return out.filter(([a, b]) => a > 0.15 && b > 0.15)
     }
-    const box = ([hx, hz]: [number, number], y0: number, y1: number): Shape => ({ kind: 'box', x: it.x, y: (y0 + y1) / 2, z: it.z, hx, hy: (y1 - y0) / 2, hz, ry })
+    const largest = (R: [number, number][]) => R.reduce((b, r) => (r[0] * r[1] > b[0] * b[1] ? r : b))
+    const box = ([hx, hz]: [number, number], y0: number, y1: number, turn = 0): Shape => ({ kind: 'box', x: it.x, y: (y0 + y1) / 2, z: it.z, hx, hy: (y1 - y0) / 2, hz, ry: ry + turn })
     let gHi = -Infinity, gLo = Infinity
     for (let k = 0; k < 8; k++) {
       const g = ground(it.x + Math.cos((k * Math.PI) / 4) * 0.8 * W, it.z + Math.sin((k * Math.PI) / 4) * 0.8 * W)
@@ -286,26 +292,22 @@ function build() {
     }
     const cap = top - 0.1 * sy
     let y0 = gLo - 0.5
-    for (const [k, rise] of [0.78, 1.35, 1.95].entries()) {
-      const t = Math.min(gHi + rise, cap)
+    for (let k = 0; ; k++) {
+      const t = Math.min(gHi + 0.78 + 0.6 * k, cap)
       if (k && t - y0 < 0.4) break
       const R = rects(k ? y0 : -Infinity, t - 0.35)
       if (!R.length) break
-      const a = R.reduce((b, r) => (r[0] * r[1] > b[0] * b[1] ? r : b))
-      shapes.push(box(a, y0, t))
+      shapes.push(box(largest(R), y0, t))
       if (k === 0 && W >= 1.5) {
-        // the widest along each axis that is at least 40% as deep as the largest
-        const wx = R.filter((r) => r[1] >= 0.4 * a[1]).reduce((b, r) => (r[0] > b[0] ? r : b), a)
-        const wz = R.filter((r) => r[0] >= 0.4 * a[0]).reduce((b, r) => (r[1] > b[1] ? r : b), a)
-        if (wx[0] > a[0] + 0.25) shapes.push(box(wx, y0, t))
-        if (wz[1] > a[1] + 0.25) shapes.push(box(wz, y0, t))
+        const R45 = rects(-Infinity, t - 0.35, V45)
+        if (R45.length) shapes.push(box(largest(R45), y0, t, Math.PI / 4))
       }
       if (t >= cap) break
       y0 = t - 0.1
     }
   }
-  for (const r of L.lava) rockBoxes(lavaGeo(), r)
-  for (const g of L.granite) rockBoxes(graniteGeo(), g)
+  for (const r of L.lava) rockBoxes(lavaGeo(), r, 0.35)
+  for (const g of L.granite) rockBoxes(graniteGeo(), g, 0.6)
   // obsidian clusters whose tallest shard stands 0.8 m or more (1.17 s): a post up the middle of the cluster, 0.2 s
   // across the middle shard's foot, to 0.85 m (so it can't be stepped over) but 0.1 s under the shard's tip; the jizo
   // (0.85 to 1.14 s, the hat 1.07 s up): a post inside the body and head to 0.95 s. The cairns (0.62 s, under 0.8 m
