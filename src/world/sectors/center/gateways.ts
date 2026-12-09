@@ -55,29 +55,35 @@ function lake(b: Bake): GateOut {
       b.box('ice', ice, [Math.sin((k * Math.PI) / 3) * d * -e, 7.55 + Math.cos((k * Math.PI) / 3) * d * e, 0], [0.42, 0.08, 0.08], [0, 0, (k * Math.PI) / 3])
   }
   b.add('glow', G.ico(0), '#9ff4ff', [0, 7.55, 0], undefined, 0.2, 2.6)
-  // the outer ice and deep prisms lean out past the post box. An upright box can't follow a lean, so each prism gets
-  // a stack of them, every box inside the drawn prism to within a few cm; the ccw ice prism also gets two thin boxes up
-  // its back corner, which its slabs can't reach from inside. Where a low box would stand out past the one above far
-  // enough to leave a step a jumping player could land on, it's trimmed to within 7 cm of it. The prisms turn the same
-  // way on both sides (not mirrored), so each side has its own boxes.
+  // the outer ice and deep prisms lean out past the post box. An upright box can't follow a lean, so each prism is
+  // filled with upright boxes that start at different heights but all stop at one, about 2.5 m over the ground, each
+  // inside the drawn prism to within a few cm, with one more box above them. A jump can't reach a top that high, and
+  // with no tops lower down the filling has no step to climb by. Near the ground the prisms stick out too far to fill
+  // that way, so all but the cw ice one also get short boxes up to 1.2 m (the ccw ice one two, one up its back
+  // corner). A player can climb from those onto the boxes' tops, but none is over 3.5 m, too low to jump onto the
+  // 6.2 m post tops from. The prisms turn the same way on both sides (not mirrored), so each side has its own boxes.
   const prisms: LocalBox[] = [
-    // ccw ice, then its back corner
-    { x: -4.92, y: 0.53, z: -0.71, hx: 0.27, hy: 0.47, hz: 0.19 },
-    { x: -4.98, y: 1.4, z: -0.6, hx: 0.27, hy: 0.4, hz: 0.23 },
-    { x: -5.06, y: 2.4, z: -0.44, hx: 0.23, hy: 0.6, hz: 0.21 },
+    // ccw ice: its short boxes, the filling, the box above it
     { x: -4.86, y: 0.63, z: -0.68, hx: 0.05, hy: 0.57, hz: 0.35 },
-    { x: -4.9, y: 1.5, z: -0.65, hx: 0.03, hy: 0.3, hz: 0.31 },
-    // ccw deep
-    { x: -4.92, y: 0.48, z: 0.66, hx: 0.17, hy: 0.42, hz: 0.21 },
-    { x: -5.06, y: 1.25, z: 0.61, hx: 0.17, hy: 0.35, hz: 0.23 },
-    { x: -5.24, y: 2.1, z: 0.57, hx: 0.13, hy: 0.5, hz: 0.23 },
-    // cw ice
-    { x: 4.9, y: 0.53, z: -0.33, hx: 0.31, hy: 0.47, hz: 0.24 },
-    { x: 5.04, y: 2.0, z: -0.36, hx: 0.24, hy: 1.0, hz: 0.24 },
-    // cw deep
-    { x: 4.89, y: 0.53, z: 0.78, hx: 0.22, hy: 0.47, hz: 0.08 },
-    { x: 5.01, y: 1.3, z: 0.59, hx: 0.25, hy: 0.3, hz: 0.21 },
-    { x: 5.25, y: 2.1, z: 0.49, hx: 0.12, hy: 0.5, hz: 0.22 },
+    { x: -4.94, y: 0.675, z: -0.72, hx: 0.29, hy: 0.525, hz: 0.18 },
+    { x: -5.04, y: 1.825, z: -0.55, hx: 0.25, hy: 0.825, hz: 0.15 },
+    { x: -5.02, y: 1.4, z: -0.63, hx: 0.18, hy: 1.25, hz: 0.11 },
+    { x: -5.01, y: 2.825, z: -0.31, hx: 0.28, hy: 0.175, hz: 0.27 },
+    // ccw deep: its short box, the filling, the box above it
+    { x: -4.95, y: 0.685, z: 0.65, hx: 0.14, hy: 0.515, hz: 0.21 },
+    { x: -5.25, y: 2.175, z: 0.56, hx: 0.14, hy: 0.475, hz: 0.22 },
+    { x: -5.2, y: 1.875, z: 0.59, hx: 0.08, hy: 0.775, hz: 0.2 },
+    { x: -5.12, y: 1.575, z: 0.59, hx: 0.06, hy: 1.075, hz: 0.15 },
+    { x: -5.26, y: 2.82, z: 0.54, hx: 0.09, hy: 0.17, hz: 0.21 },
+    // cw ice: the filling, the box above it
+    { x: 5.02, y: 1.845, z: -0.36, hx: 0.26, hy: 0.845, hz: 0.24 },
+    { x: 5.0, y: 1.375, z: -0.33, hx: 0.21, hy: 1.315, hz: 0.24 },
+    { x: 5.1, y: 3.075, z: -0.41, hx: 0.28, hy: 0.385, hz: 0.27 },
+    // cw deep: its short box, the filling, the box above it
+    { x: 4.92, y: 0.645, z: 0.78, hx: 0.19, hy: 0.555, hz: 0.09 },
+    { x: 5.25, y: 2.095, z: 0.49, hx: 0.12, hy: 0.495, hz: 0.22 },
+    { x: 5.17, y: 1.695, z: 0.56, hx: 0.05, hy: 0.895, hz: 0.15 },
+    { x: 5.26, y: 2.79, z: 0.51, hx: 0.09, hy: 0.2, hz: 0.14 },
   ]
   return { boxes: [...post(0.75, 3.1, 0.75), ...prisms], perches: [[-2.6, 6.54, 0], [2.4, 6.55, 0]] }
 }
@@ -479,25 +485,30 @@ function castle(b: Bake): GateOut {
   b.box('snow', '#dde4ee', [0, 1.45, 0], [0.08, 0.5, 0.08])
   b.box('snow', '#dde4ee', [0, 1.5, 0], [0.3, 0.08, 0.08])
   b.pop()
-  // the outer crystal and the dark back crystal lean out past the post box. An upright box can't follow a lean, so
-  // each is covered by stacked boxes from where it leaves the post box (the cw outer one needs only one), every box
-  // inside the drawn crystal to within a few cm. The crystals turn the same way on both sides (not mirrored), so each
-  // side has its own boxes.
+  // the outer crystal and the dark back crystal lean out past the post box. An upright box can't follow a lean, so the
+  // outer crystal is filled with upright boxes that start at different heights but all stop at one, about 2.5 m over
+  // the ground, each inside the drawn crystal to within a few cm, with one more box above them that stops at 3.05 m,
+  // too low to jump onto the 5.6 m post tops from. A jump can't reach the filling's top, and with no tops lower down
+  // there's no step to climb by. The back crystal leans too far to fill all the way down, so its boxes start 1.6-1.8 m
+  // up and stop at about 2.5 m: on the cw side that top is out of a jump's reach, and on the ccw side the box is tucked
+  // into the post's corner, which keeps a player off it. Lower down the back crystal stands out about 0.2 m past the
+  // post at most and is left open, as a box there would leave a ledge to climb from. The crystals turn the same way
+  // on both sides (not mirrored), so each side has its own boxes.
   const lean: LocalBox[] = [
-    // ccw outer
-    { x: -4.95, y: 1.5, z: 0.16, hx: 0.25, hy: 0.3, hz: 0.2 },
-    { x: -5.04, y: 2.1, z: 0.26, hx: 0.24, hy: 0.3, hz: 0.23 },
-    { x: -5.31, y: 3.0, z: 0.37, hx: 0.05, hy: 0.6, hz: 0.24 },
+    // ccw outer: the filling, the box above it
+    { x: -5.17, y: 2.23, z: 0.25, hx: 0.1, hy: 0.53, hz: 0.24 },
+    { x: -5.14, y: 1.93, z: 0.18, hx: 0.05, hy: 0.83, hz: 0.18 },
+    { x: -5.07, y: 1.63, z: 0.08, hx: 0.06, hy: 1.13, hz: 0.06 },
+    { x: -5.18, y: 2.905, z: 0.41, hx: 0.25, hy: 0.145, hz: 0.25 },
     // ccw back
-    { x: -4.84, y: 1.2, z: -0.55, hx: 0.14, hy: 0.2, hz: 0.23 },
-    { x: -4.93, y: 1.6, z: -0.58, hx: 0.17, hy: 0.2, hz: 0.18 },
-    { x: -5.04, y: 2.0, z: -0.61, hx: 0.16, hy: 0.2, hz: 0.19 },
-    // cw outer
-    { x: 5.16, y: 2.6, z: 0.24, hx: 0.11, hy: 1.0, hz: 0.18 },
+    { x: -5.08, y: 2.15, z: -0.6, hx: 0.14, hy: 0.4, hz: 0.15 },
+    // cw outer: the filling, the box above it
+    { x: 5.06, y: 2.065, z: 0.23, hx: 0.21, hy: 0.465, hz: 0.2 },
+    { x: 5.01, y: 1.665, z: 0.19, hx: 0.15, hy: 0.865, hz: 0.17 },
+    { x: 5.18, y: 2.79, z: 0.26, hx: 0.19, hy: 0.26, hz: 0.27 },
     // cw back
-    { x: 4.93, y: 1.45, z: -0.63, hx: 0.08, hy: 0.2, hz: 0.21 },
-    { x: 4.98, y: 1.85, z: -0.83, hx: 0.15, hy: 0.2, hz: 0.17 },
-    { x: 5.1, y: 2.25, z: -0.93, hx: 0.12, hy: 0.2, hz: 0.15 },
+    { x: 5.06, y: 2.16, z: -0.93, hx: 0.11, hy: 0.36, hz: 0.06 },
+    { x: 5.06, y: 2.06, z: -0.9, hx: 0.05, hy: 0.46, hz: 0.11 },
   ]
   return { boxes: [...post(0.75, 2.8, 0.7), ...lean], perches: [[-2.8, 5.92, 0], [3.4, 5.92, 0]] }
 }
