@@ -1,11 +1,17 @@
 /**
- * The glide's line (sled.md §3.8): from the sled's place at the finish, through the house's GLIDE points still ahead
- * of it, to the porch, as a centripetal Catmull-Rom curve resampled at equal steps (world coordinates). The activity
- * adds the speeds; tests/sled/glide.test.ts checks the line against everything drawn round the house.
+ * The glide (sled.md §3.8). Its line: from the sled's place at the finish, through the house's GLIDE points still
+ * ahead of it, to the porch, as a centripetal Catmull-Rom curve resampled at equal steps (world coordinates). Its
+ * speeds along that line, and the snow under it. The ride's glide and the memory rider's share them.
+ * tests/sled/glide.test.ts checks the line against everything drawn round the house.
  */
-import { GLIDE, poiToWorld } from '../../world/sectors/mill/anchors'
+import { GLIDE, PORCH_DECK, poiToWorld, worldToPoi } from '../../world/sectors/mill/anchors'
+import { groundMeshH, runSurfaceY } from '../../world/sectors/mill/ground'
+import { courseUV, halfWidth, POI_X, POI_Z, RUN_LEN, SHOULDER } from '../../world/sectors/mill/run'
+import { groundHeight } from '../../world/shape'
 
 const W = { x: 0, z: 0 }
+const UV = { s: 0, d: 0 }
+const clamp = (v: number, a: number, b: number) => (v < a ? a : v > b ? b : v)
 
 /** A centripetal Catmull-Rom point between p1 and p2 (t 0..1). */
 export function cr(p0: number[], p1: number[], p2: number[], p3: number[], t: number, out: number[]) {
@@ -67,4 +73,40 @@ export function glideLine(x: number, z: number, hx: number, hz: number, step: nu
     carry += seg
   }
   return n
+}
+
+/**
+ * The glide's speeds at its `n` points (`step` m apart) into `v`. From the finish speed `v0` it settles to a cruise of
+ * 6–9 m/s over the first 15 m, slows for the bends (4.5 m/s² sideways at most), gains 0.6 m/s² at most, and comes to
+ * rest on the porch (2.2 m/s² at most).
+ */
+export function glideSpeeds(xs: Float32Array, zs: Float32Array, n: number, step: number, v0: number, v: Float32Array): void {
+  const vc = clamp(v0, 6, 9)
+  for (let i = 0; i < n; i++) {
+    const a = Math.max(0, i - 4), b = Math.min(n - 1, i + 4)
+    const h1 = Math.atan2(zs[i] - zs[a], xs[i] - xs[a]), h2 = Math.atan2(zs[b] - zs[i], xs[b] - xs[i])
+    let dh = Math.abs(h2 - h1)
+    if (dh > Math.PI) dh = 2 * Math.PI - dh
+    const k = i > a && b > i ? dh / (((b - a) * step) / 2) : 0
+    const settle = vc + (v0 - vc) * Math.max(0, 1 - (i * step) / 15)
+    v[i] = Math.min(settle, Math.sqrt(4.5 / Math.max(k, 1e-3)))
+  }
+  v[n - 1] = 0
+  for (let i = n - 2; i >= 0; i--) v[i] = Math.min(v[i], Math.sqrt(v[i + 1] ** 2 + 2 * 2.2 * step))
+  v[0] = Math.min(v[0], Math.max(v0, 0.5))
+  for (let i = 1; i < n; i++) v[i] = Math.min(v[i], Math.sqrt(v[i - 1] ** 2 + 2 * 0.6 * step))
+}
+
+/** The snow under the glide at world (x, z): the run's surface while on it, else the ground, or the porch's deck. */
+export function glideY(x: number, z: number): number {
+  if (courseUV(x, z, UV) && UV.s <= RUN_LEN && Math.abs(UV.d) <= halfWidth(UV.s) + SHOULDER) return runSurfaceY(UV.s, UV.d, x, z)
+  let y = groundMeshH(x, z) + 0.03
+  worldToPoi(x, z, W)
+  const D = PORCH_DECK
+  if (W.x > D.minX && W.x < D.maxX && W.z > D.minZ - 0.4 && W.z < D.maxZ + 0.4) {
+    // up the deck's 0.12 m edge over the last 0.4 m
+    const e = Math.min(W.z - (D.minZ - 0.4), D.maxZ + 0.4 - W.z, W.x - D.minX, D.maxX - W.x)
+    y = Math.max(y, groundHeight(POI_X, POI_Z) + D.y + 0.01 - 0.12 * clamp(1 - e / 0.4, 0, 1))
+  }
+  return y
 }

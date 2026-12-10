@@ -28,11 +28,11 @@ import { player } from '../../lib/runtime'
 import { useGame } from '../../lib/store'
 import { groundHeight } from '../../world/shape'
 import { courseFx } from '../../world/sectors/mill/courseFx'
-import { courseUV, FINISH_S, frameAt, halfWidth, POI_X, POI_Z, RUN_LEN, safeLineD, SHOULDER, type RunFrame } from '../../world/sectors/mill/run'
+import { FINISH_S, frameAt, POI_X, POI_Z, RUN_LEN, safeLineD, type RunFrame } from '../../world/sectors/mill/run'
 import { groundMeshH, runSurfaceY } from '../../world/sectors/mill/ground'
-import { PORCH, PORCH_DECK, SLED_STAND, poiToWorld, poiYaw, worldToPoi } from '../../world/sectors/mill/anchors'
+import { PORCH, SLED_STAND, poiToWorld, poiYaw } from '../../world/sectors/mill/anchors'
 import { autopilot, botInput, DT, makeBot, newHit, SledStepper, step, STEP_CRASH, STEP_FINISH, tuningFor, type Bot, type BotKind, type SledInput, type SledState, type StepResult, type Tuning } from './physics'
-import { glideLine } from './glide'
+import { glideLine, glideSpeeds, glideY } from './glide'
 import { burst, drawn, trail } from './live'
 import { DECK_TOP, SEAT_BACK } from './sledProp'
 import { changeDay, doorOpenSince, EMPTY_DAY, fmtTime, hudActions, hudView, loadDay, setHudView, today, type Assist, type Cause, type SledDay } from './state'
@@ -127,7 +127,6 @@ let hudPending = false
 // ---- the drawn sled -----------------------------------------------------------------------------------------------
 const F: RunFrame = { x: 0, z: 0, tx: 0, tz: 0, rx: 0, rz: 0 }
 const F2: RunFrame = { x: 0, z: 0, tx: 0, tz: 0, rx: 0, rz: 0 }
-const UV = { s: 0, d: 0 }
 const W = { x: 0, z: 0 }
 const poiBase = () => groundHeight(POI_X, POI_Z)
 
@@ -151,20 +150,6 @@ function placeRun(s: number, d: number, th: number) {
   drawn.roll = Math.atan2(surf(s - 0.3 * sn, d + 0.3 * c) - surf(s + 0.3 * sn, d - 0.3 * c), 0.6)
 }
 
-/** The snow off the run (the glide): the run's surface while still on it, else the ground, or the porch's deck. */
-function snowY(x: number, z: number): number {
-  if (courseUV(x, z, UV) && UV.s <= RUN_LEN && Math.abs(UV.d) <= halfWidth(UV.s) + SHOULDER) return runSurfaceY(UV.s, UV.d, x, z)
-  let y = groundMeshH(x, z) + 0.03
-  worldToPoi(x, z, W)
-  const D = PORCH_DECK
-  if (W.x > D.minX && W.x < D.maxX && W.z > D.minZ - 0.4 && W.z < D.maxZ + 0.4) {
-    // up the deck's 0.12 m edge over the last 0.4 m
-    const e = Math.min(W.z - (D.minZ - 0.4), D.maxZ + 0.4 - W.z, W.x - D.minX, D.maxX - W.x)
-    y = Math.max(y, poiBase() + D.y + 0.01 - 0.12 * clamp(1 - e / 0.4, 0, 1))
-  }
-  return y
-}
-
 function interp() {
   const a = stepper.alpha, p = stepper.prev, c = stepper.cur
   placeRun(p.s + (c.s - p.s) * a, p.d + (c.d - p.d) * a, p.th + (c.th - p.th) * a)
@@ -186,21 +171,7 @@ function buildGlide(x: number, z: number, hx: number, hz: number, v0: number) {
   const n = glideLine(x, z, hx, hz, GS, G.x, G.z)
   G.n = n
   G.len = (n - 1) * GS
-  // speeds: the bends' limit, settling from v0 to the cruise, then rest at the end
-  const vc = clamp(v0, 6, 9)
-  for (let i = 0; i < n; i++) {
-    const a = Math.max(0, i - 4), b = Math.min(n - 1, i + 4)
-    const h1 = Math.atan2(G.z[i] - G.z[a], G.x[i] - G.x[a]), h2 = Math.atan2(G.z[b] - G.z[i], G.x[b] - G.x[i])
-    let dh = Math.abs(h2 - h1)
-    if (dh > Math.PI) dh = 2 * Math.PI - dh
-    const k = i > a && b > i ? dh / (((b - a) * GS) / 2) : 0
-    const settle = vc + (v0 - vc) * Math.max(0, 1 - (i * GS) / 15)
-    G.v[i] = Math.min(settle, Math.sqrt(4.5 / Math.max(k, 1e-3)))
-  }
-  G.v[n - 1] = 0
-  for (let i = n - 2; i >= 0; i--) G.v[i] = Math.min(G.v[i], Math.sqrt(G.v[i + 1] ** 2 + 2 * 2.2 * GS))
-  G.v[0] = Math.min(G.v[0], Math.max(v0, 0.5))
-  for (let i = 1; i < n; i++) G.v[i] = Math.min(G.v[i], Math.sqrt(G.v[i - 1] ** 2 + 2 * 0.6 * GS))
+  glideSpeeds(G.x, G.z, n, GS, v0, G.v)
   G.at = 0
   G.t = 0
   G.y = drawn.y
@@ -215,7 +186,7 @@ function placeGlide(at: number, dt: number) {
   const hx = G.x[b] - G.x[a], hz = G.z[b] - G.z[a]
   drawn.x = x
   drawn.z = z
-  G.y = dt > 0 ? damp(G.y, snowY(x, z), 14, dt) : snowY(x, z)
+  G.y = dt > 0 ? damp(G.y, glideY(x, z), 14, dt) : glideY(x, z)
   drawn.y = G.y
   if (hx * hx + hz * hz > 1e-6) drawn.yaw = Math.atan2(-hx, -hz)
   drawn.pitch = damp(drawn.pitch, 0, 6, dt)
