@@ -1,12 +1,13 @@
 /**
  * The camps' fishing holes (fishing.md §4; build-lake P1): the camp plan draws the holes where layout.ts always put them
- * (its random order kept, the tip-ups' turns included), and every station stands clear of the shanties, the fire and
- * its neighbours, on the ice, with its lantern on the side away from its shanty.
+ * (its random order kept, the tip-ups' turns included), and every station stands clear of the shanties, the fire, its
+ * neighbours and the camp's sled, on the ice, with its lantern on the side away from its shanty.
  */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { groundHeight } from '../../src/world/shape.ts'
-import { BUCKET, camps, campStations, shantyGap } from '../../src/world/sectors/lake/camps.ts'
+import { BUCKET, camps, campStations, shantyGap, sledGap } from '../../src/world/sectors/lake/camps.ts'
+import { CAPSULE_R } from '../../src/activity/standSpot.ts'
 import { clusters, fishingHoles } from '../../src/features/lake/holes.ts'
 import { HOLE_RE } from '../../src/features/lake/lakePile.ts'
 
@@ -55,6 +56,8 @@ test('every station is clear of the shanties, the fire and its neighbours, on th
         assert.ok(shantyGap(sh, st.stand[0], st.stand[1]) > 0.5, `${st.id}: no room to stand up`)
       }
       assert.ok(Math.hypot(st.stand[0] - c.fire.x, st.stand[1] - c.fire.z) > 0.86, `${st.id}: stands in the fire`)
+      // the sled has no collider for findStandSpot to see, so its footprint is kept clear here
+      if (c.sled) assert.ok(sledGap(c.sled, st.stand[0], st.stand[1]) > CAPSULE_R, `${st.id}: stands up in the sled`)
       for (const o of mine) {
         if (o === st) continue
         assert.ok(Math.hypot(st.seat[0] - o.seat[0], st.seat[1] - o.seat[1]) > 1, `${st.id}: seat on ${o.id}'s`)
@@ -70,6 +73,17 @@ test('every station is clear of the shanties, the fire and its neighbours, on th
       assert.ok(up(st.seat) <= 0.2, `${st.id}: the bucket is buried in the bank`)
     })
   }
+})
+
+test("long-4 stands up beside its seat: behind it is the Long Lake camp's sled", () => {
+  const c = camps()[0]
+  const st = campStations().find((s) => s.id === 'long-4')!
+  const l = Math.hypot(st.x - c.fire.x, st.z - c.fire.z)
+  const u = [(st.x - c.fire.x) / l, (st.z - c.fire.z) / l]
+  const w = [-u[1], u[0]]
+  // behind the seat (seat + 0.9u) is the sled's cargo roll; long-4 stands at seat + 0.9w instead
+  assert.equal(sledGap(c.sled!, st.seat[0] + 0.9 * u[0], st.seat[1] + 0.9 * u[1]), 0)
+  assert.ok(Math.hypot(st.stand[0] - st.seat[0] - 0.9 * w[0], st.stand[1] - st.seat[1] - 0.9 * w[1]) < 1e-9, 'long-4 stands elsewhere')
 })
 
 test('the feature fishes 11 holes: the POI corner first, then the camps, the tarn at double golden odds', () => {

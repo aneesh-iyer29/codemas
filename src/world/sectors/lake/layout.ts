@@ -13,6 +13,7 @@ import { along, at, cluster, DEG, groundMin, polarOf, scatter, type Spot, type V
 import { FISH_WINDOW, ICE_CUT, iceY, lakeUV, lakeYaw, OPEN_WATER, RINK } from './ice'
 import { C, SHANTY_CHIMNEY } from './props'
 import { BUCKET, camps, campStations, SEAT_KEEP, SHANTY_HALF } from './camps'
+import { featureOn } from '../../../features/flags'
 
 export type Mark = { x: number; y: number; z: number; ry: number }
 /** Marks pressed into the snow: a trampled side trail, a cross-country ski track, or a line of fox prints. */
@@ -143,7 +144,12 @@ function slabBoxesR(out: Shape[], x: number, y: number, z: number, sx: number, s
   }
 }
 
-export function buildLayout(): Layout {
+/**
+ * The sector's layout. `fishing` is whether the lake feature is on (production keeps it off until it ships): only then
+ * do the camps' holes get fishing stations, their buckets solid and their seats kept clear. Off, the camps are as
+ * they always were, a tip-up beside each hole.
+ */
+export function buildLayout(fishing = featureOn('lake')): Layout {
   const items: Record<string, Item[]> = {}
   const add = (name: string, it: Item) => (items[name] ??= []).push(it)
   const colliders: Shape[] = []
@@ -371,8 +377,8 @@ export function buildLayout(): Layout {
   }
   /**
    * A fishing camp (camps.ts draws where everything stands, in this function's old order): the fire, the shanties
-   * round it, a hole beside each with its fishing station where the tip-up stood (the bucket solid, the seat kept
-   * clear), and the sled.
+   * round it, a hole beside each, and the sled. With fishing on, each hole has its fishing station where the tip-up
+   * stood (the bucket solid, the seat kept clear); with it off, the tip-up.
    */
   const camp = (index: number) => {
     const P = camps()[index]
@@ -388,9 +394,10 @@ export function buildLayout(): Layout {
       smoke.push([sx, y + SHANTY_CHIMNEY[1], sz])
       const h = P.holes[k]
       add('holes', { x: h.x, y, z: h.z, ry: h.ry })
+      if (!fishing) add('tipups', { x: h.x + 0.6, y, z: h.z + 0.3, ry: h.tipRy })
     })
     for (const st of campStations()) {
-      if (st.camp !== P.id) continue
+      if (!fishing || st.camp !== P.id) continue
       add('fish-stations', { x: st.x, y, z: st.z, ry: st.ry })
       cyl(st.seat[0], y, st.seat[1], BUCKET.r, BUCKET.hh)
       keep.push({ x: st.seat[0], z: st.seat[1], r: SEAT_KEEP })

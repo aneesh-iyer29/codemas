@@ -3,24 +3,29 @@
  *
  * `camps()`: the fire, the shanties round it, a hole beside each shanty and the sled, drawn from `rng(seed · 31 + 7)`
  * in the order layout.ts has always drawn them: the fire's turn; for each shanty its angle, its turn, its hole's two
- * offsets, the hole's turn and the tip-up's turn; then the sled's turn. Every camp hole is a fishing hole now, so the
- * tip-ups aren't placed, but their turns are still drawn and nothing after them moves.
+ * offsets, the hole's turn and the tip-up's turn; then the sled's turn. Each hole keeps its tip-up's turn: with
+ * fishing on, every camp hole is a fishing station and the tip-ups aren't placed; with it off (production until the
+ * feature ships), layout.ts puts them back where they always stood, at the hole + (0.6, 0.3).
  *
  * `campStations()`: each hole's station by the station rule. u runs from the fire through the hole (the seat is
  * 1.25 m on, away from the fire) and w is u turned a quarter left: rest = hole + 0.75u − 0.4w, butt = rest + 0.6u −
- * 0.15w, tip 1.05 m over hole + 0.1u, lantern = hole − 0.9u + 0.9w, stand = seat + 0.9u. A camp hole stands on its
+ * 0.15w, tip 1.05 m over hole + 0.1u, lantern = hole − 0.9u + 0.9w, stand = seat + 0.9u (or seat ± 0.9w, if a shanty,
+ * the fire, another bucket or the camp's sled is in the way). A camp hole stands on its
  * shanty's +X side, so +w is always the side away from the shanty: the lantern goes there, and one station prop
  * (props.ts `makeFishStation`, +Z along u) serves every hole. There are no hiding spots at the camps.
  *
- * Pure and light (the biomes, shape.ts and coords.ts), so the fishing feature can find the holes without loading
- * the sector.
+ * Pure and light (the biomes, shape.ts, coords.ts and the player's size), so the fishing feature can find the holes
+ * without loading the sector.
  */
 import { CAMPS, type Lake, lakeById, lakeDist } from '../biomes/lake'
 import { rng } from '../../shape'
+import { CAPSULE_R } from '../../../activity/standSpot'
 import { iceY, lakeUV } from './coords'
 
 export type CampId = 'long' | 'tarn'
 type XZR = { x: number; z: number; ry: number }
+/** A camp hole, with the turn of the tip-up that stands beside it while fishing is off. */
+export type CampHole = XZR & { tipRy: number }
 export type Camp = {
   id: CampId
   lake: Lake
@@ -32,7 +37,7 @@ export type Camp = {
   fire: XZR
   shanties: XZR[]
   /** one beside each shanty, in shanty order (hole k + 1 is `long-${k + 1}`) */
-  holes: XZR[]
+  holes: CampHole[]
   sled: XZR | null
 }
 
@@ -49,7 +54,7 @@ function plan(index: number): Camp {
   const Rc = rng(seed * 31 + 7)
   const fire = { x: cx, z: cz, ry: Rc() * 6 }
   const shanties: XZR[] = []
-  const holes: XZR[] = []
+  const holes: CampHole[] = []
   for (let k = 0; k < c.n; k++) {
     const a = (k / c.n) * Math.PI * 2 + Rc() * 0.35 + seed
     const x = cx + Math.cos(a) * c.radius
@@ -59,8 +64,8 @@ function plan(index: number): Camp {
     const lx = 1.9 + Rc() * 0.6
     const lz = 0.8 - Rc() * 1.6
     const [hx, hz] = rot(x, z, lx, lz, ry)
-    holes.push({ x: hx, z: hz, ry: Rc() * 6 })
-    Rc() // the tip-up's turn
+    // the hole's turn, then the tip-up's (in that order)
+    holes.push({ x: hx, z: hz, ry: Rc() * 6, tipRy: Rc() * 6 })
   }
   let sled: XZR | null = null
   for (let k = 0; k < 6; k++) {
@@ -114,6 +119,20 @@ export function shantyGap(s: XZR, x: number, z: number): number {
   return Math.hypot(ox, oz)
 }
 
+/** The camp sled's footprint in its own frame: props.ts `makeSled(false)` with its cargo and the pull handle. */
+export const SLED_BOX = { x0: -0.36, x1: 0.39, z0: -0.8, z1: 1.8 }
+/**
+ * Distance from (x, z) to a sled's footprint (0 inside). The sled has no collider, so the stand-spot probe can't see
+ * it: a station keeps its stand spot clear by this instead.
+ */
+export function sledGap(s: XZR, x: number, z: number): number {
+  const dx = x - s.x, dz = z - s.z
+  const c = Math.cos(s.ry), sn = Math.sin(s.ry)
+  const lx = dx * c - dz * sn, lz = dx * sn + dz * c
+  const ox = Math.max(0, SLED_BOX.x0 - lx, lx - SLED_BOX.x1), oz = Math.max(0, SLED_BOX.z0 - lz, lz - SLED_BOX.z1)
+  return Math.hypot(ox, oz)
+}
+
 let stationCache: CampStation[] | null = null
 /** Every camp hole's station, Long Lake camp first (long-1..5, tarn-1..3), computed once. */
 export function campStations(): CampStation[] {
@@ -131,11 +150,12 @@ export function campStations(): CampStation[] {
       const at = (a: number, b: number, from: readonly number[] = [h.x, h.z]): [number, number] => [from[0] + a * u[0] + b * w[0], from[1] + a * u[1] + b * w[1]]
       const seat = seats[k]
       const rest = at(0.75, -0.4)
-      // stand up behind the seat; if a shanty, the fire or another bucket is in the way, to one side of it
+      // stand up behind the seat; if a shanty, the fire, another bucket or the sled is in the way, to one side of it
       const free = (p: [number, number]) =>
         camp.shanties.every((s) => shantyGap(s, p[0], p[1]) > 0.5) &&
         Math.hypot(p[0] - camp.fire.x, p[1] - camp.fire.z) > 0.36 + 0.5 &&
-        seats.every((q, j) => j === k || Math.hypot(p[0] - q[0], p[1] - q[1]) > BUCKET.r + 0.5)
+        seats.every((q, j) => j === k || Math.hypot(p[0] - q[0], p[1] - q[1]) > BUCKET.r + 0.5) &&
+        (!camp.sled || sledGap(camp.sled, p[0], p[1]) > CAPSULE_R)
       const stand = [at(0.9, 0, seat), at(0, 0.9, seat), at(0, -0.9, seat)].find(free) ?? at(0.9, 0, seat)
       out.push({
         id: `${camp.id}-${k + 1}`,
