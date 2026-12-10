@@ -68,19 +68,43 @@ painted on canvases at startup (`src/world/textures.ts`), and all sound is synth
 
 ## Backend (Supabase)
 
-1. Create a Supabase project. In the SQL editor run `supabase/migrations/0001_init.sql`, then `supabase/seed.sql`.
-2. Authentication → Providers → Google: turn on, paste a Google OAuth client id and secret
+One Supabase project runs both editions: the real event (codemas.aneeshiyer.com) and the beta's rehearsal
+(beta.codemas.aneeshiyer.com), which plays the calendar 8 days early. They share accounts and nothing else:
+
+|                                             | Real event              | Beta               |
+| ------------------------------------------- | ----------------------- | ------------------ |
+| Puzzles, answers, progress, the leaderboard | schema `live`           | schema `public`    |
+| Printable PDFs                              | bucket `live-questions` | bucket `questions` |
+| Realtime channel                            | `live:world`            | `world`            |
+
+A build picks its edition from the schedule (`EDITION` in `src/lib/config.ts`): with `VITE_SCHEDULE_SHIFT_DAYS` set
+(the beta's `-8`) it plays `public`, without it `live`. Real puzzles go in `live` only. The beta's puzzles open to every
+tester 8 days early, so `public.questions` and `public.answers` refuse changes unless you unlock them on purpose (see
+the top of `supabase/migrations/0003_live_edition.sql`), and `live.questions.release_at` can never be set earlier than
+its day's real noon.
+
+Setting up a project:
+
+1. Create a Supabase project. Apply `supabase/migrations/` in order (`supabase db push`, or each file in the SQL
+   editor), then `supabase/seed.sql` (the beta's placeholder puzzles and the banned usernames).
+2. Project Settings → Data API → Exposed schemas: add `live`. Only once the migrations are in: while a schema it is
+   told to expose is missing, the API serves no schema at all.
+3. Authentication → Providers → Google: turn on, paste a Google OAuth client id and secret
    (Google Cloud console → Credentials → OAuth client, type "Web application", authorized redirect URI
    `https://<project>.supabase.co/auth/v1/callback`).
-3. Authentication → URL configuration: site URL `https://codemas.aneeshiyer.com`; also allow `http://localhost:5199`.
-4. Copy the project URL and anon key into `.env.local` (see `.env.example`) and into Vercel's environment variables.
+4. Authentication → URL configuration: site URL `https://codemas.aneeshiyer.com`; also allow
+   `https://beta.codemas.aneeshiyer.com`, `http://localhost:5199` and `http://127.0.0.1:5199`.
+5. Copy the project URL and anon key into `.env.local` (see `.env.example`) and into both Vercel projects.
 
-A rehearsal site can run the whole calendar early: set `VITE_SCHEDULE_SHIFT_DAYS` (the beta uses `-8`) on that site's
-Vercel project only, and move its test database's `questions.release_at` by the same number of days. The client's
-countdowns follow the variable; every server gate follows `release_at`, so the two must agree. Never set it on the
-public site or copy a shifted `release_at` into the production project. Point the test project's site URL
-(Authentication → URL configuration) at the rehearsal site too: an expired or reused Google sign-in comes back to the
-site URL, not the page it started from, and only a Supabase-mode site can say what went wrong.
+The rehearsal runs the whole calendar early: the beta's Vercel project sets `VITE_SCHEDULE_SHIFT_DAYS` (`-8`), and the
+beta's puzzles have `release_at` moved by the same number of days. The client's countdowns follow the variable; every
+server gate follows `release_at`, so the two must agree. Never set it on the public site. While the public site is
+still the demo, the site URL (Authentication → URL configuration) points at the beta: an expired or reused Google
+sign-in comes back to the site URL, not the page it started from, and only a Supabase-mode site can say what went
+wrong. At go-live it points at the public site.
+
+`supabase/tests/editions.sql` checks that the editions stay apart and alike (each live RPC is its public twin, the
+grants, the calendar and the beta lock). Run it with `psql` against a local stack that has every migration.
 
 ### How a day plays
 
@@ -94,7 +118,8 @@ site URL, not the page it started from, and only a Supabase-mode site can say wh
 
 ### Writing a day's puzzle
 
-In the Table editor:
+In the Table editor, schema **`live`** (the schema menu above the table list; `public` holds the beta's practice
+puzzles, and refuses changes):
 
 - `questions`
   - `title`, and `clue`: what the present says. Point players at the hiding place.
@@ -104,10 +129,10 @@ In the Table editor:
     unrotated); Day 12 uses `{"poi": "tree", "x": 0, "y": 0, "z": 2.6, "top": true}` for the star platform.
   - `prompt`: the question text shown in the pop-up. Days 1–11 should each work on their own, with no answer
     from another day needed; Day 12 is where the other eleven come together.
-  - `pdf_path` (optional): upload the printable version to the private `questions` storage bucket
-    (Storage → questions), then put its file name here, e.g. `day-01.pdf`. Without one, the pop-up offers
+  - `pdf_path` (optional): upload the printable version to the private `live-questions` storage bucket
+    (Storage → live-questions), then put its file name here, e.g. `day-01.pdf`. Without one, the pop-up offers
     a clean print view of `prompt` instead (which can also be saved as a PDF).
-  - `release_at` is already noon ET.
+  - `release_at` is already noon ET. It can move later, never earlier.
 - `answers`: the answer. Matching ignores case, spaces and punctuation.
 
 Answers never reach the browser: `submit_answer()` checks them in the database, with a limit of 10 guesses
@@ -156,10 +181,11 @@ Checked as you type with the `obscenity` library, and enforced in the database b
 
 ## Other players
 
-Players see each other over a private Supabase Realtime channel (`world`), at most 5 position updates a second
-while moving and a heartbeat every 2 s, slowed down to keep the whole project under `PRESENCE_BUDGET`.
-`SHOW_OTHER_PLAYERS` in `src/lib/config.ts` switches it off for everyone (the code stays). Flip it only together with
-the copy described at `SHOW_OTHER_PLAYERS`, and check it with two accounts in two browsers.
+Players see each other over a private Supabase Realtime channel, one per edition (`world` in the beta, `live:world`
+in the real event), at most 5 position updates a second while moving and a heartbeat every 2 s, slowed down to keep
+each edition under its share of the project's `PRESENCE_BUDGET`. `SHOW_OTHER_PLAYERS` in `src/lib/config.ts` switches
+it off for everyone (the code stays). Flip it only together with the copy described at `SHOW_OTHER_PLAYERS`, and check
+it with two accounts in two browsers.
 
 ## Deploy
 
