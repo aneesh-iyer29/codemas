@@ -1,13 +1,28 @@
 /**
- * The train feature's World (entry.ts; FEATURES.md §2.14): the boarding prompt on every platform. Mounted near any
- * platform, so with the chunk missing (a failed load) no prompt appears and the halts still stand (train.md §3.9).
- * With the rail switched off there are no trains, so no prompts are registered at all (build-central.md change 4).
+ * The train feature's World (entry.ts; FEATURES.md §2.14): the boarding prompt on every platform, and Codemas Central's
+ * departure board. Mounted near any platform, so with the chunk missing (a failed load) no prompt appears, the halts
+ * still stand and Central's board panel stays blank (train.md §3.9). With the rail switched off there are no trains,
+ * so no prompts are registered and no board is drawn (build-central.md change 4).
  */
 import { useEffect } from 'react'
-import { featureOn } from '../../activity'
+import { featureOn, NearLatch } from '../../activity'
+import { DepartureBoard } from './DepartureBoard'
+import { BOARD, station } from './central/frame'
 import { registerPlatformPrompts } from './platforms'
 
+/** The board mounts within 70 m of it (it redraws only within 60 m). */
+const BOARD_NEAR = (() => {
+  const p = station(BOARD.u, 0, BOARD.v, [0, 0, 0])
+  return [{ x: p[0], z: p[2] }]
+})()
+
 export default function TrainFeatureWorld() {
-  useEffect(() => (featureOn('rail') ? registerPlatformPrompts() : undefined), [])
-  return null
+  const rail = featureOn('rail')
+  useEffect(() => (rail ? registerPlatformPrompts() : undefined), [rail])
+  if (!rail) return null
+  return (
+    <NearLatch name="train-board" anchors={BOARD_NEAR} r={70}>
+      <DepartureBoard />
+    </NearLatch>
+  )
 }
