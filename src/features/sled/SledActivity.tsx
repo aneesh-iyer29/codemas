@@ -8,7 +8,9 @@
  *   0.25 / 0.35 / 0.35 s with "Back to the top") → ready …; riding past s 498 → finishing (2 s, "You made it down",
  *   the colour floods) → gliding (round the granary, in at the side gate, to the porch) → walking on the porch.
  * - Esc: the first raises the activity's own paused sheet (Enter or [Resume] keeps sledding after a 0.8 s frozen beat),
- *   the next leaves; during the finish and the glide it skips to the porch. The × always ends at once.
+ *   the next leaves; during the finish and the glide it skips to the porch. The × always ends at once. The window
+ *   losing focus at the top or mid-run raises the same sheet.
+ * - Enter and Space press a focused sled button (SledHud.tsx); Enter is "yes" to an offer only while none has focus.
  * - Leaving puts you on foot beside the red sled, or on the porch once you have reached the bottom.
  * - The camera follows behind the sled and shows the rider (`showSelf`), a chase rig (the brief's interface) in place
  *   of the design's seated first person.
@@ -28,11 +30,13 @@ import { groundHeight } from '../../world/shape'
 import { courseFx } from '../../world/sectors/mill/courseFx'
 import { courseUV, FINISH_S, frameAt, halfWidth, POI_X, POI_Z, RUN_LEN, safeLineD, SHOULDER, type RunFrame } from '../../world/sectors/mill/run'
 import { groundMeshH, runSurfaceY } from '../../world/sectors/mill/ground'
-import { GLIDE, PORCH, PORCH_DECK, SLED_STAND, poiToWorld, poiYaw, worldToPoi } from '../../world/sectors/mill/anchors'
+import { PORCH, PORCH_DECK, SLED_STAND, poiToWorld, poiYaw, worldToPoi } from '../../world/sectors/mill/anchors'
 import { autopilot, botInput, DT, makeBot, newHit, SledStepper, step, STEP_CRASH, STEP_FINISH, tuningFor, type Bot, type BotKind, type SledInput, type SledState, type StepResult, type Tuning } from './physics'
+import { glideLine } from './glide'
 import { burst, drawn, trail } from './live'
 import { DECK_TOP, SEAT_BACK } from './sledProp'
-import { changeDay, EMPTY_DAY, fmtTime, hudActions, hudView, loadDay, setHudView, today, type Assist, type Cause, type SledDay } from './state'
+import { changeDay, doorOpenSince, EMPTY_DAY, fmtTime, hudActions, hudView, loadDay, setHudView, today, type Assist, type Cause, type SledDay } from './state'
+import { arrivalToast, door } from './door'
 import type { SledParams } from './entry'
 import { SledHud } from './SledHud'
 import { SledScene } from './SledScene'
@@ -99,7 +103,10 @@ let gradeSat = -1
 let floodT = -1
 let finished = false
 let finishMs = 0
+/** The arrival toast's line, its short form for a new day's toast, and the day the run reached the bottom. */
 let arrivalBody = ''
+let arrivalDown = ''
+let arrivedOn = 0
 let toasted = false
 let lean = 0
 const startEye = new THREE.Vector3()
@@ -170,62 +177,13 @@ const GS = 0.25
 const GMAX = 2048
 const G = { n: 0, x: new Float32Array(GMAX), z: new Float32Array(GMAX), v: new Float32Array(GMAX), len: 0, at: 0, t: 0, y: 0 }
 
-/** A centripetal Catmull-Rom point between p1 and p2 (t 0..1). */
-function cr(p0: number[], p1: number[], p2: number[], p3: number[], t: number, out: number[]) {
-  const dd = (a: number[], b: number[]) => Math.sqrt(Math.hypot(b[0] - a[0], b[1] - a[1])) || 1e-4
-  const t1 = dd(p0, p1), t2 = t1 + dd(p1, p2), t3 = t2 + dd(p2, p3)
-  const tt = t1 + (t2 - t1) * t
-  for (let k = 0; k < 2; k++) {
-    const a1 = ((t1 - tt) * p0[k] + tt * p1[k]) / t1
-    const a2 = ((t2 - tt) * p1[k] + (tt - t1) * p2[k]) / (t2 - t1)
-    const a3 = ((t3 - tt) * p2[k] + (tt - t2) * p3[k]) / (t3 - t2)
-    const b1 = ((t2 - tt) * a1 + tt * a2) / t2
-    const b2 = ((t3 - tt) * a2 + (tt - t1) * a3) / (t3 - t1)
-    out[k] = ((t2 - tt) * b1 + (tt - t1) * b2) / (t2 - t1)
-  }
-}
-
 /**
  * The glide from the sled's place (x, z), heading (hx, hz) and speed v0: through the anchors' GLIDE points still ahead
  * of it to the porch. Its speed starts at v0, settles to 6–9 m/s, slows for the bends (4.5 m/s² sideways at most) and
  * comes to rest on the porch (2.2 m/s² at most).
  */
 function buildGlide(x: number, z: number, hx: number, hz: number, v0: number) {
-  const pts: number[][] = [[x - hx * 4, z - hz * 4], [x, z]]
-  let started = false
-  for (const [lx, lz] of GLIDE) {
-    poiToWorld(lx, lz, W)
-    if (!started && (W.x - x) * hx + (W.z - z) * hz < 6) continue
-    started = true
-    pts.push([W.x, W.z])
-  }
-  const last = pts[pts.length - 1], prev = pts[pts.length - 2]
-  pts.push([2 * last[0] - prev[0], 2 * last[1] - prev[1]])
-  // the dense curve, then equal steps of GS along it
-  const dense: number[] = []
-  const q = [0, 0]
-  for (let i = 1; i < pts.length - 2; i++) for (let k = 0; k < 24; k++) cr(pts[i - 1], pts[i], pts[i + 1], pts[i + 2], k / 24, q), dense.push(q[0], q[1])
-  dense.push(pts[pts.length - 2][0], pts[pts.length - 2][1])
-  let n = 0, carry = 0
-  G.x[0] = dense[0]
-  G.z[0] = dense[1]
-  n = 1
-  for (let i = 2; i < dense.length && n < GMAX; i += 2) {
-    let ax = dense[i - 2], az = dense[i - 1]
-    const bx = dense[i], bz = dense[i + 1]
-    let seg = Math.hypot(bx - ax, bz - az)
-    while (carry + seg >= GS && n < GMAX) {
-      const f = (GS - carry) / seg
-      ax += (bx - ax) * f
-      az += (bz - az) * f
-      seg -= GS - carry
-      carry = 0
-      G.x[n] = ax
-      G.z[n] = az
-      n++
-    }
-    carry += seg
-  }
+  const n = glideLine(x, z, hx, hz, GS, G.x, G.z)
   G.n = n
   G.len = (n - 1) * GS
   // speeds: the bends' limit, settling from v0 to the cruise, then rest at the end
@@ -291,6 +249,10 @@ function grade(dt: number) {
 // ---- the run ------------------------------------------------------------------------------------------------------
 const toast = (title: string, body?: string, tone?: 'gold' | 'green' | 'plain') => useGame.getState().toast({ title, body, tone })
 
+/**
+ * Changes today's record: `rec` now, the stored day later (changeDay runs `f` again under the kv queue). So `f` may
+ * only read values captured at the call, never module state that may have moved on by then.
+ */
 function record(f: (d: SledDay) => void) {
   f(rec)
   changeDay(f)
@@ -318,15 +280,17 @@ function toTop(ctx: ActivityCtx<SledParams>, s: number, d: number, holdMs = 0) {
   pushGrade(gradeFrozen !== null ? satFor(gradeFrozen) : satFor(s / FINISH_S), true)
   veilUntil = holdMs > 0 ? performance.now() + holdMs : 0
   hudPending = true
-  setHudView({ card: null, ready: false })
+  // a fresh top: the live region empties, so the next crash is announced even if the last one was too
+  setHudView({ card: null, ready: false, say: null })
   ctx.setHud({ hint: null })
 }
 
 function readyHud(ctx: ActivityCtx<SledParams>) {
   const card = pendingCard ?? (rec.intro ? null : 'intro')
   if (pendingCard) {
+    const lvl = pendingCard === 'guide' ? 2 : 1
     record((d) => {
-      d.offered = Math.max(d.offered, pendingCard === 'guide' ? 2 : 1)
+      d.offered = Math.max(d.offered, lvl)
     })
     pendingCard = null
   }
@@ -358,7 +322,7 @@ function pushOff(ctx: ActivityCtx<SledParams>) {
   lastSteerT = -9
   hudPending = false
   courseFx.ribbonDown = 1
-  setHudView({ card: null, ready: false })
+  setHudView({ card: null, ready: false, say: null })
   ctx.setHud({ hint: null })
   if (!rec.intro)
     record((d) => {
@@ -396,9 +360,10 @@ function crash(ctx: ActivityCtx<SledParams>) {
   trail.on = false
   const cause = hit.cause
   const furthest = stepper.cur.furthest
+  const easier = assist === 1
   record((d) => {
     d.crashes++
-    if (assist === 1) d.easierCrashes++
+    if (easier) d.easierCrashes++
     d.furthest = Math.max(d.furthest, furthest)
   })
   // the tip from the third crash today, once per cause; the offers at the fifth and the tenth (or the easier run's fourth)
@@ -450,6 +415,8 @@ function finish(ctx: ActivityCtx<SledParams>) {
   const best = rec.best
   arrivalBody =
     assist === 2 ? 'Down with a guide.' : assist === 1 ? `Down on the easier run in ${t}.` : best === null || finishMs <= best ? `Down in ${t}, your best today.` : `Down in ${t}. Your best today is ${fmtTime(best)}.`
+  arrivalDown = assist === 2 ? 'Down with a guide.' : assist === 1 ? `Down on the easier run in ${t}.` : `Down in ${t}.`
+  arrivedOn = today()
   const ms = finishMs, a = assist, furthest = st.furthest
   record((d) => {
     d.arrived = true
@@ -458,14 +425,34 @@ function finish(ctx: ActivityCtx<SledParams>) {
     if (a === 0) d.best = d.best === null ? ms : Math.min(d.best, ms)
     d.bestAny = d.bestAny === null ? ms : Math.min(d.bestAny, ms)
   })
-  setHudView({ caption: 'You made it down', ready: false, card: null, skip: true })
+  setHudView({ caption: 'You made it down', ready: false, card: null, skip: true, say: null })
   ctx.setHud({ hint: liveInput.touch ? null : { text: 'Skip', key: 'Esc' } })
 }
 
 function toastArrival() {
   if (toasted || !finished) return
   toasted = true
-  toast('The door is open', arrivalBody, 'green')
+  // the door as it is now: shut again if noon passed on the way down (the new day's record has no arrival)
+  const t = arrivalToast(door.force ?? doorOpenSince(arrivedOn), arrivalBody, arrivalDown)
+  toast(t.title, t.body, t.tone)
+}
+
+/** The run's paused sheet (Esc, or the window losing focus mid-run): the sled stops where it is until Enter. */
+function raiseSheet(body: string) {
+  sheet = true
+  ctxRef?.setHud({ paused: { title: 'Paused', body } })
+}
+
+/** The window lost focus (another app, a notification): at the top or mid-run that pauses, as Esc would (sled.md's states). */
+function onBlur() {
+  if (ctxRef && entered && !sheet && (phase === 'ready' || phase === 'riding')) raiseSheet('Press Enter to keep sledding, or Esc to leave the run.')
+}
+
+/** Is one of the sled's own HUD buttons focused (Enter and Space press it, not the ride's "yes")? */
+function sledButtonFocused(): boolean {
+  if (typeof document === 'undefined') return false
+  const el = document.activeElement
+  return el instanceof HTMLButtonElement && el.closest('.sled-card, .sled-chipcard, .sled-skip') !== null
 }
 
 function resumeBeat(ctx: ActivityCtx<SledParams>) {
@@ -530,6 +517,7 @@ const mod: ActivityModule<SledParams> = {
     hudActions.setAssist = (a) => setAssist(a)
     hudActions.skip = () => ctxRef?.end('escape')
     hudActions.leave = () => ctxRef?.end('button')
+    if (typeof window !== 'undefined') window.addEventListener('blur', onBlur)
     setHudView({ card: null, caption: null, say: null, skip: false, assist, unlocked: 0, ready: false })
     ctx.setHud({ chips: [{ id: 'time', text: '0:00.0' }, { id: 'try', text: 'Try 1' }], progress: 0 })
     const arrive = (holdMs: number) => {
@@ -594,7 +582,7 @@ const mod: ActivityModule<SledParams> = {
         }
         lean = damp(lean, keys.steer, 8, dt)
         const card = hudView().card
-        if (card && card !== 'intro' && i.confirmPressed) hudActions.choose(card, true)
+        if (card && card !== 'intro' && i.confirmPressed && !sledButtonFocused()) hudActions.choose(card, true)
         if (bot) {
           botWait += dt
           if (botWait > 0.8) pushOff(ctx)
@@ -754,6 +742,13 @@ const mod: ActivityModule<SledParams> = {
 
   presence(out: ActPresence) {
     out.k = 'sled'
+    if (!entered) {
+      // the entry fade: still on foot by the gate, so no s (others' views draw no sled under them until there is one)
+      out.ph = 0
+      out.s = undefined
+      out.n = undefined
+      return
+    }
     out.ph = phase === 'riding' ? 1 : phase === 'crashed' ? 2 : phase === 'finishing' || phase === 'gliding' ? 3 : 0
     out.s = Math.round((phase === 'finishing' || phase === 'gliding' ? RUN_LEN + G.at : stepper.cur.s) * 10) / 10
     presN[0] = Math.round(clamp(lean, -1, 1) * 10) / 10
@@ -763,8 +758,7 @@ const mod: ActivityModule<SledParams> = {
   requestExit() {
     // before the hill, during the finish and the glide (a skip to the porch), and on the sheet's second Esc: leave
     if (!entered || phase === 'finishing' || phase === 'gliding' || sheet) return true
-    sheet = true
-    ctxRef?.setHud({ paused: { title: 'Paused', body: 'Press Enter to keep sledding, or Esc again to leave the run.' } })
+    raiseSheet('Press Enter to keep sledding, or Esc again to leave the run.')
     return false
   },
 
@@ -788,13 +782,18 @@ const mod: ActivityModule<SledParams> = {
       if (ctx) {
         // a white veil over the jump: back beside the red sled, or on to the porch (the glide's own end needs none)
         if (!entered) void ctx.transition({ out: 80, hold: 0, in: 300, color: WHITE }).catch(() => {})
-        else if (reason === 'button' || reason === 'escape') void ctx.transition({ out: finished ? 200 : 300, hold: 100, in: 400, color: WHITE }).catch(() => {})
+        else if (reason === 'button' || reason === 'escape') {
+          void ctx.transition({ out: finished ? 200 : 300, hold: 100, in: 400, color: WHITE }).catch(() => {})
+          // the door opens behind this veil: its leaves wait for it to lift (the glide's own end swings them at once)
+          if (finished) door.veilUntil = performance.now() + 1000
+        }
         ctx.setHud({ hint: null, paused: null })
       }
       toastArrival()
     } catch {
       /* exit never throws */
     }
+    if (typeof window !== 'undefined') window.removeEventListener('blur', onBlur)
     popEnv('sled', 1.5)
     courseFx.ribbonDown = 0
     drawn.on = false

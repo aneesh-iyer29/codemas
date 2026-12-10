@@ -94,7 +94,9 @@ function boot() {
   offs.push(
     registerPresenceView('sled', {
       pose(r, out) {
-        const n = r.state.act?.n
+        // no s yet: the ride's entry fade, still on foot by the gate
+        if (typeof r.state.act?.s !== 'number') return
+        const n = r.state.act.n
         out.pose = 'sled'
         out.lean = n && Number.isFinite(n[0]) ? clamp(n[0], -1, 1) : 0
         out.crouch = 0
