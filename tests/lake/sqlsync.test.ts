@@ -74,24 +74,36 @@ test('the live half is the beta half with the edition swapped', () => {
 
 test("0008's review: p_avoid can't steer a replacement, renames race no catch, case-only renames follow, saves are throttled", () => {
   for (const half of [beta, live]) {
-    // the replace rule's query reads the whole pile: p_avoid only keeps free slots free
+    // the replace rule's query reads the whole pile: p_avoid only keeps free slots free. It locks the gift that goes
+    // as it reads it, so the answer names it as a follow left it
     const at = half.indexOf('select g.* into v_old')
-    const replace = half.slice(at, half.indexOf('limit 1;', at))
-    assert.ok(at > 0 && replace.includes('order by u.n desc') && !replace.includes('p_avoid'), 'the replace query reads the whole pile')
+    const end = half.indexOf('for update of g;', at)
+    const replace = half.slice(at, end)
+    assert.ok(at > 0 && end > at && replace.includes('order by u.n desc') && !replace.includes('p_avoid'), 'the replace query reads the whole pile')
+    assert.ok(/limit 1\s+$/.test(replace), 'and locks the one gift it picks')
     // a profile save under way when a catch reads the profile finishes first (a coat-only save takes a no-key lock,
     // which key share wouldn't wait for)
     assert.ok(half.includes('from public.profiles where id = v_uid for share;'))
     assert.ok(half.includes('when (old.username::text is distinct from new.username::text or'))
     assert.ok(half.includes("lake_stats.followed_at < now() - interval '10 seconds';"))
     assert.ok(/exception when others then\n[^\n]*\n\s+raise warning 'lake_follow_profile/.test(half), 'the follow never raises')
+    // nothing out of date, nothing written: the follow looks for a stale gift before it takes the throttle
+    const follow = half.slice(half.indexOf('.lake_follow_profile() returns trigger'), half.indexOf('end $$;', half.indexOf('.lake_follow_profile() returns trigger')))
+    const stale = follow.indexOf('if not exists (select 1 from lake_gifts')
+    assert.ok(stale > 0 && stale < follow.indexOf('insert into lake_stats'), 'the follow checks for a stale gift first')
   }
 })
 
 test("lake_follow_me: signed-in players only, one refusal, the follow's 10 s throttle, which the client's call waits out", () => {
   for (const [half, schema] of [[beta, 'public'], [live, 'live']] as const) {
-    const at = half.indexOf(`create function ${schema}.lake_follow_me() returns void`)
+    const at = half.indexOf(`create function ${schema}.lake_follow_me() returns int`)
     assert.ok(at > 0, `${schema}.lake_follow_me`)
     const body = half.slice(at, half.indexOf('end $$;', at))
+    // a stale gift first, then the throttle: shut, it answers the milliseconds until it opens; otherwise 0
+    const stale = body.indexOf('if not exists (select 1 from lake_gifts')
+    assert.ok(stale > 0 && stale < body.indexOf('insert into lake_stats'))
+    assert.ok(body.includes("ceil(extract(epoch from followed_at + interval '10 seconds' - now()) * 1000))::int into v_wait"))
+    assert.ok(body.includes('return v_wait;') && /return 0;\s*$/.test(body))
     assert.ok(body.includes(`security definer set search_path = ${schema}, pg_temp`))
     assert.ok(body.includes('from public.profiles where id = v_uid for share;'))
     assert.ok(body.includes("lake_stats.followed_at < now() - interval '10 seconds';"))

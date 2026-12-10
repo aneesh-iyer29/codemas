@@ -27,7 +27,8 @@
 -- lake_follow_me() catches up a profile follow that the throttle skipped (below): the caller's gifts take their
 -- profile's name and ribbon, at most once every 10 s as with the follow, and only gifts out of date are written. The
 -- client calls it about 11 s after the player's own name or coat changes, and once when the pile first loads for a
--- signed-in player (supabaseLake.ts). Its one refusal is NOT_SIGNED_IN.
+-- signed-in player (supabaseLake.ts). It answers 0, or while the throttle is shut the milliseconds until it opens,
+-- for the client's one retry. Its one refusal is NOT_SIGNED_IN.
 --
 -- Realtime: the pile's changes reach players through postgres_changes on the private channel kernel.topic('lake'):
 -- 'lake' in the beta, 'live:lake' in the real event. Players with a profile may join it. Signed-out visitors read
@@ -123,12 +124,13 @@ begin
   if v_slot is null then
     -- none (full, or every free slot avoided): the oldest gift of whoever has the most, on the whole pile, so that no
     -- p_avoid can pick which gift goes (ties: whose oldest gift is oldest, then the lower id; ties between gifts: the
-    -- lower slot)
+    -- lower slot). Locked as it's read, so a follow renaming it meanwhile is waited for, and the answer has its new name
     select g.* into v_old
       from lake_gifts g
       join (select user_id, count(*) as n, min(caught_at) as oldest from lake_gifts group by user_id) u using (user_id)
      order by u.n desc, u.oldest, g.user_id, g.caught_at, g.slot
-     limit 1;
+     limit 1
+       for update of g;
     v_slot := v_old.slot;
   end if;
   if v_slot is null then raise exception 'BAD_CATCH'; end if;
@@ -163,19 +165,25 @@ grant execute on function public.catch_gift(int, int, text, smallint[]) to authe
 -- case-only rename counts: usernames compare as text), so an avatar's hat sends no changes to anyone. Each rewritten
 -- gift is a change every listener hears, so a player's gifts are rewritten at most once every 10 s
 -- (lake_stats.followed_at): a profile saved again sooner is kept but not followed. lake_follow_me, which the client
--- calls about 11 s later, or the player's next catch brings their gifts up to date. The follow never raises: no
--- profile save fails because of the lake.
+-- calls about 11 s later, or the player's next catch brings their gifts up to date. A save that leaves every gift as
+-- it is (a coat in another case, a player with no gifts) writes nothing and leaves the 10 s free. The follow never
+-- raises: no profile save fails because of the lake.
 create function public.lake_follow_profile() returns trigger
 language plpgsql security definer set search_path = public, pg_temp as $$
 declare
   v_coat text;
 begin
-  -- at most one rewrite every 10 s (a player without a lake_stats row gets one): a save sooner is skipped
+  v_coat := case when new.avatar ->> 'coat' ~ '^#[0-9a-fA-F]{6}$' then lower(new.avatar ->> 'coat') else '#c8324a' end;
+  -- nothing out of date (a coat in another case, a player with no gifts): nothing written, and the 10 s stay free
+  if not exists (select 1 from lake_gifts
+                  where user_id = new.id and (username is distinct from new.username::text or coat is distinct from v_coat)) then
+    return new;
+  end if;
+  -- at most one rewrite every 10 s: a save sooner is skipped
   insert into lake_stats (user_id, followed_at) values (new.id, now())
   on conflict (user_id) do update set followed_at = now()
    where lake_stats.followed_at is null or lake_stats.followed_at < now() - interval '10 seconds';
   if not found then return new; end if;
-  v_coat := case when new.avatar ->> 'coat' ~ '^#[0-9a-fA-F]{6}$' then lower(new.avatar ->> 'coat') else '#c8324a' end;
   update lake_gifts set username = new.username, coat = v_coat
    where user_id = new.id and (username is distinct from new.username::text or coat is distinct from v_coat);
   return new;
@@ -190,35 +198,43 @@ create trigger profiles_lake_follow after update of username, avatar on public.p
   when (old.username::text is distinct from new.username::text or old.avatar ->> 'coat' is distinct from new.avatar ->> 'coat')
   execute function public.lake_follow_profile();
 
-create function public.lake_follow_me() returns void
+create function public.lake_follow_me() returns int
 language plpgsql security definer set search_path = public, pg_temp as $$
 declare
   v_uid  uuid := auth.uid();
   v_prof public.profiles;
   v_coat text;
+  v_wait int;
 begin
   if v_uid is null then raise exception 'NOT_SIGNED_IN'; end if;
   begin
-    -- for share, as in catch_gift: a profile save under way finishes first and is what's read here
+    -- the order catch_gift and the follow take: the profile, the caller's stats row, then their gifts. The profile
+    -- for share, as in catch_gift: a save under way finishes first and is what's read here
     select * into v_prof from public.profiles where id = v_uid for share;
-    if not found then return; end if;
+    if not found then return 0; end if;
     v_coat := case when v_prof.avatar ->> 'coat' ~ '^#[0-9a-fA-F]{6}$' then lower(v_prof.avatar ->> 'coat') else '#c8324a' end;
     -- nothing out of date: nothing written, and the throttle's 10 s stay free for the player's next save
     if not exists (select 1 from lake_gifts
                     where user_id = v_uid and (username is distinct from v_prof.username::text or coat is distinct from v_coat)) then
-      return;
+      return 0;
     end if;
-    -- the follow's throttle, shared with it: at most one rewrite of a player's gifts every 10 s
+    -- the follow's throttle, shared with it: at most one rewrite of a player's gifts every 10 s. While it's shut, the
+    -- answer is the milliseconds until it opens, for the client's one retry
     insert into lake_stats (user_id, followed_at) values (v_uid, now())
     on conflict (user_id) do update set followed_at = now()
      where lake_stats.followed_at is null or lake_stats.followed_at < now() - interval '10 seconds';
-    if not found then return; end if;
+    if not found then
+      select greatest(1, ceil(extract(epoch from followed_at + interval '10 seconds' - now()) * 1000))::int into v_wait
+        from lake_stats where user_id = v_uid;
+      return v_wait;
+    end if;
     update lake_gifts set username = v_prof.username, coat = v_coat
      where user_id = v_uid and (username is distinct from v_prof.username::text or coat is distinct from v_coat);
   exception when others then
     -- nothing but NOT_SIGNED_IN comes back: the next call, followed save or catch brings the gifts up to date
     raise warning 'lake_follow_me: % (%)', sqlerrm, sqlstate;
   end;
+  return 0;
 end $$;
 revoke execute on function public.lake_follow_me() from public, anon;
 grant execute on function public.lake_follow_me() to authenticated;
@@ -309,12 +325,13 @@ begin
   if v_slot is null then
     -- none (full, or every free slot avoided): the oldest gift of whoever has the most, on the whole pile, so that no
     -- p_avoid can pick which gift goes (ties: whose oldest gift is oldest, then the lower id; ties between gifts: the
-    -- lower slot)
+    -- lower slot). Locked as it's read, so a follow renaming it meanwhile is waited for, and the answer has its new name
     select g.* into v_old
       from lake_gifts g
       join (select user_id, count(*) as n, min(caught_at) as oldest from lake_gifts group by user_id) u using (user_id)
      order by u.n desc, u.oldest, g.user_id, g.caught_at, g.slot
-     limit 1;
+     limit 1
+       for update of g;
     v_slot := v_old.slot;
   end if;
   if v_slot is null then raise exception 'BAD_CATCH'; end if;
@@ -350,12 +367,17 @@ language plpgsql security definer set search_path = live, pg_temp as $$
 declare
   v_coat text;
 begin
-  -- at most one rewrite every 10 s (a player without a lake_stats row gets one): a save sooner is skipped
+  v_coat := case when new.avatar ->> 'coat' ~ '^#[0-9a-fA-F]{6}$' then lower(new.avatar ->> 'coat') else '#c8324a' end;
+  -- nothing out of date (a coat in another case, a player with no gifts): nothing written, and the 10 s stay free
+  if not exists (select 1 from lake_gifts
+                  where user_id = new.id and (username is distinct from new.username::text or coat is distinct from v_coat)) then
+    return new;
+  end if;
+  -- at most one rewrite every 10 s: a save sooner is skipped
   insert into lake_stats (user_id, followed_at) values (new.id, now())
   on conflict (user_id) do update set followed_at = now()
    where lake_stats.followed_at is null or lake_stats.followed_at < now() - interval '10 seconds';
   if not found then return new; end if;
-  v_coat := case when new.avatar ->> 'coat' ~ '^#[0-9a-fA-F]{6}$' then lower(new.avatar ->> 'coat') else '#c8324a' end;
   update lake_gifts set username = new.username, coat = v_coat
    where user_id = new.id and (username is distinct from new.username::text or coat is distinct from v_coat);
   return new;
@@ -370,35 +392,43 @@ create trigger profiles_lake_follow_live after update of username, avatar on pub
   when (old.username::text is distinct from new.username::text or old.avatar ->> 'coat' is distinct from new.avatar ->> 'coat')
   execute function live.lake_follow_profile();
 
-create function live.lake_follow_me() returns void
+create function live.lake_follow_me() returns int
 language plpgsql security definer set search_path = live, pg_temp as $$
 declare
   v_uid  uuid := auth.uid();
   v_prof public.profiles;
   v_coat text;
+  v_wait int;
 begin
   if v_uid is null then raise exception 'NOT_SIGNED_IN'; end if;
   begin
-    -- for share, as in catch_gift: a profile save under way finishes first and is what's read here
+    -- the order catch_gift and the follow take: the profile, the caller's stats row, then their gifts. The profile
+    -- for share, as in catch_gift: a save under way finishes first and is what's read here
     select * into v_prof from public.profiles where id = v_uid for share;
-    if not found then return; end if;
+    if not found then return 0; end if;
     v_coat := case when v_prof.avatar ->> 'coat' ~ '^#[0-9a-fA-F]{6}$' then lower(v_prof.avatar ->> 'coat') else '#c8324a' end;
     -- nothing out of date: nothing written, and the throttle's 10 s stay free for the player's next save
     if not exists (select 1 from lake_gifts
                     where user_id = v_uid and (username is distinct from v_prof.username::text or coat is distinct from v_coat)) then
-      return;
+      return 0;
     end if;
-    -- the follow's throttle, shared with it: at most one rewrite of a player's gifts every 10 s
+    -- the follow's throttle, shared with it: at most one rewrite of a player's gifts every 10 s. While it's shut, the
+    -- answer is the milliseconds until it opens, for the client's one retry
     insert into lake_stats (user_id, followed_at) values (v_uid, now())
     on conflict (user_id) do update set followed_at = now()
      where lake_stats.followed_at is null or lake_stats.followed_at < now() - interval '10 seconds';
-    if not found then return; end if;
+    if not found then
+      select greatest(1, ceil(extract(epoch from followed_at + interval '10 seconds' - now()) * 1000))::int into v_wait
+        from lake_stats where user_id = v_uid;
+      return v_wait;
+    end if;
     update lake_gifts set username = v_prof.username, coat = v_coat
      where user_id = v_uid and (username is distinct from v_prof.username::text or coat is distinct from v_coat);
   exception when others then
     -- nothing but NOT_SIGNED_IN comes back: the next call, followed save or catch brings the gifts up to date
     raise warning 'lake_follow_me: % (%)', sqlerrm, sqlstate;
   end;
+  return 0;
 end $$;
 revoke execute on function live.lake_follow_me() from public, anon;
 grant execute on function live.lake_follow_me() to authenticated;
