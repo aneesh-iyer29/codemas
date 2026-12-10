@@ -1,6 +1,7 @@
 /**
  * The pile's slots in the world, and the ones to keep empty around unsolved hides (build-lake.md change 10c): not
- * drawn while the day stays unsolved, and never filled by a catch.
+ * drawn while the day stays unsolved, and not filled by a catch while another slot is free (a full pile's replacement
+ * can land in one, and isn't drawn there either).
  */
 import { groundHeight, rampPoint, RAMP } from '../../world/shape'
 import { forEachUnsolvedHide } from '../../world/HiddenGifts'

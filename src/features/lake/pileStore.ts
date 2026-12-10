@@ -26,11 +26,16 @@ type PileState = {
 export const usePile = create<PileState>(() => ({ pile: emptyPile(), loaded: false, count: 0, mine: 0, version: 0, arrivals: [] }))
 
 /**
- * Outside demos, a pile that isn't the edition's shared one only ever holds your gifts. That covers production local
- * mode, and Supabase mode until migration 0008 brings `supabaseLake`. There the copy counts "your gifts" instead of
- * "N of 120".
+ * Outside demos, a pile that isn't the edition's shared one only ever holds your gifts: production local mode's. There
+ * the copy counts "your gifts" instead of "N of 120". Supabase mode has the shared one (`supabaseLake`, migration 0008).
  */
 export const yourGiftsOnly = (): boolean => !kernel.demo && !lakeApi().shared
+
+/** Whether a gift is the signed-in player's, by `LakeApi.ownerKey` (on the shared pile, by username). */
+export function isMine(g: LakeGift | null | undefined): boolean {
+  const k = lakeApi().ownerKey()
+  return !!g && !!k && g.userId === k
+}
 
 /** "87 of 120 under the tree", or on a pile that's only yours "3 of your gifts under the tree". */
 export function pileLine(s: Pick<PileState, 'count' | 'mine'> = usePile.getState()): string {
@@ -47,7 +52,7 @@ let started = false
 let unsub: (() => void) | null = null
 
 function set(pile: Pile, change: PileChange | null) {
-  const me = kernel.userId()
+  const me = lakeApi().ownerKey()
   const prev = usePile.getState()
   const count = pileCount(pile)
   const arrivals = change ? [...prev.arrivals.filter((a) => performance.now() - a.at < 4000), { ...change, at: performance.now() }] : prev.arrivals
@@ -84,9 +89,14 @@ export function startPile(): void {
       console.warn('[lake] pile load failed', e)
       set(emptyPile(), null)
     })
-  kernel.onUser(() => {
+  // my gifts go by my key, which on the shared pile is my username: it can come after the id, with the profile
+  const recount = () => {
     const s = usePile.getState()
-    usePile.setState({ mine: mineCount(s.pile, kernel.userId()) })
+    usePile.setState({ mine: mineCount(s.pile, api.ownerKey()) })
+  }
+  kernel.onUser(recount)
+  useGame.subscribe((s, p) => {
+    if (s.profile?.username !== p.profile?.username) recount()
   })
 }
 
@@ -94,9 +104,15 @@ export function startPile(): void {
 export function applyChange(c: PileChange): void {
   const cur = usePile.getState().pile
   const g = cur[c.slot]
-  if (g && c.gift && g.userId === c.gift.userId && g.caughtAt === c.gift.caughtAt) return
   const pile = cur.slice()
   pile[c.slot] = c.gift
+  if (g && c.gift && g.caughtAt === c.gift.caughtAt && g.wrap === c.gift.wrap && g.hole === c.gift.hole) {
+    // the same catch: the echo of my own, or its catcher's new name or ribbon (0008's profile-follow trigger), which
+    // repaints it where it lies instead of landing it again
+    if (g.userId === c.gift.userId && g.username === c.gift.username && g.coat === c.gift.coat && g.golden === c.gift.golden) return
+    set(pile, null)
+    return
+  }
   set(pile, c)
 }
 

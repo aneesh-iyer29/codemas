@@ -82,17 +82,17 @@ test('ties on the count go to whose oldest gift is oldest, then the lower id', (
   assert.equal(chooseSlot(twin)?.slot, 0)
 })
 
-test('the replace rule never takes an avoided slot, falling to the next gift and then the next player', () => {
+test('the replace rule runs on the whole pile, so an avoid list never picks which gift goes', () => {
   const pile = full((s) => (s < 70 ? ['a', 1000 + s] : ['b', 100 + s]))
-  // a's oldest (slot 0) is avoided: a's next oldest
-  assert.equal(chooseSlot(pile, [0])?.slot, 1)
-  // all of a's gifts avoided (more than the server allows, but the rule still holds): b's oldest
-  const all = Array.from({ length: 70 }, (_, i) => i)
-  const pick = chooseSlot(pile, all)
-  assert.equal(pick?.replaced?.userId, 'b')
-  assert.equal(pick?.slot, 70)
-  // every slot avoided: nowhere
-  assert.equal(chooseSlot(pile, Array.from({ length: PILE_CAP }, (_, i) => i)), null)
+  // a's oldest (slot 0) is avoided: it goes all the same, as with no list (0008: a '{0}' catch on a full pile
+  // replaces slot 0)
+  assert.equal(chooseSlot(pile, [0])?.slot, 0)
+  assert.deepEqual(chooseSlot(pile, [0]), chooseSlot(pile))
+  // all of a's gifts, or every slot, avoided: still a's oldest
+  assert.equal(chooseSlot(pile, Array.from({ length: 70 }, (_, i) => i))?.slot, 0)
+  assert.equal(chooseSlot(pile, Array.from({ length: PILE_CAP }, (_, i) => i))?.slot, 0)
+  // nowhere only for an empty pile with every slot avoided
+  assert.equal(chooseSlot(emptyPile(), Array.from({ length: PILE_CAP }, (_, i) => i)), null)
 })
 
 test('an empty slot that is avoided falls to the replace rule, so the count never passes the cap', () => {
@@ -100,7 +100,8 @@ test('an empty slot that is avoided falls to the replace rule, so the count neve
   pile[7] = null
   const pick = chooseSlot(pile, [7])
   assert.ok(pick?.replaced, 'replaces rather than filling the avoided slot')
-  assert.notEqual(pick?.slot, 7)
+  // the rule on the whole pile: b has 60 to a's 59, and b's oldest is slot 60
+  assert.equal(pick?.slot, 60)
 })
 
 test('golden: the odds by quality, doubled at the tarn, under both caps', () => {

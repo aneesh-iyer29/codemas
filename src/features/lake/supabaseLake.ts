@@ -1,0 +1,250 @@
+/**
+ * The shared pile (migration 0008): the edition's `lake_gifts`, read through `kernel.db`, written only by the
+ * `catch_gift` RPC, and followed by postgres_changes on the private channel `kernel.topic('lake')`.
+ *
+ * - Account ids stay on the server, as with leaderboard() (0001): rows come without `user_id`, so a gift's `userId`
+ *   here is `name:<lowercased username>`. Usernames are unique, and the profile-follow trigger keeps the pile's
+ *   names current. `ownerKey()` is the signed-in player's own key, asked at the moment of each check, so a profile
+ *   that loads after sign-in still counts.
+ * - Only players with a profile hear changes (the topic's policy). Each join and rejoin, and each change of player,
+ *   reads the pile again and reports what moved meanwhile, since postgres_changes never replays. A visitor who isn't
+ *   signed in reads it once, and again when the tab comes back after a minute or more hidden.
+ * - DAILY_LIMIT is remembered for the player it refused, for the rest of that New York day on the server's clock, so
+ *   their further catches don't each ask the server. Another account (signed in from another tab, say) asks afresh.
+ */
+import type { RealtimeChannel } from '@supabase/supabase-js'
+import { registerErrorCodes, worldNow, type Kernel } from '../../activity'
+import { emptyPile, HOLE_RE, PILE_CAP } from './lakePile'
+import type { CatchResult, LakeApi, LakeGift, Pile, PileChange } from './types'
+
+registerErrorCodes(['BAD_CATCH', 'DAILY_LIMIT'])
+
+/** The columns a client may read (0008 grants no others). */
+export const PILE_COLUMNS = 'slot,username,coat,wrap,golden,hole,caught_at'
+/** After a refused join or a closed channel, a fresh one after this long, doubling up to RETRY_MAX (as the world's). */
+const RETRY_MIN = 2000
+const RETRY_MAX = 32_000
+/** Without live changes, the pile is read again when the tab comes back after being hidden this long. */
+const STALE_MS = 60_000
+
+/** A player's key on the shared pile. */
+export const nameKey = (username: string): string => `name:${username.toLowerCase()}`
+
+/** A Postgres timestamp as PostgREST or Realtime sends it, in epoch ms (NaN if it isn't one). */
+export function parseTime(s: unknown): number {
+  if (typeof s !== 'string') return NaN
+  const t = Date.parse(s)
+  // Date.parse wants "+00:00", and Postgres's own text form ends "+00"
+  return Number.isFinite(t) ? t : Date.parse(s.replace(/([+-]\d\d)$/, '$1:00'))
+}
+
+/**
+ * The New York calendar day, `YYYY-MM-DD`, as DAILY_LIMIT counts them: on the server's clock, so a device clock that
+ * runs fast near midnight can't carry one day's refusal into the next.
+ */
+const nyDay = (t = worldNow()): string => new Date(t).toLocaleDateString('en-CA', { timeZone: 'America/New_York' })
+
+/** A row (from a read, the RPC's answer or a live change) as a gift, or null if it isn't a valid one. */
+export function rowToGift(r: unknown): LakeGift | null {
+  if (!r || typeof r !== 'object') return null
+  const o = r as Record<string, unknown>
+  const { slot, wrap, username, coat, hole } = o
+  const caughtAt = parseTime(o.caught_at)
+  if (typeof slot !== 'number' || !Number.isInteger(slot) || slot < 0 || slot >= PILE_CAP) return null
+  if (typeof wrap !== 'number' || !Number.isInteger(wrap) || wrap < 0 || wrap > 47) return null
+  if (typeof username !== 'string' || !username || typeof coat !== 'string' || !/^#[0-9a-fA-F]{6}$/.test(coat)) return null
+  if (typeof hole !== 'string' || !HOLE_RE.test(hole) || !Number.isFinite(caughtAt)) return null
+  return { slot, userId: nameKey(username), username, coat: coat.toLowerCase(), wrap, golden: o.golden === true, hole, caughtAt }
+}
+
+const same = (a: LakeGift | null, b: LakeGift | null): boolean =>
+  a === b ||
+  (!!a && !!b && a.userId === b.userId && a.username === b.username && a.coat === b.coat && a.caughtAt === b.caughtAt &&
+    a.wrap === b.wrap && a.golden === b.golden && a.hole === b.hole)
+
+type Change = { eventType?: string; new?: unknown; old?: unknown }
+/** catch_gift's answer: the gifts as rows without user_id. */
+type Answer = { gift?: unknown; replaced?: unknown; count?: unknown } | null
+
+export function supabaseLake(k: Kernel): LakeApi {
+  const db = k.db
+  const sb = k.sb
+  if (!db || !sb) throw new Error('LOCAL_MODE')
+
+  /** The pile as last read or heard. */
+  const known: Pile = emptyPile()
+  /** Slots this tab's catches just wrote, so their echo reads as 'me' (another tab of mine is 'remote'). */
+  const mine = new Set<number>()
+  const subs = new Set<(c: PileChange) => void>()
+  const emit = (c: PileChange) => subs.forEach((cb) => cb(c))
+  /**
+   * Orders reads and changes: each read and each change takes the next tick. A read keeps the slots that a change
+   * touched after the read began, and a read older than the newest one folded in is dropped.
+   */
+  let tick = 0
+  const touchedAt = new Array<number>(PILE_CAP).fill(0)
+  let foldedAt = 0
+  let lastRead = 0
+  /** Whom catch_gift refused with DAILY_LIMIT, and on which New York day: that player's catches that day stop here. */
+  let limited: { user: string; day: string } | null = null
+
+  const sourceOf = (g: LakeGift | null): PileChange['source'] => (g && mine.delete(g.slot) ? 'me' : 'remote')
+
+  async function read(): Promise<Pile> {
+    const { data, error } = await db!.from('lake_gifts').select(PILE_COLUMNS).limit(PILE_CAP)
+    if (error) throw new Error(error.message || 'LOAD_FAILED')
+    const pile = emptyPile()
+    for (const r of (data ?? []) as unknown[]) {
+      const g = rowToGift(r)
+      if (g) pile[g.slot] = g
+    }
+    lastRead = Date.now()
+    return pile
+  }
+
+  /** Folds a read begun at `start` into `known`, reporting each slot that moved when `report`. */
+  function fold(next: Pile, start: number, report: boolean) {
+    if (start < foldedAt) return
+    foldedAt = start
+    for (let s = 0; s < PILE_CAP; s++) {
+      if (touchedAt[s] > start) continue
+      const prev = known[s]
+      const g = next[s]
+      if (same(prev, g)) continue
+      known[s] = g
+      if (report) emit({ slot: s, gift: g, replaced: prev, source: sourceOf(g) })
+    }
+  }
+
+  async function resync() {
+    const start = ++tick
+    try {
+      fold(await read(), start, true)
+    } catch (e) {
+      // the next join, change of player or return to the tab reads again
+      console.warn('[lake] pile read failed', e)
+    }
+  }
+
+  function onChange(p: Change) {
+    const del = p.eventType === 'DELETE'
+    const slot = ((del ? p.old : p.new) as { slot?: unknown } | null | undefined)?.slot
+    if (typeof slot !== 'number' || !Number.isInteger(slot) || slot < 0 || slot >= PILE_CAP) return
+    const gift = del ? null : rowToGift(p.new)
+    if (!del && !gift) return
+    touchedAt[slot] = ++tick
+    const prev = known[slot]
+    if (same(prev, gift)) {
+      // the echo of a catch this tab already folded in
+      if (gift) mine.delete(slot)
+      return
+    }
+    known[slot] = gift
+    emit({ slot, gift, replaced: prev, source: sourceOf(gift) })
+  }
+
+  let ch: RealtimeChannel | null = null
+  let retryMs = RETRY_MIN
+  let retryTimer: ReturnType<typeof setTimeout> | null = null
+  let offUser: (() => void) | null = null
+
+  /** Drops the channel; first `ch`, since removing a channel fires CLOSED, which the `ch !== c` guard then ignores. */
+  function drop() {
+    const c = ch
+    ch = null
+    if (c) void sb!.removeChannel(c).catch(() => {})
+  }
+
+  function open() {
+    retryTimer = null
+    if (ch || !subs.size || !k.userId()) return
+    const c = sb!.channel(k.topic('lake'), { config: { private: true } })
+    ch = c
+    c.on('postgres_changes', { event: '*', schema: k.schema, table: 'lake_gifts' }, onChange)
+    // Phoenix rejoins by itself after a timeout, an error or a dropped socket, and each join reads the pile again. A
+    // refused join (no profile yet) or a channel the server closed gets a fresh channel after a growing wait.
+    c.subscribe((status, err) => {
+      if (ch !== c) return
+      if (status === 'SUBSCRIBED') {
+        retryMs = RETRY_MIN
+        void resync()
+      } else if (status === 'CLOSED' || (status === 'CHANNEL_ERROR' && /unauthori[sz]ed|permission/i.test(err?.message ?? ''))) {
+        drop()
+        retryTimer = setTimeout(open, retryMs * (0.75 + Math.random() / 2))
+        retryMs = Math.min(retryMs * 2, RETRY_MAX)
+      }
+    })
+  }
+
+  /** Without live changes (signed out, or the channel down), a pile read over a minute ago is read again on return. */
+  function onVisibility() {
+    if (document.visibilityState !== 'hidden' && !ch && Date.now() - lastRead > STALE_MS) void resync()
+  }
+
+  function start() {
+    offUser = k.onUser(() => {
+      // another player, with their own right to the channel
+      drop()
+      if (retryTimer) clearTimeout(retryTimer)
+      retryMs = RETRY_MIN
+      open()
+      void resync()
+    })
+    if (typeof document !== 'undefined') document.addEventListener('visibilitychange', onVisibility)
+    open()
+  }
+
+  function stop() {
+    drop()
+    if (retryTimer) clearTimeout(retryTimer)
+    retryTimer = null
+    offUser?.()
+    offUser = null
+    if (typeof document !== 'undefined') document.removeEventListener('visibilitychange', onVisibility)
+  }
+
+  return {
+    shared: true,
+    ownerKey() {
+      const n = k.username()
+      return n ? nameKey(n) : null
+    },
+    async load() {
+      const start = ++tick
+      fold(await read(), start, false)
+      return known.slice()
+    },
+    async catchGift(c): Promise<CatchResult> {
+      // who asks, and on which day, taken before the wait: another tab can switch accounts meanwhile, and a refusal
+      // that comes back just after midnight is the day before's
+      const user = k.userId()
+      if (!user) throw new Error('NOT_SIGNED_IN')
+      const day = nyDay()
+      if (limited && limited.user === user && limited.day === day) throw new Error('DAILY_LIMIT')
+      let r: Answer
+      try {
+        r = await k.rpc<Answer>('catch_gift', { p_wrap: c.wrap, p_quality: c.quality, p_hole: c.hole, p_avoid: c.avoid })
+      } catch (e) {
+        if (e instanceof Error && e.message === 'DAILY_LIMIT') limited = { user, day }
+        throw e
+      }
+      const gift = rowToGift(r?.gift)
+      const count = Number(r?.count)
+      if (!gift || !Number.isInteger(count)) throw new Error('BAD_ANSWER')
+      touchedAt[gift.slot] = ++tick
+      if (!same(known[gift.slot], gift)) {
+        known[gift.slot] = gift
+        mine.add(gift.slot)
+      }
+      return { gift, replaced: rowToGift(r?.replaced), count }
+    },
+    subscribe(cb) {
+      subs.add(cb)
+      if (subs.size === 1) start()
+      return () => {
+        if (!subs.delete(cb) || subs.size) return
+        stop()
+      }
+    },
+  }
+}

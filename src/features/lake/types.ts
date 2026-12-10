@@ -31,7 +31,10 @@ export type CatchInput = {
   wrap: number
   quality: Quality
   hole: string
-  /** Slots this client must not fill (they lie within 2 m of an unsolved tree hide): at most 16, each 0..119. */
+  /**
+   * Free slots this catch must not fill (they lie within 2 m of an unsolved tree hide): at most 16, each 0..119. A full
+   * pile's replace rule ignores them, so the list never picks which gift goes (0008).
+   */
   avoid: number[]
 }
 
@@ -45,6 +48,11 @@ export type PileChange = { slot: number; gift: LakeGift | null; replaced: LakeGi
 export interface LakeApi {
   /** Whether this is the edition's shared pile (supabaseLake), not one kept in this browser or in memory. */
   readonly shared: boolean
+  /**
+   * The signed-in player's key among the gifts' `userId`s, or null: their id, or on the shared pile (where account ids
+   * stay on the server) `name:<lowercased username>`. Ask it at the moment of each check.
+   */
+  ownerKey(): string | null
   /** The whole pile, PILE_CAP long. Rejects on a network error (the store keeps what it had). */
   load(): Promise<Pile>
   /** Puts a caught gift under the tree. Rejects with an uppercase code (BAD_CATCH, RATE_LIMITED, NOT_SIGNED_IN…). */

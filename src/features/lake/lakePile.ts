@@ -78,26 +78,29 @@ const asSet = (avoid?: Iterable<number> | null): Set<number> => new Set(avoid ??
 
 /**
  * Where a new gift goes: the lowest empty slot that isn't avoided. Failing that (the pile is full, or every empty slot
- * is avoided), the replace rule: the oldest gift of whoever has the most gifts under the tree (ties: whose oldest gift
- * is oldest, then the lower id), counted over the whole pile, but never a gift in an avoided slot; when that player's
- * gifts are all in avoided slots, the next player in the same order. Null only if every slot is avoided.
+ * is avoided), the replace rule on the whole pile, avoided slots included, as 0008's catch_gift does: an avoid list
+ * keeps free slots free but never picks which gift goes. The rule: the oldest gift of whoever has the most gifts under
+ * the tree (ties: whose oldest gift is oldest, then the lower id; between their gifts caught at once, the lower slot).
+ * Null only for an empty pile with every slot avoided.
  */
 export function chooseSlot(pile: readonly (LakeGift | null)[], avoid?: Iterable<number> | null): { slot: number; replaced: LakeGift | null } | null {
   const skip = asSet(avoid)
   for (let s = 0; s < PILE_CAP; s++) if (!pile[s] && !skip.has(s)) return { slot: s, replaced: null }
-  const by = new Map<string, { n: number; oldest: number; best: LakeGift | null }>()
+  // each player's count and oldest gift (ties: the lower slot)
+  const by = new Map<string, { n: number; oldest: LakeGift }>()
   for (const g of pile) {
     if (!g) continue
-    let e = by.get(g.userId)
-    if (!e) by.set(g.userId, (e = { n: 0, oldest: Infinity, best: null }))
-    e.n++
-    if (g.caughtAt < e.oldest) e.oldest = g.caughtAt
-    // their oldest gift outside the avoided slots (ties: the lower slot)
-    if (!skip.has(g.slot) && (!e.best || g.caughtAt < e.best.caughtAt || (g.caughtAt === e.best.caughtAt && g.slot < e.best.slot))) e.best = g
+    const e = by.get(g.userId)
+    if (!e) by.set(g.userId, { n: 1, oldest: g })
+    else {
+      e.n++
+      if (g.caughtAt < e.oldest.caughtAt || (g.caughtAt === e.oldest.caughtAt && g.slot < e.oldest.slot)) e.oldest = g
+    }
   }
-  const order = [...by.entries()].sort((a, b) => b[1].n - a[1].n || a[1].oldest - b[1].oldest || (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0))
-  for (const [, e] of order) if (e.best) return { slot: e.best.slot, replaced: e.best }
-  return null
+  // as the SQL orders them: the most gifts, then the oldest gift, then the lower id
+  const order = [...by.entries()].sort((a, b) => b[1].n - a[1].n || a[1].oldest.caughtAt - b[1].oldest.caughtAt || (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0))
+  const top = order[0]?.[1].oldest
+  return top ? { slot: top.slot, replaced: top } : null
 }
 
 /**

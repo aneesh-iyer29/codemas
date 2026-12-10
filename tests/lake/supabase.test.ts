@@ -1,0 +1,454 @@
+/**
+ * The shared pile's client half (supabaseLake.ts, migration 0008) against a fake kernel: it reads only the granted
+ * columns and keys gifts by name, never by account id; a catch calls catch_gift and remembers DAILY_LIMIT for the
+ * player it refused, for their day on the server clock; live changes fold in once (the echo of this tab's own catch
+ * included); a read never undoes a change or a catch that came while it was under way; and the channel opens only for
+ * a signed-in player, comes back after a refusal with a wait that a join resets, and closes with the last listener.
+ */
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import type { Kernel } from '../../src/lib/backend.ts'
+import { nameKey, parseTime, PILE_COLUMNS, rowToGift, supabaseLake } from '../../src/features/lake/supabaseLake.ts'
+import { PILE_CAP } from '../../src/features/lake/lakePile.ts'
+import type { CatchInput, PileChange } from '../../src/features/lake/types.ts'
+import { applySkew } from '../../src/lib/worldTime.ts'
+
+type Row = Record<string, unknown>
+type Status = (status: string, err?: { message?: string }) => void
+
+const row = (slot: number, username: string, o: Row = {}): Row => ({
+  slot,
+  username,
+  coat: '#AA3344',
+  wrap: 5,
+  golden: false,
+  hole: 'poi-1',
+  caught_at: '2026-12-10T08:45:12.123456+00:00',
+  ...o,
+})
+
+/** A Supabase-mode kernel with a scripted table, RPC and Realtime. */
+function fakeKernel(o: { user?: string | null; name?: string | null; schema?: 'public' | 'live' } = {}) {
+  let user = o.user === undefined ? 'uuid-me' : o.user
+  let name = o.name === undefined ? 'Tester1' : o.name
+  const schema = o.schema ?? 'public'
+  let rows: Row[] = []
+  /** When set, the next read waits for this before answering (with the rows as they are then). */
+  let gate: Promise<void> | null = null
+  const reads: string[] = []
+  const rpcs: { fn: string; args: unknown }[] = []
+  let rpc: (fn: string, args: unknown) => Promise<unknown> = () => Promise.reject(new Error('no rpc'))
+  const userSubs = new Set<(id: string | null) => void>()
+  const channels: {
+    topic: string
+    opts: unknown
+    filter: unknown
+    onChange: ((p: unknown) => void) | null
+    status: Status | null
+    removed: boolean
+  }[] = []
+
+  const db = {
+    from(t: string) {
+      assert.equal(t, 'lake_gifts')
+      return {
+        select(cols: string) {
+          return {
+            async limit(n: number) {
+              reads.push(cols)
+              assert.equal(n, PILE_CAP)
+              const g = gate
+              gate = null
+              if (g) await g
+              return { data: rows.map((r) => ({ ...r })), error: null }
+            },
+          }
+        },
+      }
+    },
+  }
+  const sb = {
+    channel(topic: string, opts: unknown) {
+      const c = { topic, opts, filter: null as unknown, onChange: null as ((p: unknown) => void) | null, status: null as Status | null, removed: false }
+      channels.push(c)
+      const api = {
+        on(type: string, filter: unknown, cb: (p: unknown) => void) {
+          assert.equal(type, 'postgres_changes')
+          c.filter = filter
+          c.onChange = cb
+          return api
+        },
+        subscribe(cb: Status) {
+          c.status = cb
+          return api
+        },
+        _c: c,
+      }
+      return api
+    },
+    async removeChannel(api: { _c: (typeof channels)[number] }) {
+      api._c.removed = true
+      // realtime-js reports CLOSED for a channel it removes: the code must ignore that one
+      api._c.status?.('CLOSED')
+      return 'ok'
+    },
+  }
+  const k = {
+    mode: 'supabase',
+    demo: false,
+    sb,
+    schema,
+    db,
+    topic: (n: string) => (schema === 'live' ? `live:${n}` : n),
+    rpc: (fn: string, args: unknown) => {
+      rpcs.push({ fn, args })
+      return rpc(fn, args)
+    },
+    userId: () => user,
+    username: () => name,
+    onUser: (cb: (id: string | null) => void) => {
+      userSubs.add(cb)
+      return () => userSubs.delete(cb)
+    },
+    kv: null,
+    serverTime: () => Promise.resolve(Date.now()),
+  } as unknown as Kernel
+  return {
+    k,
+    reads,
+    rpcs,
+    channels,
+    setRows: (r: Row[]) => (rows = r),
+    hold: () => {
+      let open!: () => void
+      gate = new Promise<void>((r) => (open = r))
+      return open
+    },
+    setRpc: (f: typeof rpc) => (rpc = f),
+    signIn: (id: string | null, n: string | null) => {
+      user = id
+      name = n
+      userSubs.forEach((cb) => cb(id))
+    },
+    userSubs,
+  }
+}
+
+const tick = () => new Promise<void>((r) => setImmediate(r))
+
+test('rows: only the granted columns, gifts keyed by name, timestamps in both forms, bad rows dropped', async () => {
+  assert.ok(!PILE_COLUMNS.split(',').includes('user_id'))
+  assert.deepEqual(PILE_COLUMNS.split(',').sort(), ['caught_at', 'coat', 'golden', 'hole', 'slot', 'username', 'wrap'])
+  assert.equal(parseTime('2026-12-10T08:45:12.123456+00:00'), Date.UTC(2026, 11, 10, 8, 45, 12, 123))
+  assert.equal(parseTime('2026-12-10T08:45:12.123456+00'), Date.UTC(2026, 11, 10, 8, 45, 12, 123))
+  assert.equal(parseTime('2026-12-10 03:45:12-05'), Date.UTC(2026, 11, 10, 8, 45, 12))
+  assert.ok(Number.isNaN(parseTime(null)))
+
+  const f = fakeKernel()
+  f.setRows([
+    row(3, 'Tester1'),
+    row(4, 'frost_fan', { golden: true, wrap: 47, hole: 'tarn-3', caught_at: '2026-12-10T08:45:13+00' }),
+    row(5, 'x', { hole: 'poi-9' }), // hole regex passes; the server's list is the gate, and any valid shape draws
+    row(6, 'y', { hole: 'lake-1' }),
+    row(7, 'y', { coat: 'red' }),
+    row(120, 'y'),
+    row(8, 'y', { wrap: 48 }),
+    row(9, 'y', { caught_at: 'soon' }),
+    row(10, '', {}),
+    { ...row(11, 'y'), user_id: 'someone-else-uuid' },
+  ])
+  const api = supabaseLake(f.k)
+  assert.equal(api.shared, true)
+  const pile = await api.load()
+  assert.deepEqual(f.reads, [PILE_COLUMNS])
+  assert.equal(pile.length, PILE_CAP)
+  assert.deepEqual(pile[3], { slot: 3, userId: 'name:tester1', username: 'Tester1', coat: '#aa3344', wrap: 5, golden: false, hole: 'poi-1', caughtAt: Date.UTC(2026, 11, 10, 8, 45, 12, 123) })
+  assert.equal(pile[4]?.golden, true)
+  assert.equal(pile[4]?.caughtAt, Date.UTC(2026, 11, 10, 8, 45, 13))
+  assert.ok(pile[5])
+  for (const s of [6, 7, 8, 9, 10]) assert.equal(pile[s], null, `slot ${s}`)
+  // an account id that comes along anyway is never kept
+  assert.equal(pile[11]?.userId, 'name:y')
+  assert.ok(!JSON.stringify(pile).includes('someone-else-uuid'))
+
+  // my key is my name, asked when checked: a profile that loads later still counts
+  assert.equal(api.ownerKey(), 'name:tester1')
+  f.signIn('uuid-me', null)
+  assert.equal(api.ownerKey(), null)
+  f.signIn('uuid-me', 'TESTER1')
+  assert.equal(api.ownerKey(), nameKey('tester1'))
+  assert.equal(rowToGift(row(0, 'TESTER1'))?.userId, api.ownerKey())
+})
+
+test('a catch: catch_gift with the four arguments, an answer without account ids, DAILY_LIMIT remembered', async () => {
+  const f = fakeKernel()
+  const api = supabaseLake(f.k)
+  f.setRpc(async () => ({ gift: row(12, 'Tester1', { wrap: 9, hole: 'long-2' }), replaced: row(12, 'frost_fan'), count: 120 }))
+  const r = await api.catchGift({ wrap: 9, quality: 2, hole: 'long-2', avoid: [1, 2] })
+  assert.deepEqual(f.rpcs, [{ fn: 'catch_gift', args: { p_wrap: 9, p_quality: 2, p_hole: 'long-2', p_avoid: [1, 2] } }])
+  assert.equal(r.gift.slot, 12)
+  assert.equal(r.gift.userId, api.ownerKey())
+  assert.equal(r.replaced?.userId, 'name:frost_fan')
+  assert.equal(r.count, 120)
+
+  // nothing goes out while signed out
+  f.signIn(null, null)
+  await assert.rejects(api.catchGift({ wrap: 0, quality: 0, hole: 'poi-1', avoid: [] }), /^Error: NOT_SIGNED_IN$/)
+  assert.equal(f.rpcs.length, 1)
+  f.signIn('uuid-me', 'Tester1')
+
+  // a malformed answer is an error, not a gift
+  f.setRpc(async () => ({ gift: { slot: 1 }, count: 3 }))
+  await assert.rejects(api.catchGift({ wrap: 0, quality: 0, hole: 'poi-1', avoid: [] }), /BAD_ANSWER/)
+
+  // other refusals pass through and are asked again next time
+  f.setRpc(async () => Promise.reject(new Error('RATE_LIMITED')))
+  await assert.rejects(api.catchGift({ wrap: 0, quality: 0, hole: 'poi-1', avoid: [] }), /RATE_LIMITED/)
+  await assert.rejects(api.catchGift({ wrap: 0, quality: 0, hole: 'poi-1', avoid: [] }), /RATE_LIMITED/)
+  assert.equal(f.rpcs.length, 4)
+
+  // DAILY_LIMIT: asked once, then answered here for the rest of the day
+  f.setRpc(async () => Promise.reject(new Error('DAILY_LIMIT')))
+  await assert.rejects(api.catchGift({ wrap: 0, quality: 0, hole: 'poi-1', avoid: [] }), /DAILY_LIMIT/)
+  await assert.rejects(api.catchGift({ wrap: 0, quality: 0, hole: 'poi-1', avoid: [] }), /DAILY_LIMIT/)
+  assert.equal(f.rpcs.length, 5)
+})
+
+test('live changes fold in once: inserts, replacements, deletes, and the echo of my own catch', async () => {
+  const f = fakeKernel({ schema: 'live' })
+  f.setRows([row(0, 'a')])
+  const api = supabaseLake(f.k)
+  const got: PileChange[] = []
+  const off = api.subscribe((c) => got.push(c))
+  await api.load()
+  assert.equal(f.channels.length, 1)
+  const ch = f.channels[0]
+  assert.equal(ch.topic, 'live:lake')
+  assert.deepEqual(ch.opts, { config: { private: true } })
+  assert.deepEqual(ch.filter, { event: '*', schema: 'live', table: 'lake_gifts' })
+
+  // joined: the pile is read again and what moved meanwhile is reported
+  f.setRows([row(0, 'a'), row(1, 'b')])
+  ch.status!('SUBSCRIBED')
+  await tick()
+  assert.deepEqual(got.map((c) => [c.slot, c.gift?.username ?? null, c.replaced?.username ?? null, c.source]), [[1, 'b', null, 'remote']])
+  got.length = 0
+
+  ch.onChange!({ eventType: 'INSERT', new: row(2, 'c'), old: {} })
+  ch.onChange!({ eventType: 'UPDATE', new: row(0, 'd', { caught_at: '2026-12-10T09:00:00+00:00' }), old: { slot: 0 } })
+  ch.onChange!({ eventType: 'DELETE', new: {}, old: { slot: 1 } })
+  ch.onChange!({ eventType: 'INSERT', new: { slot: 3, username: 'bad' }, old: {} }) // not a gift: ignored
+  ch.onChange!({ eventType: 'DELETE', new: {}, old: { slot: 999 } })
+  assert.deepEqual(
+    got.map((c) => [c.slot, c.gift?.username ?? null, c.replaced?.username ?? null, c.source]),
+    [
+      [2, 'c', null, 'remote'],
+      [0, 'd', 'a', 'remote'],
+      [1, null, 'b', 'remote'],
+    ],
+  )
+  got.length = 0
+
+  // my catch lands at 4: its echo changes nothing, and a later change there is someone else's
+  f.setRpc(async () => ({ gift: row(4, 'Tester1'), replaced: null, count: 4 }))
+  await api.catchGift({ wrap: 5, quality: 1, hole: 'poi-1', avoid: [] })
+  ch.onChange!({ eventType: 'INSERT', new: row(4, 'Tester1'), old: {} })
+  assert.equal(got.length, 0)
+  ch.onChange!({ eventType: 'UPDATE', new: row(4, 'e', { caught_at: '2026-12-10T09:30:00+00:00' }), old: { slot: 4 } })
+  assert.deepEqual(got.map((c) => [c.slot, c.source]), [[4, 'remote']])
+  got.length = 0
+
+  // the echo can beat the answer: reported once, and the answer adds nothing
+  ch.onChange!({ eventType: 'INSERT', new: row(5, 'Tester1', { wrap: 6 }), old: {} })
+  f.setRpc(async () => ({ gift: row(5, 'Tester1', { wrap: 6 }), replaced: null, count: 5 }))
+  await api.catchGift({ wrap: 6, quality: 1, hole: 'poi-1', avoid: [] })
+  ch.onChange!({ eventType: 'UPDATE', new: row(5, 'f', { caught_at: '2026-12-10T10:00:00+00:00' }), old: { slot: 5 } })
+  assert.deepEqual(got.map((c) => [c.slot, c.gift?.username, c.source]), [[5, 'Tester1', 'remote'], [5, 'f', 'remote']])
+
+  // a profile edit: the same catch under a new name and ribbon
+  got.length = 0
+  ch.onChange!({ eventType: 'UPDATE', new: row(2, 'c2', { coat: '#123456' }), old: { slot: 2 } })
+  assert.deepEqual(got.map((c) => [c.slot, c.gift?.userId, c.gift?.coat, c.replaced?.userId]), [[2, 'name:c2', '#123456', 'name:c']])
+  off()
+})
+
+test('a read never undoes a change that came while it was under way, and an older read is dropped', async () => {
+  const f = fakeKernel()
+  const api = supabaseLake(f.k)
+  const got: PileChange[] = []
+  api.subscribe((c) => got.push(c))
+  await api.load()
+  const ch = f.channels[0]
+
+  // the join's read starts, and before it answers a gift lands at 2
+  const open = f.hold()
+  ch.status!('SUBSCRIBED')
+  ch.onChange!({ eventType: 'INSERT', new: row(2, 'c'), old: {} })
+  f.setRows([row(7, 'g')]) // the read answers from before slot 2 (it has 7, not 2)
+  open()
+  await tick()
+  assert.deepEqual(got.map((c) => [c.slot, c.gift?.username ?? null]), [[2, 'c'], [7, 'g']])
+
+  // two reads at once: the later one answers first, and the earlier one's older pile is dropped
+  got.length = 0
+  f.setRows([row(2, 'c'), row(7, 'g'), row(8, 'h')])
+  const first = f.hold()
+  ch.status!('SUBSCRIBED') // read 1 waits
+  await tick()
+  ch.status!('SUBSCRIBED') // read 2 answers at once
+  await tick()
+  assert.deepEqual(got.map((c) => c.slot), [8])
+  f.setRows([]) // read 1 answers late, from an empty table
+  first()
+  await tick()
+  assert.deepEqual(got.map((c) => c.slot), [8])
+})
+
+test('the channel: none while signed out, one per player, back after a refusal, closed with the last listener', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  t.mock.method(console, 'warn', () => {})
+  const f = fakeKernel({ user: null, name: null })
+  const api = supabaseLake(f.k)
+  const off = api.subscribe(() => {})
+  assert.equal(f.channels.length, 0)
+  assert.equal(f.userSubs.size, 1)
+
+  // signing in opens the channel and reads the pile again
+  f.signIn('uuid-p3', null)
+  await tick()
+  assert.equal(f.channels.length, 1)
+  assert.equal(f.reads.length, 1)
+
+  // refused (no profile yet): dropped, and a fresh channel about 2 s later, then about 4 s
+  f.channels[0].status!('CHANNEL_ERROR', { message: 'Unauthorized: You do not have permissions to read from this Channel topic: lake' })
+  assert.equal(f.channels[0].removed, true)
+  t.mock.timers.tick(1400)
+  assert.equal(f.channels.length, 1)
+  t.mock.timers.tick(1200)
+  assert.equal(f.channels.length, 2)
+  f.channels[1].status!('CLOSED')
+  t.mock.timers.tick(2900)
+  assert.equal(f.channels.length, 2)
+  t.mock.timers.tick(2200)
+  assert.equal(f.channels.length, 3)
+
+  // other errors are Phoenix's to retry: nothing happens here
+  f.channels[2].status!('CHANNEL_ERROR', { message: 'socket closed' })
+  f.channels[2].status!('TIMED_OUT')
+  assert.equal(f.channels[2].removed, false)
+
+  // another player: a new channel at once
+  f.signIn('uuid-me', 'Tester1')
+  assert.equal(f.channels[2].removed, true)
+  assert.equal(f.channels.length, 4)
+
+  // signing out closes it and opens none
+  f.signIn(null, null)
+  assert.equal(f.channels[3].removed, true)
+  assert.equal(f.channels.length, 4)
+
+  // the last listener leaving closes everything and stops listening for players
+  f.signIn('uuid-me', 'Tester1')
+  assert.equal(f.channels.length, 5)
+  off()
+  assert.equal(f.channels[4].removed, true)
+  assert.equal(f.userSubs.size, 0)
+  t.mock.timers.tick(60_000)
+  assert.equal(f.channels.length, 5)
+})
+
+const plain: CatchInput = { wrap: 0, quality: 0, hole: 'poi-1', avoid: [] }
+
+test("the DAILY_LIMIT memo is the refused player's: another account asks the server, even one switched to mid-catch", async () => {
+  const f = fakeKernel()
+  const api = supabaseLake(f.k)
+  f.setRpc(async () => Promise.reject(new Error('DAILY_LIMIT')))
+  await assert.rejects(api.catchGift(plain), /DAILY_LIMIT/)
+  // another account, signed in from another tab (auth-js tells every tab, and none reloads): its catch reaches the RPC
+  f.signIn('uuid-other', 'Other')
+  f.setRpc(async () => ({ gift: row(3, 'Other'), replaced: null, count: 4 }))
+  assert.equal((await api.catchGift(plain)).gift.username, 'Other')
+  assert.equal(f.rpcs.length, 2)
+  // the refused player again: still answered here
+  f.signIn('uuid-me', 'Tester1')
+  await assert.rejects(api.catchGift(plain), /DAILY_LIMIT/)
+  assert.equal(f.rpcs.length, 2)
+
+  // a refusal that comes back after a switch is the asker's, not the new player's
+  const g = fakeKernel()
+  const api2 = supabaseLake(g.k)
+  let refuse!: () => void
+  g.setRpc(() => new Promise((_, reject) => (refuse = () => reject(new Error('DAILY_LIMIT')))))
+  const asked = api2.catchGift(plain)
+  g.signIn('uuid-other', 'Other')
+  refuse()
+  await assert.rejects(asked, /DAILY_LIMIT/)
+  g.setRpc(async () => ({ gift: row(3, 'Other'), replaced: null, count: 4 }))
+  await api2.catchGift(plain)
+  assert.equal(g.rpcs.length, 2)
+})
+
+test('the DAILY_LIMIT memo keeps the New York day of the server clock, not the device clock', async (t) => {
+  // the device clock runs 5 minutes fast: it reads 00:01 on Dec 16 in New York while the server's reads 23:56 on Dec 15
+  t.mock.timers.enable({ apis: ['Date'], now: Date.UTC(2026, 11, 16, 5, 1) })
+  applySkew(-5 * 60_000)
+  try {
+    const f = fakeKernel()
+    const api = supabaseLake(f.k)
+    f.setRpc(async () => Promise.reject(new Error('DAILY_LIMIT')))
+    await assert.rejects(api.catchGift(plain), /DAILY_LIMIT/)
+    await assert.rejects(api.catchGift(plain), /DAILY_LIMIT/)
+    assert.equal(f.rpcs.length, 1, 'remembered for the rest of Dec 15')
+    // ten minutes on, Dec 16 has come on the server too: it is asked again
+    t.mock.timers.tick(10 * 60_000)
+    f.setRpc(async () => ({ gift: row(1, 'Tester1'), replaced: null, count: 2 }))
+    await api.catchGift(plain)
+    assert.equal(f.rpcs.length, 2)
+  } finally {
+    applySkew(0)
+  }
+})
+
+test('a read that began before my catch and answers after it never takes the catch back', async () => {
+  const f = fakeKernel()
+  const api = supabaseLake(f.k)
+  const got: PileChange[] = []
+  api.subscribe((c) => got.push(c))
+  await api.load()
+  const ch = f.channels[0]
+  const open = f.hold()
+  ch.status!('SUBSCRIBED') // the join's read starts, and waits
+  f.setRpc(async () => ({ gift: row(12, 'Tester1'), replaced: null, count: 1 }))
+  await api.catchGift({ wrap: 5, quality: 1, hole: 'poi-1', avoid: [] })
+  open() // it answers from before the catch: no slot 12
+  await tick()
+  assert.deepEqual(got, [])
+  // the catch is still known: its echo is nothing new, and neither is the next read's copy of it
+  ch.onChange!({ eventType: 'INSERT', new: row(12, 'Tester1'), old: {} })
+  f.setRows([row(12, 'Tester1')])
+  ch.status!('SUBSCRIBED')
+  await tick()
+  assert.deepEqual(got, [])
+})
+
+test('a channel that joins resets the wait before the next fresh one', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const f = fakeKernel()
+  const api = supabaseLake(f.k)
+  const off = api.subscribe(() => {})
+  assert.equal(f.channels.length, 1)
+  // closed twice: fresh channels after about 2 s, then about 4 s
+  f.channels[0].status!('CLOSED')
+  t.mock.timers.tick(2600)
+  assert.equal(f.channels.length, 2)
+  f.channels[1].status!('CLOSED')
+  t.mock.timers.tick(5100)
+  assert.equal(f.channels.length, 3)
+  // this one joins, so after it closes the wait is about 2 s again rather than about 8
+  f.channels[2].status!('SUBSCRIBED')
+  await tick()
+  f.channels[2].status!('CLOSED')
+  t.mock.timers.tick(2600)
+  assert.equal(f.channels.length, 4)
+  off()
+})

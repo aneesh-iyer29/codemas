@@ -1,7 +1,8 @@
 /**
  * The gift pile's client API (fishing.md §9, build-lake.md change 2): `localLake` keeps the pile in `kernel.kv` (shared
- * by this browser's tabs through `storage` events), `supabaseLake` in the edition's `lake_gifts` table. `lakeApi()` picks
- * by `kernel.mode`; dev and shot builds' `?pile=N` gets a fixed in-memory pile instead.
+ * by this browser's tabs through `storage` events), `supabaseLake` (supabaseLake.ts, migration 0008) in the edition's
+ * `lake_gifts` table. `lakeApi()` picks by `kernel.mode`; dev and shot builds' `?pile=N` gets a fixed in-memory pile
+ * instead.
  *
  * Local records: `lake-pile` in production local mode (starts empty, never any fakes), `lake-pile:demo` in demo builds
  * (seeded with the fake fishers, who keep arriving now and then). One record: `{ v: 1, seededAt, fakes, lastFakeAt, gifts }`.
@@ -13,6 +14,7 @@ import { now as clockNow } from '../../lib/clock'
 import { DEFAULT_AVATAR } from '../../lib/types'
 import type { CatchInput, CatchResult, LakeApi, LakeGift, Pile, PileChange } from './types'
 import { AVOID_MAX, chooseSlot, cleanPile, demoPile, emptyPile, fakeDelay, fakeGift, FAKE_MAX, HOLE_RE, PILE_CAP, pileCount, rollGolden, seedPile } from './lakePile'
+import { supabaseLake } from './supabaseLake'
 
 /** The server's minimum gap between one player's catches (ms); the local backend keeps the same rule. */
 export const CATCH_GAP_MS = 6000
@@ -94,6 +96,7 @@ export function localLake(k: Kernel): LakeApi {
 
   return {
     shared: false,
+    ownerKey: () => k.userId(),
     async load() {
       const r0 = k.kv.read<Rec | null>(key, null)
       if (demo && !(r0 && r0.v === 1)) {
@@ -148,6 +151,7 @@ export function memoryLake(n: number): LakeApi {
   const subs = new Set<(c: PileChange) => void>()
   return {
     shared: false,
+    ownerKey: () => kernel.userId(),
     async load() {
       return pile.slice()
     },
@@ -176,7 +180,7 @@ export function lakeApi(): LakeApi {
   if (api) return api
   const q = typeof location !== 'undefined' ? new URLSearchParams(location.search).get('pile') : null
   if (q !== null && (import.meta.env.DEV || new URLSearchParams(location.search).has('shot'))) api = memoryLake(Number(q) || 0)
-  // supabaseLake arrives with migration 0008 (after the lead's database note); until then every mode keeps a local pile
+  else if (kernel.mode === 'supabase' && kernel.db && kernel.sb) api = supabaseLake(kernel)
   else api = localLake(kernel)
   return api
 }

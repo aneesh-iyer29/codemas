@@ -8,13 +8,13 @@
  */
 import { useEffect, useRef, useState } from 'react'
 import * as THREE from 'three'
-import { kernel, useActivity } from '../../activity'
+import { useActivity } from '../../activity'
 import { useGame } from '../../lib/store'
 import { useMenu } from '../../ui/Menu'
 import { pileSlots } from './avoid'
 import { camPos } from './frame'
 import { pileView, view } from './pileView'
-import { usePile, yourGiftsOnly } from './pileStore'
+import { isMine, usePile, yourGiftsOnly } from './pileStore'
 import { addTick } from './ticks'
 import './gifttag.css'
 
@@ -40,7 +40,7 @@ export function giftTag(slot: number): Tag | null {
   const when = day.format(new Date(g.caughtAt))
   return {
     coat: g.coat,
-    title: yourGiftsOnly() || g.userId === kernel.userId() ? 'Your catch' : `Caught by ${g.username}`,
+    title: yourGiftsOnly() || isMine(g) ? 'Your catch' : `Caught by ${g.username}`,
     meta: g.golden ? `Golden, fished up ${when}` : `Fished up ${when}`,
   }
 }
