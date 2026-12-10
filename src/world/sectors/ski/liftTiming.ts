@@ -1,0 +1,179 @@
+/**
+ * The Pine Peak Express's timing (ski.md §3.10), from the shared world clock so every client sees the same chair:
+ * a detachable lift whose chairs run at 5 m/s on the line and 1 m/s through the stations (8 m ramps between), 32
+ * of them round the loop. τ(s) = ∫ds/v over the loop is tabulated; chair i at world time T sits where
+ * τ = (T + i·τLen/32) mod τLen. Riders board at the yellow line (x 334.9) and step off at x 533.5, about 47 s
+ * later; nobody rides round a bullwheel. Pure: node tests it (tests/ski/liftTiming.test.ts).
+ */
+import { groundHeight } from '../../shape'
+import { LIFT } from '../biomes/ski'
+import { expressRope, sampleLoop } from './rope'
+
+export const LIFT_TIMING = {
+  /** rope speed on the line, speed through the stations (m/s), ramp length (m) */
+  rope: 5,
+  station: 1,
+  ramp: 8,
+  count: 32,
+  /** the base station from x 338 round the bullwheel, the summit's from x 531 round its wheel */
+  baseX: 338,
+  summitX: 531,
+  /** where riders board (the yellow line) and step off (over the unload ramp), on the up line */
+  loadX: 334.9,
+  unloadX: 533.5,
+  /** the seat: below the grip, and the two riders' places across it (it is 1.42 m wide) */
+  seatY: -2.85,
+  seatZ: 0.36,
+  slots: [-0.36, 0.36],
+} as const
+
+const N = 512
+let lut: { len: number; tauLen: number; tau: Float64Array; sLoad: number; sUnload: number; tLoad: number; tUnload: number } | null = null
+
+/** Arc length on the up line (the loop's first stretch, x increasing) where it reaches world x. */
+function upS(x: number) {
+  const { loop, up } = expressRope()
+  let s = 0
+  for (let i = 0; i < up.length - 1; i++) {
+    const a = up[i], b = up[i + 1]
+    const l = Math.hypot(b[0] - a[0], b[1] - a[1], b[2] - a[2])
+    if (x <= b[0]) return s + (l * (x - a[0])) / (b[0] - a[0])
+    s += l
+  }
+  return Math.min(s, loop.len)
+}
+/** Arc length on the down line (after the summit turn, x decreasing) where it reaches world x. */
+function downS(x: number) {
+  const { loop, down } = expressRope()
+  const pts = loop.pts, cum = loop.cum
+  // the down line starts at the loop vertex equal to down[0]
+  let k = 0
+  for (let i = 0; i < cum.length; i++) {
+    if (Math.abs(pts[i * 3] - down[0][0]) < 1e-3 && Math.abs(pts[i * 3 + 2] - down[0][2]) < 1e-3) {
+      k = i
+      break
+    }
+  }
+  for (let i = k; i < cum.length - 1; i++) {
+    const ax = pts[i * 3], bx = pts[(i + 1) * 3]
+    if (x >= bx && x <= ax) return cum[i] + ((cum[i + 1] - cum[i]) * (ax - x)) / (ax - bx || 1)
+  }
+  return cum[cum.length - 1]
+}
+
+function table() {
+  if (lut) return lut
+  const len = expressRope().loop.len
+  const T = LIFT_TIMING
+  // station stretches in arc length: [start, end] (the base wraps: from its down-line entry to the loop's end, and
+  // from the loop's start to its up-line exit)
+  const baseOut = upS(T.baseX), summitIn = upS(T.summitX), summitOut = downS(T.summitX), baseIn = downS(T.baseX)
+  /** Distance (m) from s to the nearest station stretch (0 inside one). */
+  const toStation = (s: number) => {
+    if (s <= baseOut || s >= baseIn) return 0
+    if (s >= summitIn && s <= summitOut) return 0
+    return Math.min(s - baseOut, Math.abs(s - summitIn), Math.abs(s - summitOut), baseIn - s)
+  }
+  const v = (s: number) => {
+    const d = toStation(s)
+    return d >= T.ramp ? T.rope : T.station + ((T.rope - T.station) * d) / T.ramp
+  }
+  // τ at N+1 even steps, integrated finely
+  const tau = new Float64Array(N + 1)
+  const sub = 16
+  for (let i = 0; i < N; i++) {
+    let acc = 0
+    for (let j = 0; j < sub; j++) {
+      const s = ((i + (j + 0.5) / sub) / N) * len
+      acc += len / N / sub / v(s)
+    }
+    tau[i + 1] = tau[i] + acc
+  }
+  const tauAt = (s: number) => {
+    const f = (s / len) * N
+    const k = Math.min(N - 1, Math.max(0, Math.floor(f)))
+    return tau[k] + (tau[k + 1] - tau[k]) * (f - k)
+  }
+  const sLoad = upS(T.loadX), sUnload = upS(T.unloadX)
+  lut = { len, tauLen: tau[N], tau, sLoad, sUnload, tLoad: tauAt(sLoad), tUnload: tauAt(sUnload) }
+  return lut
+}
+
+/** Seconds for a chair to go once round the loop. */
+export const liftPeriod = () => table().tauLen
+/** Seconds from boarding to stepping off. */
+export const rideTime = () => table().tUnload - table().tLoad
+/** τ (seconds round the loop from its start) of the boarding and stepping-off points. */
+export const loadTau = () => table().tLoad
+export const unloadTau = () => table().tUnload
+
+const mod = (a: number, m: number) => ((a % m) + m) % m
+
+/** Chair i's τ at world time T (seconds). */
+export function chairTau(i: number, T: number) {
+  const L = table()
+  return mod(T + (i * L.tauLen) / LIFT_TIMING.count, L.tauLen)
+}
+
+/** Arc length along the loop at time-position τ. */
+export function sAtTau(tau: number) {
+  const L = table()
+  const t = mod(tau, L.tauLen)
+  let lo = 0, hi = N
+  while (hi - lo > 1) {
+    const mid = (lo + hi) >> 1
+    if (L.tau[mid] <= t) lo = mid
+    else hi = mid
+  }
+  const f = (t - L.tau[lo]) / (L.tau[hi] - L.tau[lo] || 1)
+  return ((lo + f) / N) * L.len
+}
+
+/** Chair i's distance along the loop at world time T. */
+export const chairS = (i: number, T: number) => sAtTau(chairTau(i, T))
+
+/** Chair i's grip position (out[0..2]) and heading yaw (out[3]) at world time T. */
+export function chairPose(i: number, T: number, out: Float32Array | number[]) {
+  sampleLoop(expressRope().loop, chairS(i, T), out)
+  return out
+}
+
+/**
+ * The chair a rider waiting at the yellow line will board: the one reaching the load point soonest, at least
+ * `lead` seconds from now. Returns its index and the wait in seconds.
+ */
+export function nextChair(T: number, lead = 0.6) {
+  const L = table()
+  let best = -1, wait = Infinity
+  for (let i = 0; i < LIFT_TIMING.count; i++) {
+    const w = mod(L.tLoad - chairTau(i, T), L.tauLen)
+    if (w >= lead && w < wait) {
+      wait = w
+      best = i
+    }
+  }
+  return { chair: best, wait }
+}
+
+/** How far through the ride chair i is at time T (0 at boarding, 1 at stepping off; outside 0..1 off the ride). */
+export function rideProgress(i: number, T: number) {
+  const L = table()
+  const d = mod(chairTau(i, T) - L.tLoad, L.tauLen)
+  return d / (L.tUnload - L.tLoad)
+}
+
+/** World x of the base bullwheel's centre and the lift line's z (for the lodge's bullwheel spin and the ramp). */
+export const LIFT_LINE = { x0: LIFT.x0, x1: LIFT.x1, z: LIFT.z, up: LIFT.z + LIFT.gauge }
+
+/**
+ * The summit's unloading deck under the up line, in the summit terminal's frame (local x along the line from the
+ * summit wheel, y above the terminal's base at the wheel's ground less 0.35): its top sits about 0.95 m under the
+ * arriving seat. `world()` gives its box and top height for the ski surface.
+ */
+export const UNLOAD_DECK = {
+  top: 0.84,
+  world() {
+    const base = groundHeight(LIFT.x1, LIFT.z) - 0.35
+    return { x0: LIFT.x1 - 8, x1: LIFT.x1 - 1, z0: LIFT.z + LIFT.gauge - 1.6, z1: LIFT.z + LIFT.gauge + 1.6, top: base + UNLOAD_DECK.top }
+  },
+}

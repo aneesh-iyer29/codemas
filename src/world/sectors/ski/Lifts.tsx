@@ -16,66 +16,12 @@ import { useTick } from './anim'
 import { beam, box, C, cyl, rod, torusGeo, type V3 } from './parts'
 import { cabinProp, chairProp, footingProp, tbarHangerProp, tbarTowerProp, towerHeadProp, towerShaftProp } from './structures'
 import { frameAt, P } from './layout'
+import { CHAIR_TOWERS, expressRope, type Loop, ropeLoop, sampleLoop, towerCableY } from './rope'
+import { UNLOAD_DECK } from './liftTiming'
 import { bake } from './bake'
 
 // ---------------------------------------------------------------------------------------------------------
-// Loop paths: a polyline with cumulative lengths, sampled by distance
-
-type Loop = { pts: Float32Array; cum: Float32Array; len: number }
-function makeLoop(points: V3[]): Loop {
-  const n = points.length
-  const pts = new Float32Array(n * 3)
-  const cum = new Float32Array(n)
-  let len = 0
-  for (let i = 0; i < n; i++) {
-    pts.set(points[i], i * 3)
-    if (i > 0) len += Math.hypot(points[i][0] - points[i - 1][0], points[i][1] - points[i - 1][1], points[i][2] - points[i - 1][2])
-    cum[i] = len
-  }
-  return { pts, cum, len }
-}
-/** Position (into out[0..2]) and heading yaw (out[3]) at distance s along a closed loop. */
-function sampleLoop(l: Loop, s: number, out: Float32Array) {
-  s = ((s % l.len) + l.len) % l.len
-  let lo = 0, hi = l.cum.length - 1
-  while (hi - lo > 1) {
-    const mid = (lo + hi) >> 1
-    if (l.cum[mid] <= s) lo = mid
-    else hi = mid
-  }
-  const a = lo * 3, b = hi * 3
-  const seg = l.cum[hi] - l.cum[lo] || 1
-  const t = (s - l.cum[lo]) / seg
-  out[0] = l.pts[a] + (l.pts[b] - l.pts[a]) * t
-  out[1] = l.pts[a + 1] + (l.pts[b + 1] - l.pts[a + 1]) * t
-  out[2] = l.pts[a + 2] + (l.pts[b + 2] - l.pts[a + 2]) * t
-  out[3] = Math.atan2(l.pts[b] - l.pts[a], l.pts[b + 2] - l.pts[a + 2])
-}
-
-/**
- * A two-line rope loop between two bullwheels (a → b) over towers: returns the loop and the cable points of
- * each side. `towers` are [x, z, cableY] along the line; lines sit ±gauge to each side of it.
- */
-function ropeLoop(a: V3, b: V3, towers: V3[], gauge: number) {
-  const dx = b[0] - a[0], dz = b[2] - a[2]
-  const L = Math.hypot(dx, dz)
-  const ux = dx / L, uz = dz / L
-  const sx = -uz, sz = ux // to the right of travel (uphill side = +side)
-  const up: V3[] = [[a[0] + sx * gauge, a[1], a[2] + sz * gauge], ...towers.map((t) => [t[0] + sx * gauge, t[1], t[2] + sz * gauge] as V3), [b[0] + sx * gauge, b[1], b[2] + sz * gauge]]
-  const down: V3[] = up.map((p) => [p[0] - sx * gauge * 2, p[1], p[2] - sz * gauge * 2] as V3).reverse()
-  const turn = (c: V3, from: 1 | -1): V3[] => {
-    const out: V3[] = []
-    for (let i = 1; i < 8; i++) {
-      const ph = (i / 8) * Math.PI
-      const along = Math.sin(ph) * gauge * (from === 1 ? 1 : -1)
-      const side = Math.cos(ph) * gauge * (from === 1 ? 1 : -1)
-      out.push([c[0] + ux * along + sx * side, c[1], c[2] + uz * along + sz * side])
-    }
-    return out
-  }
-  const loop = makeLoop([...up, ...turn(b, 1), ...down, ...turn(a, -1)])
-  return { loop, up, down }
-}
+// Loop paths (rope.ts)
 
 /** Rods along a list of points (a cable), into parts. */
 function cableParts(pts: V3[], r: number, color: string, out: Part[]) {
@@ -84,18 +30,6 @@ function cableParts(pts: V3[], r: number, color: string, out: Part[]) {
 
 // ---------------------------------------------------------------------------------------------------------
 // The chairlift
-
-const CHAIR_TOWERS: [number, number][] = [
-  [356, 7.5],
-  [378, 8.5],
-  [400, 9.5],
-  [423, 10.5],
-  [446, 10.5],
-  [469, 10.5],
-  [492, 10],
-  [515, 9],
-  [529, 7.2],
-]
 
 const lazy = <T,>(make: () => T) => {
   let v: T | null = null
@@ -114,15 +48,13 @@ const liftData = lazy(() => {
       heads.push({ x, y: y + H + 0.17 * s, z, s, ry: yaw })
       footings.push({ x, y: y + 0.25, z, s, ry: yaw })
       if (Math.hypot(x, z) < 596) colliders.push({ kind: 'cyl', x, y: y + 2, z, r: 0.95 * s, hh: 2 })
-      return y + H + (0.17 - 0.56) * s
+      return towerCableY(x, z, H, s)
     }
 
-    // Pine Peak Express
-    const a: V3 = [LIFT.x0, LIFT.wheelY, LIFT.z]
+    // Pine Peak Express (its rope loop is rope.ts's, shared with the ride's timing)
+    for (const [x, H] of CHAIR_TOWERS) addTower(x, LIFT.z, H, Math.PI / 2)
+    const express = expressRope()
     const topY = groundHeight(LIFT.x1, LIFT.z) + LIFT.wheelY
-    const b: V3 = [LIFT.x1, topY, LIFT.z]
-    const towers = CHAIR_TOWERS.map(([x, H]) => [x, addTower(x, LIFT.z, H, Math.PI / 2), LIFT.z] as V3)
-    const express = ropeLoop(a, b, towers.map((t) => [t[0], t[1], t[2]]), LIFT.gauge)
     cableParts(express.up, 0.035, '#2c2f36', cables)
     cableParts(express.down, 0.035, '#2c2f36', cables)
 
@@ -236,9 +168,9 @@ const summitTerminal = () => {
   parts.push(box([6.4, 0.18, 5.2], C.steelDark, [-0.6, wy + 2.2, 0]))
   parts.push(box([6.3, 0.35, 5.1], C.snow, [-0.6, wy + 2.4, 0]))
   parts.push(box([5.6, 0.4, 0.06], C.white, [-0.6, wy + 1.6, 2.53]))
-  // unloading ramp under the uphill line, sloping off to the side
-  parts.push(box([7, 0.35, 3.2], C.woodLight, [-4.5, 0.15, LIFT.gauge]))
-  parts.push(box([7, 0.1, 0.1], C.yellow, [-4.5, 0.36, LIFT.gauge - 1.55]))
+  // the unloading deck under the uphill line (its top is the ride's step-off surface: liftTiming.ts UNLOAD_DECK)
+  parts.push(box([7, 1.2, 3.2], C.woodLight, [-4.5, UNLOAD_DECK.top - 0.6, LIFT.gauge]))
+  parts.push(box([7, 0.1, 0.1], C.yellow, [-4.5, UNLOAD_DECK.top + 0.05, LIFT.gauge - 1.55]))
   parts.push(box([1.8, 2.4, 1.8], C.wood, [-3.5, 1.2, -3.2]))
   parts.push(box([2.1, 0.2, 2.1], '#4b3326', [-3.5, 2.5, -3.2]))
   parts.push(box([2.2, 0.25, 2.2], C.snow, [-3.5, 2.7, -3.2]))
