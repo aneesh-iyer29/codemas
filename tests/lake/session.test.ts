@@ -336,3 +336,31 @@ test('M during the first-gift cutaway ends fishing without the veil: under the m
   }
   assert.equal(current(), null)
 })
+
+test('a first gift that lands in a slot kept clear of an unsolved hide gets no cutaway: nothing is drawn there', async (t) => {
+  const { useFishUi } = await import('../../src/features/lake/run')
+  const { currentAvoid } = await import('../../src/features/lake/avoid')
+  const was = useGame.getState()
+  // an unsolved day hidden among the gifts, 4 m from the trunk: the slots around it are kept clear
+  useGame.setState({ questions: [{ day: 1, hide: { poi: 'tree', x: 4, z: 0 } }] as unknown as typeof was.questions, solves: {} })
+  const kept = currentAvoid()
+  assert.ok(kept.length > 0, 'slots kept clear')
+  const me = await newPlayer('local-avoid')
+  // a full pile's replacement lands in one of them
+  const tree = await scriptTree(async () => ({ gift: { ...me.gift(false), slot: kept[0] }, replaced: null, count: 120 }))
+  try {
+    await sitAt('poi-2')
+    t.mock.timers.enable({ apis: ['setTimeout'] })
+    await reelInGift()
+    await passCatchGap(t, tree)
+    for (let i = 0; i < 300 && run.reveal; i++) activityTick(DT)
+    assert.equal(run.reveal, 0, 'the card ended')
+    assert.equal(useFishUi.getState().caption, null, 'no cutaway')
+  } finally {
+    tree.restore()
+    me.done()
+    useGame.setState({ questions: was.questions, solves: was.solves })
+    await stopFishing(t)
+  }
+  assert.equal(current(), null)
+})
