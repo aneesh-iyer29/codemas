@@ -28,9 +28,9 @@ test('the next chair scoops a waiting rider up where they stand and sets them ov
     const { chair, wait } = nextChair(T0, 0.6)
     assert.ok(wait >= 0.6 && wait < 0.6 + 4, `wait ${wait.toFixed(2)} s`)
     const board = T0 + wait
-    // progress wraps round the loop, so right at the line it reads 0 or just under its top (period / ride)
+    // right at the line it reads 0 (not, by rounding, a whole loop on: period / ride)
     const p = rideProgress(chair, board)
-    assert.ok(p < 1e-3 || liftPeriod() / ride - p < 1e-3, `progress at boarding ${p}`)
+    assert.ok(Math.abs(p) < 1e-6, `progress at boarding ${p}`)
     for (const slot of [0, 1]) {
       // the seat arrives under the rider's feet at the yellow line (no sideways hop), about 1.2 m over the platform
       seatPose(chair, slot, board, out)

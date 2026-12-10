@@ -161,7 +161,10 @@ export function nextChair(T: number, lead = 0.6) {
 /** How far through the ride chair i is at time T (0 at boarding, 1 at stepping off; outside 0..1 off the ride). */
 export function rideProgress(i: number, T: number) {
   const L = table()
-  const d = mod(chairTau(i, T) - L.tLoad, L.tauLen)
+  let d = mod(chairTau(i, T) - L.tLoad, L.tauLen)
+  // a hair short of the load point (rounding, at the very moment of boarding) is just before boarding, not a whole
+  // loop after it
+  if (L.tauLen - d < 1e-9) d -= L.tauLen
   return d / (L.tUnload - L.tLoad)
 }
 
