@@ -98,8 +98,6 @@ const KEEP: Circle[] = [
   { x: YARD[0], z: YARD[1], r: 7.5 },
   ...YARD_TRACK.filter((_, i) => i % 4 === 0).map(([x, z]) => ({ x, z, r: 1.9 })),
   { x: FOLD.xz[0], z: FOLD.xz[1], r: FOLD.rad + 1.2 },
-  // the observatory's entrance arch on the walk in
-  (() => { const [x, z] = poiXZ(0, 44.6); return { x, z, r: 5.5 } })(),
   // the standing points of the review views (poi, left, right, outer): nothing tall right at the lens
   ...([[262, 3], [185, -12], [185, 12], [500, 4]] as [number, number][]).map(([r, o]) => {
     const [x, z] = obsXZ(r, o)
