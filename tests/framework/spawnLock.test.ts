@@ -1,16 +1,51 @@
 /**
- * The pre-launch spawn lock (spawnLock.ts): which builds lock, and when the plaza opens, by whose clock.
+ * The pre-launch spawn lock (spawnLock.ts): which builds lock, when the plaza opens and by whose clock, and how that
+ * clock is read.
  */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { LAUNCH, SPAWN } from '../../src/lib/config.ts'
-import { insideSpawnPlaza, lockedAt, lockFlag, SPAWN_PLAZA, standsInsidePlaza, WAIT_MS, type LockClock } from '../../src/lib/spawnLock.ts'
+import {
+  baseStale,
+  insideSpawnPlaza,
+  lockedAt,
+  lockFlag,
+  nextReadingIn,
+  readingBase,
+  SPAWN_PLAZA,
+  standsInsidePlaza,
+  WAIT_MS,
+  type LockClock,
+} from '../../src/lib/spawnLock.ts'
 
 const L = LAUNCH.getTime()
 const DAY = 86_400_000
-const local: LockClock = { measuring: false, startedMono: 0, base: null }
-const waiting: LockClock = { measuring: true, startedMono: 1_000, base: null }
-const answered = (server: number, mono: number): LockClock => ({ measuring: true, startedMono: 0, base: { server, mono } })
+const local: LockClock = { measuring: false, startedMono: 0, base: null, opened: false }
+const waiting: LockClock = { measuring: true, startedMono: 1_000, base: null, opened: false }
+const answered = (server: number, mono: number, wall = mono): LockClock => ({
+  measuring: true,
+  startedMono: 0,
+  base: { server, mono, wall },
+  opened: false,
+})
+
+/** A second copy of the module, loaded with ?lock in the page's address so that it locks. */
+async function lockedCopy(tag: string) {
+  const g = globalThis as { location?: { search: string } }
+  const had = 'location' in g
+  const old = g.location
+  g.location = { search: '?lock' }
+  try {
+    return await import(`../../src/lib/spawnLock.ts?copy=${tag}`)
+  } finally {
+    if (had) g.location = old
+    else delete g.location
+  }
+}
+
+const flush = async () => {
+  for (let i = 0; i < 6; i++) await new Promise((r) => setImmediate(r))
+}
 
 test('the real site locks by default; the demo, dev and a test build with VITE_LOCK_SPAWN=0 do not', () => {
   assert.equal(lockFlag({ PROD: true }, ''), true)
@@ -50,12 +85,130 @@ test("once the server has answered its clock decides, however far the computer's
   assert.equal(lockedAt(true, answered(L + 60_000, 0), L - DAY, 0), false)
 })
 
+test("once the server's time has opened the plaza, a later reading can't shut it", () => {
+  const reopened = { ...answered(L - 60_000, 0), opened: true }
+  assert.equal(lockedAt(true, reopened, L - DAY, 0), false)
+})
+
 test('before the server answers the gate stays shut for WAIT_MS, then goes by the device clock', () => {
   assert.equal(lockedAt(true, waiting, L - 1, 1_000), true)
   assert.equal(lockedAt(true, waiting, L - 1, 1_000 + WAIT_MS * 10), true) // device before launch: shut regardless
   assert.equal(lockedAt(true, waiting, L + DAY, 1_000), true) // device after launch: shut while waiting...
   assert.equal(lockedAt(true, waiting, L + DAY, 1_000 + WAIT_MS - 1), true)
   assert.equal(lockedAt(true, waiting, L + DAY, 1_000 + WAIT_MS), false) // ...then the device clock
+})
+
+test('a reading goes stale when wall and monotonic time drift apart: a sleep, or a moved device clock', () => {
+  const c = answered(L - DAY, 1_000, 5_000)
+  assert.equal(baseStale(c, 5_000 + 60_000, 1_000 + 60_000), false) // a minute on both clocks
+  assert.equal(baseStale(c, 5_000 + 3_600_000, 1_000 + 60_000), true) // an hour of wall time but a minute awake: a sleep
+  assert.equal(baseStale(c, 5_000 - 30_000, 1_000 + 1_000), true) // the device clock set back
+  assert.equal(baseStale(local, 0, 0), false)
+})
+
+test('a slow reading never replaces a good base, only a stale one or none, and one slept through is dropped', () => {
+  // the server read its clock halfway through the round trip
+  assert.deepEqual(readingBase(waiting, L - DAY, 1_000, 1_200, 1_000, 1_200), { server: L - DAY + 100, mono: 1_200, wall: 1_200 })
+  // a 3 s round trip: kept out while there's a good base, taken when there's none
+  assert.equal(readingBase(answered(L - DAY, 1_000), L, 2_000, 5_000, 2_000, 5_000), null)
+  assert.deepEqual(readingBase(waiting, L, 2_000, 5_000, 2_000, 5_000), { server: L + 1_500, mono: 5_000, wall: 5_000 })
+  // ...or when the base is stale: the device slept an hour since it was read
+  assert.deepEqual(readingBase(answered(L - DAY, 1_000), L, 2_000, 5_000, 3_602_000, 3_605_000), {
+    server: L + 1_500,
+    mono: 5_000,
+    wall: 3_605_000,
+  })
+  // a request the device slept through (an hour of wall time in 100 ms awake) can't be placed, nor a junk answer
+  assert.equal(readingBase(waiting, L, 2_000, 2_100, 2_000, 3_602_100), null)
+  assert.equal(readingBase(waiting, Number.NaN, 0, 100, 0, 100), null)
+})
+
+test('readings come every minute before launch and every ten after, with quick retries after a failure', () => {
+  assert.equal(nextReadingIn(0, false), 60_000)
+  assert.equal(nextReadingIn(0, true), 600_000)
+  assert.deepEqual([1, 2, 3, 4, 5, 6].map((f) => nextReadingIn(f, false)), [3_000, 6_000, 12_000, 24_000, 48_000, 60_000])
+  assert.equal(nextReadingIn(9, true), 600_000)
+})
+
+test("the plaza opens by the server's time and stays open, and serverNow carries that time forward", async () => {
+  const m = await lockedCopy('latch')
+  assert.equal(m.LOCK_SPAWN, true)
+  const c = m.lockClockForTests as LockClock
+  c.measuring = true
+  c.base = { server: L - 60_000, mono: performance.now(), wall: Date.now() }
+  assert.equal(m.spawnLocked(), true)
+  assert.ok(Math.abs(m.serverNow() - (L - 60_000)) < 1_000)
+  c.base = { server: L + 1_000, mono: performance.now(), wall: Date.now() }
+  assert.equal(m.spawnLocked(), false)
+  assert.equal(c.opened, true)
+  // a late reading that puts the server's time back before launch doesn't shut it again, nor restart a countdown
+  c.base = { server: L - 2_000, mono: performance.now(), wall: Date.now() }
+  assert.equal(m.spawnLocked(), false)
+  assert.ok(m.serverNow() >= L)
+})
+
+test("serverNow is the device's clock where the lock reads nothing", async () => {
+  const m = await import('../../src/lib/spawnLock.ts')
+  assert.equal(m.LOCK_SPAWN, false)
+  assert.ok(Math.abs(m.serverNow() - Date.now()) < 1_000)
+})
+
+test("a sleep or a moved device clock makes the lock read the server's clock again at once", async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: 1_000_000 })
+  const m = await lockedCopy('stale')
+  let calls = 0
+  m.startSpawnLockClock(() => {
+    calls++
+    return Promise.resolve(L - DAY)
+  })
+  await flush()
+  assert.equal(calls, 1)
+  assert.equal(m.spawnLocked(), true)
+  assert.equal(calls, 1) // nothing stale yet
+  // an hour of wall time passes in no time awake: the device slept, so the reading is an hour behind
+  t.mock.timers.setTime(1_000_000 + 3_600_000)
+  assert.equal(m.spawnLocked(), true) // still shut on the old reading...
+  assert.equal(calls, 2) // ...while it reads the server's clock again
+  await flush()
+  assert.equal((m.lockClockForTests as LockClock).base?.wall, 1_000_000 + 3_600_000)
+  m.serverNow()
+  m.spawnLocked()
+  assert.equal(calls, 2) // and the new reading isn't stale
+})
+
+test('a failed or stuck reading is retried within seconds, then readings come once a minute', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const m = await lockedCopy('retry')
+  let calls = 0
+  m.startSpawnLockClock(() => {
+    calls++
+    if (calls === 1) return Promise.reject(new Error('offline'))
+    if (calls === 2) return new Promise<number>(() => {}) // never answers
+    return Promise.resolve(L - DAY)
+  })
+  await flush()
+  assert.equal(calls, 1)
+  t.mock.timers.tick(2_999)
+  await flush()
+  assert.equal(calls, 1)
+  t.mock.timers.tick(1)
+  await flush()
+  assert.equal(calls, 2) // retried 3 s after the failure
+  t.mock.timers.tick(5_000) // the stuck reading is given up...
+  await flush()
+  t.mock.timers.tick(5_999)
+  await flush()
+  assert.equal(calls, 2)
+  t.mock.timers.tick(1)
+  await flush()
+  assert.equal(calls, 3) // ...and the next try comes 6 s later, and answers
+  assert.ok((m.lockClockForTests as LockClock).base)
+  t.mock.timers.tick(59_999)
+  await flush()
+  assert.equal(calls, 3)
+  t.mock.timers.tick(1)
+  await flush()
+  assert.equal(calls, 4) // then once a minute
 })
 
 test('the plaza is the circle Spawn.tsx fences: 34 m around a point 12 m in front of spawn', () => {
