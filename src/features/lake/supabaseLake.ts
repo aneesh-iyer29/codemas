@@ -14,6 +14,8 @@
  * - Names and ribbons: the server follows a profile save at most once every 10 s (0008). FOLLOW_DELAY_MS after this
  *   page sees the player's own name or coat change (after the last change of a burst), and once on its first read for
  *   each signed-in player, `lake_follow_me` catches up whatever that skipped, a tab closed inside the window included.
+ *   Asked inside the window, it answers the milliseconds left, and the page asks once more then. An error is only
+ *   logged, never retried: a project without the function costs one failed call per change or load.
  */
 import type { RealtimeChannel } from '@supabase/supabase-js'
 import { registerErrorCodes, worldNow, type Kernel } from '../../activity'
@@ -35,6 +37,8 @@ const STALE_MS = 60_000
  * `lake_follow_me` to catch up: just past the profile follow's 10 s throttle (0008), so that the call gets through.
  */
 export const FOLLOW_DELAY_MS = 11_000
+/** The one retry after `lake_follow_me` answers the milliseconds left in the window comes this much after them. */
+export const FOLLOW_RETRY_PAD_MS = 250
 
 /** The signed-in player as the page knows them: their id, username and coat (null while unknown). */
 export type OwnLook = { id: string | null; username: string | null; coat: string | null }
@@ -108,6 +112,8 @@ export function supabaseLake(k: Kernel, watchLook?: WatchLook): LakeApi {
   let look: OwnLook | null = null
   let followTimer: ReturnType<typeof setTimeout> | null = null
   let offLook: (() => void) | null = null
+  /** Bumped by clearFollow: a lake_follow_me answer from a call made before then starts no retry. */
+  let followGen = 0
 
   const sourceOf = (g: LakeGift | null): PileChange['source'] => (g && mine.delete(g.slot) ? 'me' : 'remote')
 
@@ -137,10 +143,24 @@ export function supabaseLake(k: Kernel, watchLook?: WatchLook): LakeApi {
     }
   }
 
-  /** Asks the server to bring the player's gifts up to their name and ribbon (lake_follow_me). Nothing waits on it. */
-  function followMe() {
+  /**
+   * Asks the server to bring the player's gifts up to their name and ribbon (lake_follow_me). Nothing waits on it.
+   * Inside the window it answers the milliseconds left, and one retry comes then: not if the wait was dropped since
+   * (another player, or the last listener gone: clearFollow), nor while another call is already waiting. An error is
+   * only logged.
+   */
+  function followMe(retry = true) {
     if (!k.userId()) return
-    k.rpc('lake_follow_me').catch((e) => console.warn('[lake] lake_follow_me failed', e))
+    const gen = followGen
+    k.rpc<unknown>('lake_follow_me')
+      .then((left) => {
+        if (!retry || typeof left !== 'number' || !(left > 0) || gen !== followGen || followTimer) return
+        followTimer = setTimeout(() => {
+          followTimer = null
+          followMe(false)
+        }, Math.min(left, FOLLOW_DELAY_MS) + FOLLOW_RETRY_PAD_MS)
+      })
+      .catch((e) => console.warn('[lake] lake_follow_me failed', e))
   }
 
   /** After a read: the first one for this player on this page asks lake_follow_me, for a follow that was skipped. */
@@ -151,9 +171,11 @@ export function supabaseLake(k: Kernel, watchLook?: WatchLook): LakeApi {
     followMe()
   }
 
+  /** Drops the wait for a call, and any retry an answer still on its way would start (`followGen`). */
   function clearFollow() {
     if (followTimer) clearTimeout(followTimer)
     followTimer = null
+    followGen++
   }
 
   /**
@@ -245,8 +267,9 @@ export function supabaseLake(k: Kernel, watchLook?: WatchLook): LakeApi {
 
   function start() {
     offUser = k.onUser(() => {
-      // another player, with their own right to the channel
+      // another player, with their own right to the channel; the last one's wait for lake_follow_me goes
       drop()
+      clearFollow()
       if (retryTimer) clearTimeout(retryTimer)
       retryMs = RETRY_MIN
       open()

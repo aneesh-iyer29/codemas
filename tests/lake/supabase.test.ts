@@ -10,7 +10,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import type { Kernel } from '../../src/lib/backend.ts'
-import { FOLLOW_DELAY_MS, nameKey, parseTime, PILE_COLUMNS, rowToGift, supabaseLake, type OwnLook, type WatchLook } from '../../src/features/lake/supabaseLake.ts'
+import { FOLLOW_DELAY_MS, FOLLOW_RETRY_PAD_MS, nameKey, parseTime, PILE_COLUMNS, rowToGift, supabaseLake, type OwnLook, type WatchLook } from '../../src/features/lake/supabaseLake.ts'
 import { PILE_CAP } from '../../src/features/lake/lakePile.ts'
 import type { CatchInput, PileChange } from '../../src/features/lake/types.ts'
 import { applySkew } from '../../src/lib/worldTime.ts'
@@ -543,4 +543,200 @@ test('a burst of changes to my own name or coat asks lake_follow_me once, FOLLOW
   look('Other', '#ee0000', 'uuid-other')
   t.mock.timers.tick(30_000)
   assert.equal(follows(f), 1)
+})
+
+/** A watcher the test drives: `look(...)` is the store's player changing. */
+function watcher(first: OwnLook) {
+  let emit: (l: OwnLook) => void = () => {}
+  const watch: WatchLook = (cb) => {
+    emit = cb
+    cb(first)
+    return () => {
+      emit = () => {}
+    }
+  }
+  const look = (username: string, coat: string, id = 'uuid-me') => emit({ id, username, coat })
+  return { watch, look }
+}
+
+test('lake_follow_me answered inside the window: one retry when it opens, never a second, and none after an error', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const f = fakeKernel()
+  const answers: (number | Error)[] = [4000, 3000]
+  f.setRpc(async (fn) => {
+    if (fn !== 'lake_follow_me') return null
+    const a = answers.shift() ?? 0
+    if (a instanceof Error) throw a
+    return a
+  })
+  const w = watcher({ id: 'uuid-me', username: 'Tester1', coat: '#aa0000' })
+  const api = supabaseLake(f.k, w.watch)
+  const off = api.subscribe(() => {})
+  w.look('Tester1', '#bb0000')
+  t.mock.timers.tick(FOLLOW_DELAY_MS)
+  await tick()
+  assert.equal(follows(f), 1)
+  // 4000 ms left: the retry comes just after them
+  t.mock.timers.tick(4000 + FOLLOW_RETRY_PAD_MS - 1)
+  assert.equal(follows(f), 1)
+  t.mock.timers.tick(1)
+  await tick()
+  assert.equal(follows(f), 2, 'the retry')
+  // the retry answered 3000 too (another save shut the window again): no second retry
+  t.mock.timers.tick(60_000)
+  await tick()
+  assert.equal(follows(f), 2)
+  // an error is logged and not retried
+  const warn = t.mock.method(console, 'warn', () => {})
+  answers.push(new Error('PGRST202'))
+  w.look('Tester1', '#cc0000')
+  t.mock.timers.tick(FOLLOW_DELAY_MS)
+  await tick()
+  t.mock.timers.tick(60_000)
+  await tick()
+  assert.equal(follows(f), 3)
+  assert.equal(warn.mock.calls.length, 1)
+  off()
+})
+
+test('a waiting retry gives way to a newer change, to another player, and to the last listener leaving', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const f = fakeKernel()
+  const answers: number[] = []
+  f.setRpc(async (fn) => (fn === 'lake_follow_me' ? (answers.shift() ?? 0) : null))
+  const w = watcher({ id: 'uuid-me', username: 'Tester1', coat: '#aa0000' })
+  const api = supabaseLake(f.k, w.watch)
+  let off = api.subscribe(() => {})
+  // a retry waits 5 s; a newer change before then: its own call, FOLLOW_DELAY_MS after it, and no retry before
+  answers.push(5000)
+  w.look('Tester1', '#bb0000')
+  t.mock.timers.tick(FOLLOW_DELAY_MS)
+  await tick()
+  assert.equal(follows(f), 1)
+  w.look('Tester1', '#cc0000')
+  t.mock.timers.tick(5000 + FOLLOW_RETRY_PAD_MS)
+  await tick()
+  assert.equal(follows(f), 1, 'the newer change dropped the retry')
+  t.mock.timers.tick(FOLLOW_DELAY_MS - 5000 - FOLLOW_RETRY_PAD_MS)
+  await tick()
+  assert.equal(follows(f), 2, "the newer change's call")
+  // a retry waiting, and another player signs in: dropped
+  answers.push(5000)
+  w.look('Tester1', '#dd0000')
+  t.mock.timers.tick(FOLLOW_DELAY_MS)
+  await tick()
+  assert.equal(follows(f), 3)
+  w.look('Other', '#dd0000', 'uuid-other')
+  t.mock.timers.tick(60_000)
+  await tick()
+  assert.equal(follows(f), 3, "another player's look dropped the retry")
+  off()
+  // an answer that comes back after the last listener left starts nothing
+  off = api.subscribe(() => {})
+  let answer!: (n: number) => void
+  f.setRpc((fn) => (fn === 'lake_follow_me' ? new Promise((r) => (answer = r)) : Promise.resolve(null)))
+  w.look('Other', '#ee0000', 'uuid-other')
+  w.look('Other', '#ff0000', 'uuid-other')
+  t.mock.timers.tick(FOLLOW_DELAY_MS)
+  assert.equal(follows(f), 4)
+  off()
+  answer(5000)
+  await tick()
+  t.mock.timers.tick(60_000)
+  await tick()
+  assert.equal(follows(f), 4)
+})
+
+test("an answer for one player brings no retry once another has signed in on this page", async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const f = fakeKernel()
+  const answers: ((n: number) => void)[] = []
+  f.setRpc((fn) => (fn === 'lake_follow_me' ? new Promise<number>((r) => answers.push(r)) : Promise.resolve(null)))
+  const api = supabaseLake(f.k)
+  const off = api.subscribe(() => {})
+  await api.load()
+  assert.equal(follows(f), 1)
+  // another account signs in before the first player's answer comes back: its own first read asks for it
+  f.signIn('uuid-other', 'Other')
+  await tick()
+  assert.equal(follows(f), 2)
+  answers[1](0)
+  answers[0](3000)
+  await tick()
+  t.mock.timers.tick(60_000)
+  await tick()
+  assert.equal(follows(f), 2, "no retry for the first player's answer")
+  off()
+})
+
+test("a first read's answer while a change's call is waiting starts no retry: that call is coming anyway", async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const f = fakeKernel()
+  const answers = [5000]
+  f.setRpc(async (fn) => (fn === 'lake_follow_me' ? (answers.shift() ?? 0) : null))
+  const w = watcher({ id: 'uuid-me', username: 'Tester1', coat: '#aa0000' })
+  const api = supabaseLake(f.k, w.watch)
+  const off = api.subscribe(() => {})
+  // the first read is slow, and the player saves a coat meanwhile
+  const open = f.hold()
+  const loaded = api.load()
+  w.look('Tester1', '#bb0000')
+  open()
+  await loaded
+  await tick()
+  assert.equal(follows(f), 1, "the first read's call")
+  t.mock.timers.tick(5000 + FOLLOW_RETRY_PAD_MS)
+  await tick()
+  assert.equal(follows(f), 1, "no retry: the change's call is waiting")
+  t.mock.timers.tick(FOLLOW_DELAY_MS - 5000 - FOLLOW_RETRY_PAD_MS)
+  await tick()
+  assert.equal(follows(f), 2, "the change's call")
+  t.mock.timers.tick(60_000)
+  await tick()
+  assert.equal(follows(f), 2)
+  off()
+})
+
+test("the first read's lake_follow_me, answered inside the window, is retried once too", async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const f = fakeKernel()
+  const answers = [2000, 0, 3_600_000]
+  f.setRpc(async (fn) => (fn === 'lake_follow_me' ? (answers.shift() ?? 0) : null))
+  const api = supabaseLake(f.k)
+  const off = api.subscribe(() => {})
+  await api.load()
+  await tick()
+  assert.equal(follows(f), 1)
+  t.mock.timers.tick(2000 + FOLLOW_RETRY_PAD_MS)
+  await tick()
+  assert.equal(follows(f), 2)
+  // an answer past the 10 s window (a server clock gone wrong) waits no longer than a change would
+  f.signIn('uuid-other', 'Other')
+  await tick()
+  assert.equal(follows(f), 3)
+  t.mock.timers.tick(FOLLOW_DELAY_MS + FOLLOW_RETRY_PAD_MS - 1)
+  assert.equal(follows(f), 3)
+  t.mock.timers.tick(1)
+  await tick()
+  assert.equal(follows(f), 4)
+  off()
+})
+
+test("a refusal that comes back after New York's midnight is remembered for the day of the catch, not the next", async (t) => {
+  // 23:59:59 on Dec 15 in New York, on a world clock with no skew: the day is taken before the RPC is awaited
+  t.mock.timers.enable({ apis: ['Date'], now: Date.UTC(2026, 11, 16, 4, 59, 59) })
+  applySkew(0)
+  const f = fakeKernel()
+  const api = supabaseLake(f.k)
+  let refuse!: () => void
+  f.setRpc((fn) => (fn === 'catch_gift' ? new Promise((_, reject) => (refuse = () => reject(new Error('DAILY_LIMIT')))) : Promise.resolve(null)))
+  const asked = api.catchGift(plain)
+  // the refusal arrives two seconds later, on Dec 16
+  t.mock.timers.tick(2000)
+  refuse()
+  await assert.rejects(asked, /DAILY_LIMIT/)
+  // it was Dec 15's limit: the first catch of Dec 16 reaches the server
+  f.setRpc(async () => ({ gift: row(1, 'Tester1'), replaced: null, count: 2 }))
+  assert.equal((await api.catchGift(plain)).gift.slot, 1)
+  assert.equal(f.rpcs.filter((r) => r.fn === 'catch_gift').length, 2)
 })
