@@ -90,7 +90,7 @@ export { prefersReducedMotion } from './hooks'
  *   `hand-r`, `feet` and `seat` that follow the posed avatar: hang props on it (sled, skis, rod). Null for no remote.
  * - `forEachRemote(cb)` walks every remote with this frame's pose (`r.bot` marks demo players).
  * - `injectRemote(state)` adds or updates a demo player (`bot:` or `ghost:` ids; only while SHOW_OTHER_PLAYERS is on,
- *   in dev builds or with `?demo=1`, never with `?bots=0`); `removeRemote(id)` takes one away. Bots never count toward
+ *   wherever the demo is on (`kernel.demo`), never with `?bots=0`); `removeRemote(id)` takes one away. Bots never count toward
  *   `remoteCount`.
  * Positions follow the `player.pos` convention (avatar root + 1.6 m); each pose's contact points are in Avatar.tsx.
  *
@@ -199,8 +199,9 @@ export { featureOn } from '../features/flags'
  *   the old player then: load it again. Local mode keeps one player per tab (`?as=name` signs a tab in as that player
  *   and survives its reloads), with ids `local-<name>`.
  * - `kernel.kv`: device storage under `codemas:` ({@link LocalKV}); put `kernel.userId()` in per-player keys.
- * - `kernel.demo`: dev builds or `?demo=1`. Fake players, names, seeds and board rows appear only while it is true;
- *   production's local mode invents nobody (in dev, `?demo=0` previews that; add `&bots=0` to hide the presence bots).
+ * - `kernel.demo`: dev and demo builds (unless `?demo=0`), or `?demo=1` in any build. Fake players, names, seeds, board
+ *   rows and the presence bots appear only while it is true; production's local mode invents nobody (`?demo=0` previews
+ *   that; `?bots=0` hides only the bots).
  * - `kernel.db.from('t')`: your tables in this build's edition, for direct reads (null in local mode); write with `rpc`.
  *   `kernel.schema` is the edition's schema (`'live'` or `'public'`) and `kernel.topic('x')` its Realtime topic (`x` for
  *   the beta, `live:x` for the real event): a `postgres_changes` feed is a private channel on `topic(...)` filtered on

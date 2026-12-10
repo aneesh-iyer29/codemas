@@ -20,6 +20,7 @@
  * about 37 movers or 52 idle players at once: interest management (P1) is the next step after that.
  */
 import * as THREE from 'three'
+import { kernel } from '../lib/backend'
 import { PRESENCE_BUDGET, SHOW_OTHER_PLAYERS } from '../lib/config'
 import { player, remotes, type Remote } from '../lib/runtime'
 import { useGame } from '../lib/store'
@@ -137,13 +138,12 @@ const recvEv = meter()
 
 // ---- demo players ----------------------------------------------------------------------------------------------------
 /**
- * Whether demo players may exist: dev builds or `?demo=1`, and not `?bots=0`. F4's `kernel.demo` replaces the first
- * half of this test.
+ * Whether demo players may exist: wherever the demo is on (`kernel.demo`: dev and demo builds unless `?demo=0`, or
+ * `?demo=1` in any build), and not with `?bots=0`.
  */
 export function demoPlayers(): boolean {
-  const q = typeof location !== 'undefined' ? new URLSearchParams(location.search) : null
-  const demo = !!import.meta.env?.DEV || q?.get('demo') === '1'
-  return demo && q?.get('bots') !== '0'
+  if (!kernel.demo) return false
+  return typeof location === 'undefined' || new URLSearchParams(location.search).get('bots') !== '0'
 }
 
 // ---- views ---------------------------------------------------------------------------------------------------------
@@ -320,8 +320,8 @@ export function remoteList(): readonly RemoteRt[] {
 
 /**
  * Adds or updates a demo player: ids `bot:…` or `ghost:…`, only while other players are on (SHOW_OTHER_PLAYERS) and
- * demo players may exist (dev builds or `?demo=1`; not with `?bots=0`). Bots never count toward `remoteCount` and
- * never time out; `removeRemote` takes them away. Their name tags come from `s.username`.
+ * demo players may exist (wherever the demo is on, `kernel.demo`; not with `?bots=0`). Bots never count toward
+ * `remoteCount` and never time out; `removeRemote` takes them away. Their name tags come from `s.username`.
  */
 export function injectRemote(s: PlayerState): void {
   if (!SHOW_OTHER_PLAYERS || !demoPlayers()) return

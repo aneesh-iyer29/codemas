@@ -18,8 +18,8 @@
  *                       feature's error path); `ski:chunk` fails them as a deploy that replaced the chunk would (the
  *                       "new version" path). Comma-separate several
  *   ?perf=1             log `PERF avg=… p95=…` (frame times, ms) 5 s after the world is ready
- *   ?demo=0             preview production's local mode: no invented players, names or board rows (backend.ts);
- *                       ?bots=0 keeps demo bots out (presence.ts)
+ *   ?demo=0             preview production's local mode: no invented players, names, board rows or presence bots
+ *                       (backend.ts); ?bots=0 keeps only the bots out (presence.ts)
  */
 // `?.`: Node (tests, sims) has no import.meta.env; Vite still replaces the whole expression with false in builds
 const q = import.meta.env?.DEV && typeof location !== 'undefined' ? new URLSearchParams(location.search) : null

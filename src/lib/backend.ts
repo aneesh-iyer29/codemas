@@ -34,8 +34,8 @@ const query = typeof location !== 'undefined' ? new URLSearchParams(location.sea
  */
 const DEMO_BUILD = import.meta.env.VITE_DEMO === '1'
 /**
- * Demo content (fake players, names, seeds and board rows): dev and demo builds, or `?demo=1` in any build. In dev,
- * `?demo=0` previews production's local mode (add `&bots=0` for the presence bots).
+ * Demo content (fake players, names, seeds, board rows and the presence bots): dev and demo builds, or `?demo=1` in any
+ * build. In dev and demo builds, `?demo=0` previews production's local mode (`?bots=0` hides only the presence bots).
  */
 const DEMO = import.meta.env.DEV || DEMO_BUILD ? query?.get('demo') !== '0' : query?.get('demo') === '1'
 
