@@ -939,7 +939,7 @@ function build(): ObservatoryBuild {
     const planets: [number, number, string, number, number][] = [
       // [side, z, colour, radius, extra: 0 none, 1 earth, 2 jupiter, 3 saturn, 4 uranus]
       [-1, 20, '#a8988a', 0.09, 0], [1, 21.3, '#e0c27a', 0.15, 0], [-1, 23.6, '#3a7ab8', 0.16, 1], [1, 24.9, '#c0503a', 0.12, 0],
-      [-1, 27.9, '#d8a878', 0.34, 2], [1, 28.9, '#e0c890', 0.28, 3], [-1, 30.4, '#9fd8e0', 0.22, 4], [1, 31.2, '#3a5ab8', 0.21, 0],
+      [1, 26.6, '#d8a878', 0.34, 2], [1, 28.1, '#e0c890', 0.28, 3], [1, 29.6, '#9fd8e0', 0.22, 4], [1, 31.0, '#3a5ab8', 0.21, 0],
     ]
     for (const [side, z, c, r, extra] of planets) {
       const x = side * 3.8
