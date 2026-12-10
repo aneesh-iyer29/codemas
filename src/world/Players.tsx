@@ -314,6 +314,9 @@ function placeAnchor(rt: RemoteRt, solved: boolean) {
   const p = rt.pose
   a.position.set(p.pos.x, p.pos.y - 1.6, p.pos.z)
   a.rotation.set(0, p.yaw, 0)
+  // the documented contract (activity/index.ts): hidden while its remote isn't drawn, so props hung on it hide and
+  // instanced props skip it
+  a.visible = solved
   if (!solved) return
   partAnchors(parts, anchorPts)
   for (let i = 0; i < 4 && i < a.children.length; i++) {
@@ -380,6 +383,9 @@ export function Multiplayer() {
     }
   }, [id])
 
+  // priority -0.5 (FEATURES.md §2.2): after CameraDirector (-1), so ranking by distance reads this frame's camera, and
+  // before every feature frame (0), so a feature reading a remote's pose or anchor (sled, skis) sees this frame's,
+  // and an anchor's `visible`, whatever order things mounted in
   useFrame((_, dt) => {
     if (me.current) presenceTick(dt, me.current)
     const list = remoteList()
@@ -439,7 +445,7 @@ export function Multiplayer() {
     mid.end()
     far.end()
     tags.end()
-  })
+  }, -0.5)
 
   return <primitive object={scene.root} />
 }
