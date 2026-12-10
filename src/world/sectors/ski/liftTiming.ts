@@ -163,8 +163,8 @@ export function rideProgress(i: number, T: number) {
   const L = table()
   let d = mod(chairTau(i, T) - L.tLoad, L.tauLen)
   // a hair short of the load point (rounding, at the very moment of boarding) is just before boarding, not a whole
-  // loop after it
-  if (L.tauLen - d < 1e-9) d -= L.tauLen
+  // loop after it; the hair grows with the clock (T's own rounding outgrows a fixed 1e-9 s by about March 2027)
+  if (L.tauLen - d < 8 * Number.EPSILON * Math.max(Math.abs(T), L.tauLen)) d -= L.tauLen
   return d / (L.tUnload - L.tLoad)
 }
 
