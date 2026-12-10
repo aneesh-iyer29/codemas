@@ -20,28 +20,28 @@ const TAU = Math.PI * 2
 const DEG = Math.PI / 180
 
 /**
- * The giants as this sector draws them, after the rail corridor (train.md §4.8). A giant's trunk, root flares and low
- * lantern boughs reach about 10 m round it (times its scale); its crown, from about 12 m up, reaches 17 m and may
- * hang over the line far above the trains. A giant whose trunk stands within 8 m of the centreline is left out (the
- * one at θ 107.5 beside the Lantern Wood halt); one whose roots and boughs would come within 6 m of it moves straight
- * away from the line until they clear (the oak at θ 113.7, 5.3 m toward the tree). The biome's root mounds stay
- * where they were: the rail bed has flattened most of the two near the line.
+ * The giants and the railway (train.md §4.8). A giant's trunk, root flares and low lantern boughs reach about 10 m
+ * round it (times its scale); its crown, from about 12 m up, reaches 17 m and may hang over the line far above the
+ * trains. A giant whose trunk stands within 8 m of the centreline is left out (the one at θ 107.5 beside the Lantern
+ * Wood halt); one whose roots and boughs would come within 6 m of it moves straight away from the line until they
+ * clear (the oak at θ 113.9, 4.3 m toward the tree). The sector lays out with the biome's giants where they stand, so
+ * every draw (their lanterns', and the trees and scatter kept off them) runs as it did before the line came; then the
+ * corridor takes the giant it leaves out, with its lanterns and owl, and moves the other with its own. The biome's
+ * root mounds stay where they were: the rail bed has flattened most of the two near the line.
  */
-const GIANTS = (() => {
+const RAIL_FATE = (() => {
   const tc = { s: 0, d: 0 }
-  // i0: the giant's index in the biome's list, which picks its lanterns, owl and moss, so the others keep theirs
-  const out: ((typeof BIOME_GIANTS)[number] & { i0: number })[] = []
-  BIOME_GIANTS.forEach((gt, i0) => {
+  // index in the biome's list → null (left out) or where it stands instead
+  const out = new Map<number, { x: number; z: number } | null>()
+  BIOME_GIANTS.forEach((gt, i) => {
     const r = Math.hypot(gt.x, gt.z)
-    if (r < 160 || r > 360) return void out.push({ ...gt, i0 })
+    if (r < 160 || r > 360) return
     trackCoords(gt.x, gt.z, tc)
     const core = 10 * gt.s, ad = Math.abs(tc.d)
-    if (ad - core >= 6) out.push({ ...gt, i0 })
-    else if (ad >= 8) {
-      const k = (r + Math.sign(tc.d) * (core + 6 - ad)) / r
-      const x = gt.x * k, z = gt.z * k
-      out.push({ ...gt, x, z, u: uOf(x, z), v: vOf(x, z), i0 })
-    }
+    if (ad - core >= 6) return
+    if (ad < 8) return void out.set(i, null)
+    const k = (r + Math.sign(tc.d) * (core + 6 - ad)) / r
+    out.set(i, { x: gt.x * k, z: gt.z * k })
   })
   return out
 })()
@@ -290,25 +290,33 @@ export function makeLayout(lm: { great: Landmark; ridge: Landmark; gate: Landmar
   const groundAt = (lz: number) => g(wX(bridgeC.u + lz, 8), wZ(bridgeC.u + lz, 8))
 
   // ---- giant trees -----------------------------------------------------------------------------------------
+  // (where the biome has them: the railway takes or moves its giants after the last draw, RAIL_FATE)
   const giants: Item[][] = [[], [], []]
-  GIANTS.forEach((gt) => {
+  /** what belongs to each giant the railway takes or moves */
+  const ofGiant = new Map<number, { kind: number; item: Item; col: Shape; lanterns: Item[]; owl?: Item }>()
+  BIOME_GIANTS.forEach((gt, i) => {
     const y = g(gt.x, gt.z) - 0.35
-    giants[gt.kind].push({ x: gt.x, y, z: gt.z, s: gt.s, ry: gt.yaw })
+    const item: Item = { x: gt.x, y, z: gt.z, s: gt.s, ry: gt.yaw }
+    giants[gt.kind].push(item)
     const spec = giantSpecs[gt.kind]
-    cols.push({ kind: 'cyl', x: gt.x, y: y + 4.5, z: gt.z, r: spec.trunkR * gt.s, hh: 4.5 })
+    const col: Shape = { kind: 'cyl', x: gt.x, y: y + 4.5, z: gt.z, r: spec.trunkR * gt.s, hh: 4.5 }
+    cols.push(col)
     occ.add(gt.x, gt.z, spec.trunkR * gt.s + 0.6)
+    if (RAIL_FATE.has(i)) ofGiant.set(i, { kind: gt.kind, item, col, lanterns: [] })
   })
   // lanterns hang from the giants that stand by a path or a trail
-  GIANTS.forEach((gt) => {
-    const i = gt.i0
+  BIOME_GIANTS.forEach((gt, i) => {
     const near = Math.min(trailDist(gt.u, gt.v), gt.u < 320 ? Math.abs(gt.v) : 99)
     if (near > 26) return
     const spec = giantSpecs[gt.kind]
     const c = Math.cos(gt.yaw), s = Math.sin(gt.yaw)
+    const mine = ofGiant.get(i)?.lanterns
     spec.hooks.forEach((h, k) => {
       if ((k + i) % 3 === 2) return
       const hx = h[0] * gt.s, hz = h[2] * gt.s
-      lanternsHung.push({ x: gt.x + hx * c + hz * s, y: g(gt.x, gt.z) - 0.35 + h[1] * gt.s, z: gt.z - hx * s + hz * c, ry: rand() * TAU })
+      const it: Item = { x: gt.x + hx * c + hz * s, y: g(gt.x, gt.z) - 0.35 + h[1] * gt.s, z: gt.z - hx * s + hz * c, ry: rand() * TAU }
+      lanternsHung.push(it)
+      mine?.push(it)
     })
   })
 
@@ -594,7 +602,7 @@ export function makeLayout(lm: { great: Landmark; ridge: Landmark; gate: Landmar
 
   // ---- trees: young broadleaf, bare winter trees, birch scrub ---------------------------------------------
   const nearGiant = (x: number, z: number, k: number) => {
-    for (const gt of GIANTS) if ((gt.x - x) ** 2 + (gt.z - z) ** 2 < (k * gt.s) ** 2) return true
+    for (const gt of BIOME_GIANTS) if ((gt.x - x) ** 2 + (gt.z - z) ** 2 < (k * gt.s) ** 2) return true
     return false
   }
   const young: Item[] = [], bare: Item[] = [], birch: Item[] = []
@@ -762,7 +770,7 @@ export function makeLayout(lm: { great: Landmark; ridge: Landmark; gate: Landmar
   // giants' surroundings get the moss, ferns, leaf drifts and toadstools
   const canopyAt = (x: number, z: number) => {
     let c = Math.max(0, 1 - Math.hypot(S.great.x - x, S.great.z - z) / 30)
-    for (const gt of GIANTS) {
+    for (const gt of BIOME_GIANTS) {
       const d = Math.hypot(gt.x - x, gt.z - z)
       if (d < 15 * gt.s) c = Math.max(c, 1 - d / (15 * gt.s))
     }
@@ -926,15 +934,17 @@ export function makeLayout(lm: { great: Landmark; ridge: Landmark; gate: Landmar
   }
   // a few giants by the trails have an owl on a low bough
   let gOwls = 0
-  GIANTS.forEach((gt) => {
-    const i = gt.i0
+  BIOME_GIANTS.forEach((gt, i) => {
     if (gOwls >= 5 || i % 4 !== 1) return
     if (trailDist(gt.u, gt.v) > 30 && (gt.u > 320 || Math.abs(gt.v) > 30)) return
     const spec = giantSpecs[gt.kind]
     const p = spec.perches[i % spec.perches.length]
     const c = Math.cos(gt.yaw), s = Math.sin(gt.yaw)
     const px = p[0] * gt.s, pz = p[2] * gt.s
-    owls.push({ x: gt.x + px * c + pz * s, y: g(gt.x, gt.z) - 0.35 + p[1] * gt.s, z: gt.z - px * s + pz * c, ry: yawOf(-gt.x, -gt.z) })
+    const it = { x: gt.x + px * c + pz * s, y: g(gt.x, gt.z) - 0.35 + p[1] * gt.s, z: gt.z - px * s + pz * c, ry: yawOf(-gt.x, -gt.z) }
+    owls.push(it)
+    const o = ofGiant.get(i)
+    if (o) o.owl = it
     gOwls++
   })
   // owl boxes get a resident on the roof now and then
@@ -983,11 +993,13 @@ export function makeLayout(lm: { great: Landmark; ridge: Landmark; gate: Landmar
   const patches: THREE.BufferGeometry[] = []
   const mossC = new THREE.Color('#40704f'), mossD = new THREE.Color('#2f5544'), rustC = new THREE.Color('#9a5a34')
   const patch = (x: number, z: number, r: number, c: THREE.Color, seed: number) => patches.push(featherDisc(x, z, r, c, 0.05 + (seed % 3) * 0.006, 0.38, seed, 14))
-  GIANTS.forEach((gt) => {
-    const i = gt.i0
+  BIOME_GIANTS.forEach((gt, i) => {
+    const to = RAIL_FATE.get(i)
+    if (to === null) return
+    const x = to?.x ?? gt.x, z = to?.z ?? gt.z
     const ang = gt.yaw + 1.1
-    patch(gt.x + Math.cos(ang) * 4.5 * gt.s, gt.z + Math.sin(ang) * 4.5 * gt.s, 3.2 + (i % 3), i % 2 ? mossC : mossD, i)
-    if (i % 3 === 0) patch(gt.x - Math.cos(ang) * 6 * gt.s, gt.z - Math.sin(ang) * 6 * gt.s, 2.4, rustC, i + 50)
+    patch(x + Math.cos(ang) * 4.5 * gt.s, z + Math.sin(ang) * 4.5 * gt.s, 3.2 + (i % 3), i % 2 ? mossC : mossD, i)
+    if (i % 3 === 0) patch(x - Math.cos(ang) * 6 * gt.s, z - Math.sin(ang) * 6 * gt.s, 2.4, rustC, i + 50)
   })
   for (let i = 0; i < 20; i++) {
     const ang = (i / 20) * TAU
@@ -995,6 +1007,35 @@ export function makeLayout(lm: { great: Landmark; ridge: Landmark; gate: Landmar
     patch(x, z, 2.6 + (i % 2), i % 3 ? mossC : rustC, 100 + i)
   }
   const ground = mergeGeometries(patches, false)!
+
+  // ---- the railway takes its giants (RAIL_FATE), after every draw ------------------------------------------------
+  // The one left out goes with its trunk's collider, its lanterns and its owl. The one moved takes them along, to the
+  // ground where it stands now, and what stands there goes as the draws would have kept it off a giant: a tree within
+  // 7 m (times the giant's scale), anything else on its trunk's footprint and 0.6 m round it, each with its collider
+  // (the oak at θ 113.9 stands now on a boulder, a fern and a bare tree's ground).
+  {
+    const gone = new Set<object>()
+    const standing = [posts, stakes, benches, bookPiles, pageItems, ...stacks, owlBoxes, signs, freeLibs, pillars, waystones, fence, holly, logs, stumps, boulders, snowberry, ferns, mushRed, mushGlow, leafPiles, fairy, squirrels]
+    for (const [i, to] of RAIL_FATE) {
+      const o = ofGiant.get(i)!
+      const mine: { x: number; y: number; z: number }[] = [o.item, o.col, ...o.lanterns, ...(o.owl ? [o.owl] : [])]
+      if (!to) {
+        for (const m of mine) gone.add(m)
+        continue
+      }
+      const dx = to.x - o.item.x, dz = to.z - o.item.z, dy = g(to.x, to.z) - g(o.item.x, o.item.z)
+      for (const m of mine) Object.assign(m, { x: m.x + dx, y: m.y + dy, z: m.z + dz })
+      const on = (it: { x: number; z: number }, r: number) => (it.x - to.x) ** 2 + (it.z - to.z) ** 2 < r * r
+      const tree = 7 * o.item.s!, foot = giantSpecs[o.kind].trunkR * o.item.s! + 0.6
+      for (const list of [young, bare, birch]) for (const it of list) if (on(it, tree)) gone.add(it)
+      for (const list of standing) for (const it of list) if (on(it, foot)) gone.add(it)
+    }
+    const spots = new Set<string>()
+    for (const list of [young, bare, birch, ...standing]) for (const it of list) if (gone.has(it)) spots.add(`${it.x},${it.z}`)
+    const sift = <T extends object>(list: T[], keep = (m: T) => !gone.has(m)) => list.splice(0, list.length, ...list.filter(keep))
+    for (const list of [...giants, young, bare, birch, ...standing, lanternsHung, owls]) sift<object>(list)
+    sift(cols, (c) => !gone.has(c) && !spots.has(`${c.x},${c.z}`))
+  }
 
   // colliders for the bridge, built in the sector (needs the deck height)
   return {

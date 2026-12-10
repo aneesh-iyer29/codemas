@@ -215,8 +215,9 @@ function build() {
   // torii over the path (and a small one at the trail to the bridge)
   const torii: Item[] = [
     ...[114, 128, 142].map((u) => ({ ...P(u, 0, -0.05), ry: YAW_IN, s: 1 })),
-    // (the big one by the POI stood 6 m inside the railway: it stands at r 275 now, train.md §4.8)
-    { ...P(275, 0, -0.05), ry: YAW_IN, s: 1.22 },
+    // (the big one by the POI stood 6 m inside the railway. train.md §4.8 moves it to r 275 or less: it stands at r 272,
+    // where the whole box round the turned 13.9 m gate keeps 6 m from the line; at r 275 that box reached 3.4 m)
+    { ...P(272, 0, -0.05), ry: YAW_IN, s: 1.22 },
     { ...P(160, -4.9, -0.05), ry: yawUV(0, 1), s: 0.62 },
     { ...P(171, -27.4, -0.05), ry: shrine.ry, s: 0.3 },
     { ...P(251, -51.6, -0.05), ry: gazebo.ry, s: 0.42 },
@@ -1155,6 +1156,7 @@ function build() {
     const BAMBOO: LocalBox[] = [[-2.64, 2.46, -2.16, 2.04], [-2.58, 2.04, -2.72, 2.16], [-2.27, 2.58, -2.29, 2.47]]
     const keep = <T extends Item>(list: T[], b: LocalBox) => list.splice(0, list.length, ...keepItems(list, b))
     keep(torii, BOX.torii)
+    if (import.meta.env?.DEV && !torii.some((t) => t.s === 1.22)) console.warn('springs: the railway clearance dropped the POI gateway torii (s 1.22)')
     keep(lanterns, BOX.lantern)
     keep(maples, BOX.maple0)
     keep(maples2, BOX.maple1)

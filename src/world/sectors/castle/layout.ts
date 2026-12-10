@@ -13,8 +13,8 @@ import { blocked } from '../frame'
 import { noise } from '../biomes/util'
 import { CREV_WALL, crevasseQuery, CREVASSES, CW, FLATS, MOUNDS, OUT, rampAt, riserR, riserW, SITES, TERRACE, VALLEY, valleyHalf, valleyOff, WIND } from '../biomes/castle'
 import { CLEARING_RADIUS, clockPos } from '../../../lib/config'
-import { itemClear, type LocalBox, railClear } from '../../rail/clear'
-import { railBlocked } from '../../rail/route'
+import { itemClear, type LocalBox, RAIL_CLEAR, railClear } from '../../rail/clear'
+import { railBlocked, trackCoords } from '../../rail/route'
 import { bridges, crystalCore, type Ctx, crystalSpireCluster, frozenCourt, greatArch, labyrinth, PILLAR_FLAME_Y, push } from './landmarks'
 import { crown, frozenChest, frozenPicnic, skatingLane, sleigh, swordInIce, workbench } from './vignettes'
 import { auroraGeo, glacierFront, glacierSheet, iceCliffs, ridgeSpires, seracs } from './backdrop'
@@ -945,8 +945,9 @@ export function layout() {
   // ---- the railway (train.md §4.8) -------------------------------------------------------------------------------
   // The ring line crosses the spoke path at θ 330 (r 282) and the crevasse at θ 339.3 on its own bridge; Glacier halt
   // stands counter-clockwise of the crossing (θ 318.94–326.08). Everything above is laid out as it stood before the
-  // line came, so that nothing else moves. Here the footpath lanterns at θ 318–320 and the frost oaks the line ran
-  // through move straight away from it to the first spot clear of the corridor, and whatever else stands within 6 m of
+  // line came, so that nothing else moves. Here the footpath lanterns and frost oaks the line ran through move straight
+  // away from it, on their own side, to the first spot clear of the corridor where they may land (the lantern at
+  // θ 319.6 moves 9.5 m; the frost oak at θ 320.7 has none and is left out), and whatever else stands within 6 m of
   // the line or in the halt's reserve goes, with its colliders, its flames and its perches: among them the Avenue's
   // last pillar pair (r 282) and banner pair (r 278). The landmarks (the labyrinth, the court, the arch, the bridges)
   // stand clear as they are. Each family's footprint is its own prop's, at the item's scale and turn.
@@ -966,28 +967,94 @@ export function layout() {
       }
       return boxes.get(fam)!
     }
+    // A merged family is surveyed point by point (conflicts.ts: every vertex, and a 2 m grid inside triangles over
+    // 4 m), so an item of one that fails the coarse turned-box test is tested again by its own points, turned, scaled
+    // and placed as it is merged: every vertex, and a 1.5 m grid inside triangles over 3 m, a little denser than the
+    // survey's (the Avenue's r 274 pillars clear the line by 6.7 m though their turned box reaches 5.4).
+    const points = new Map<string, Float32Array | null>()
+    const pointsOf = (fam: string) => {
+      if (!points.has(fam)) {
+        const pr = FAMS[fam]?.prop()
+        const out: number[] = []
+        const a = new THREE.Vector3(), b = new THREE.Vector3(), c = new THREE.Vector3()
+        for (const g of [pr?.solid, pr?.glow]) {
+          const pos = g?.getAttribute('position')
+          if (!g || !pos) continue
+          for (let i = 0; i < pos.count; i++) out.push(pos.getX(i), pos.getY(i), pos.getZ(i))
+          const idx = g.index
+          const tris = Math.floor((idx ? idx.count : pos.count) / 3)
+          for (let t = 0; t < tris; t++) {
+            a.fromBufferAttribute(pos, idx ? idx.getX(t * 3) : t * 3)
+            b.fromBufferAttribute(pos, idx ? idx.getX(t * 3 + 1) : t * 3 + 1)
+            c.fromBufferAttribute(pos, idx ? idx.getX(t * 3 + 2) : t * 3 + 2)
+            const len = Math.max(a.distanceTo(b), b.distanceTo(c), c.distanceTo(a))
+            if (len <= 3) continue
+            const k = Math.ceil(len / 1.5)
+            for (let i = 0; i <= k; i++)
+              for (let j = 0; j <= k - i; j++) {
+                const u = i / k, v = j / k, w = 1 - u - v
+                out.push(a.x * w + b.x * u + c.x * v, a.y * w + b.y * u + c.y * v, a.z * w + b.z * u + c.z * v)
+              }
+          }
+        }
+        points.set(fam, out.length ? Float32Array.from(out) : null)
+      }
+      return points.get(fam)!
+    }
+    const _p = new THREE.Vector3()
+    const _tc = { s: 0, d: 0 }
+    const pointsClear = (fam: string, it: Item) => {
+      const pts = pointsOf(fam)
+      if (!pts) return false
+      const m = itemMatrix(it)
+      for (let i = 0; i < pts.length; i += 3) {
+        _p.set(pts[i], pts[i + 1], pts[i + 2]).applyMatrix4(m)
+        trackCoords(_p.x, _p.z, _tc)
+        if (Math.abs(_tc.d) < RAIL_CLEAR || railBlocked(_p.x, _p.z, 0)) return false
+      }
+      return true
+    }
+    const clearOf = (fam: string, it: Item) => {
+      const b = boxOf(fam)
+      return !b || itemClear(it, b) || (!!FAMS[fam]?.merge && pointsClear(fam, it))
+    }
     const owner = new Map<Shape, Item>()
     const added = cx.added ?? []
     added.forEach(([it, n0], k) => {
       const n1 = k + 1 < added.length ? added[k + 1][1] : shapes.length
       for (let i = n0; i < n1; i++) if (Math.hypot(shapes[i].x - it.x, shapes[i].z - it.z) < 2) owner.set(shapes[i], it)
     })
-    // the moves: straight out from the line (inward or outward, whichever is nearer clear), 0.5 m at a time
+    // A moved item lands off the paths and pads, outside the landmarks' keep-outs (the court, the labyrinth, the arch,
+    // the ponds), the crevasses and the castle with its whole footprint, and clear of every other collider (a frost oak
+    // once slid 21.5 m inward across the line into the labyrinth, its crown through the outer wall).
+    const landing = (fam: string, it: Item, x: number, z: number) => {
+      const b = boxOf(fam)!
+      const reach = Math.max(-b[0], b[1], -b[2], b[3]) * Math.max(it.s ?? 1, it.sx ?? 0, it.sz ?? 0)
+      if (blocked(x, z, 0) || Math.hypot(x - POI.x, z - POI.z) < 46 + reach) return false
+      for (const c of circles) if ((x - c.x) ** 2 + (z - c.z) ** 2 < (c.r + reach) ** 2) return false
+      for (const c of CREVASSES) if (crevasseQuery(c, x, z).d < CREV_WALL + 0.8 + reach) return false
+      const foot = Math.min(reach, 1)
+      for (const sh of shapes) {
+        if (owner.get(sh) === it) continue
+        const ext = sh.kind === 'box' ? Math.hypot(sh.hx, sh.hz) : sh.r
+        if (Math.hypot(sh.x - x, sh.z - z) < ext + foot) return false
+      }
+      return true
+    }
+    // the moves: straight away from the line on the item's own side (never across it), 0.5 m at a time and at most
+    // 12 m, to the first spot clear of the corridor where it may land; an item with none is left out below
     for (const fam of ['lantern', 'frostOak']) {
-      const b = boxOf(fam)
-      if (!b) continue
+      if (!boxOf(fam)) continue
       for (const it of items[fam] ?? []) {
-        if (itemClear(it, b)) continue
+        if (clearOf(fam, it)) continue
+        trackCoords(it.x, it.z, _tc)
+        const side = _tc.d < 0 ? -1 : 1
         const r0 = Math.hypot(it.x, it.z), ux = it.x / r0, uz = it.z / r0
         let to: [number, number] | null = null
-        for (let k = 1; k <= 48 && !to; k++)
-          for (const sgn of [1, -1]) {
-            const x = it.x + ux * sgn * k * 0.5, z = it.z + uz * sgn * k * 0.5
-            if (itemClear({ ...it, x, z }, b) && !blocked(x, z, 0)) {
-              to = [x, z]
-              break
-            }
-          }
+        for (let k = 1; k <= 24 && !to; k++) {
+          const x = it.x + ux * side * k * 0.5, z = it.z + uz * side * k * 0.5
+          if (clearOf(fam, { ...it, x, z }) && landing(fam, it, x, z)) to = [x, z]
+        }
         if (!to) continue
         const dy = meshY(to[0], to[1]) - meshY(it.x, it.z)
         for (const [sh, o] of owner) if (o === it) Object.assign(sh, { x: sh.x + to[0] - it.x, y: sh.y + dy, z: sh.z + to[1] - it.z })
@@ -997,17 +1064,22 @@ export function layout() {
     // the rest of the corridor
     const gone = new Set<Item>()
     for (const [fam, list] of Object.entries(items)) {
-      const b = boxOf(fam)
-      if (!b) continue
-      const kept = list.filter((it) => itemClear(it, b) || (gone.add(it), false))
+      if (!boxOf(fam)) continue
+      const kept = list.filter((it) => clearOf(fam, it) || (gone.add(it), false))
       list.splice(0, list.length, ...kept)
     }
     // (a collider goes with its item: the landmarks' own stay with them)
     const solid = shapes.filter((sh) => !gone.has(owner.get(sh)!))
     shapes.splice(0, shapes.length, ...solid)
-    const lit = cx.flames.filter((f) => railClear(f.x, f.z, 0.4))
+    // flames and perches go with the item they belong to (a flame stands on its pillar's or brazier's x, z, a perch
+    // within 1.6 m of its banner or gatepost), and any other in the corridor goes too
+    const goneNear = (x: number, z: number, r: number) => {
+      for (const it of gone) if ((it.x - x) ** 2 + (it.z - z) ** 2 < r * r) return true
+      return false
+    }
+    const lit = cx.flames.filter((f) => !goneNear(f.x, f.z, 0.6) && railClear(f.x, f.z, 0.4))
     cx.flames.splice(0, cx.flames.length, ...lit)
-    const perched = cx.perches.filter((p) => railClear(p.x, p.z, 0.4))
+    const perched = cx.perches.filter((p) => !goneNear(p.x, p.z, 1.6) && railClear(p.x, p.z, 0.4))
     cx.perches.splice(0, cx.perches.length, ...perched)
   }
 
