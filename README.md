@@ -77,11 +77,12 @@ One Supabase project runs both editions: the real event (codemas.aneeshiyer.com)
 | Printable PDFs                              | bucket `live-questions` | bucket `questions` |
 | Realtime channel                            | `live:world`            | `world`            |
 
-A build picks its edition from the schedule (`EDITION` in `src/lib/config.ts`): with `VITE_SCHEDULE_SHIFT_DAYS` set
-(the beta's `-8`) it plays `public`, without it `live`. Real puzzles go in `live` only. The beta's puzzles open to every
-tester 8 days early, so `public.questions` and `public.answers` refuse changes unless you unlock them on purpose (see
-the top of `supabase/migrations/0003_live_edition.sql`), and `live.questions.release_at` can never be set earlier than
-its day's real noon.
+A build picks its edition from the schedule (`EDITION` in `src/lib/config.ts`): with `VITE_SCHEDULE_SHIFT_DAYS` set to a
+nonzero whole number of days (the beta's `-8`; a build refuses a value it can't read) it plays `public`; unset or `0`,
+`live`. Real puzzles go in `live` only. The beta's puzzles open to every tester 8 days early, so `public.questions` and
+`public.answers` refuse changes unless you unlock them on purpose (see the top of
+`supabase/migrations/0003_live_edition.sql`), and `live.questions.release_at` can never be set earlier than its day's
+real noon.
 
 Setting up a project:
 
@@ -94,7 +95,9 @@ Setting up a project:
    `https://<project>.supabase.co/auth/v1/callback`).
 4. Authentication → URL configuration: site URL `https://codemas.aneeshiyer.com`; also allow
    `https://beta.codemas.aneeshiyer.com`, `http://localhost:5199` and `http://127.0.0.1:5199`.
-5. Copy the project URL and anon key into `.env.local` (see `.env.example`) and into both Vercel projects.
+5. Copy the project URL and anon key into `.env.local` (see `.env.example`) and into the beta's Vercel project. The
+   public site's project (`codemas`) gets them only at go-live: keys alone switch a build from the demo to Supabase,
+   whatever `VITE_DEMO` says.
 
 The rehearsal runs the whole calendar early: the beta's Vercel project sets `VITE_SCHEDULE_SHIFT_DAYS` (`-8`), and the
 beta's puzzles have `release_at` moved by the same number of days. The client's countdowns follow the variable; every
@@ -103,8 +106,10 @@ still the demo, the site URL (Authentication → URL configuration) points at th
 sign-in comes back to the site URL, not the page it started from, and only a Supabase-mode site can say what went
 wrong. At go-live it points at the public site.
 
-`supabase/tests/editions.sql` checks that the editions stay apart and alike (each live RPC is its public twin, the
-grants, the calendar and the beta lock). Run it with `psql` against a local stack that has every migration.
+`supabase/tests/editions.sql` checks that the editions stay apart and alike: every beta RPC has a live twin that matches
+it line for line and reaches nothing in `public` but the shared helpers, every live table has its twin's columns and row
+policies, and the grants, the calendar, the beta lock and each edition's Realtime channel are as described here. Run it
+with `psql` against a local stack that has every migration.
 
 ### How a day plays
 
@@ -130,9 +135,10 @@ puzzles, and refuses changes):
   - `prompt`: the question text shown in the pop-up. Days 1–11 should each work on their own, with no answer
     from another day needed; Day 12 is where the other eleven come together.
   - `pdf_path` (optional): upload the printable version to the private `live-questions` storage bucket
-    (Storage → live-questions), then put its file name here, e.g. `day-01.pdf`. Without one, the pop-up offers
-    a clean print view of `prompt` instead (which can also be saved as a PDF).
-  - `release_at` is already noon ET. It can move later, never earlier.
+    (Storage → live-questions; never `questions`, the beta's), then put its file name here, e.g. `day-01.pdf`.
+    Without one, the pop-up offers a clean print view of `prompt` instead (which can also be saved as a PDF).
+  - `release_at` is already noon ET. It can move later, never earlier. A day that players have found can't be
+    deleted.
 - `answers`: the answer. Matching ignores case, spaces and punctuation.
 
 Answers never reach the browser: `submit_answer()` checks them in the database, with a limit of 10 guesses
