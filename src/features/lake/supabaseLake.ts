@@ -11,11 +11,12 @@
  *   signed in reads it once, and again when the tab comes back after a minute or more hidden.
  * - DAILY_LIMIT is remembered for the player it refused, for the rest of that New York day on the server's clock, so
  *   their further catches don't each ask the server. Another account (signed in from another tab, say) asks afresh.
- * - Names and ribbons: the server follows a profile save at most once every 10 s (0008). FOLLOW_DELAY_MS after this
- *   page sees the player's own name or coat change (after the last change of a burst), and once on its first read for
- *   each signed-in player, `lake_follow_me` catches up whatever that skipped, a tab closed inside the window included.
- *   Asked inside the window, it answers the milliseconds left, and the page asks once more then. An error is only
- *   logged, never retried: a project without the function costs one failed call per change or load.
+ * - Names and ribbons: the server follows a profile save at most once every 10 s (0008), and `lake_follow_me` catches
+ *   up a save that was skipped: FOLLOW_DELAY_MS after this page sees the player's own name or coat change (after the
+ *   last change of a burst), and once on its first read for each signed-in player, for a tab closed or reloaded inside
+ *   the window. Asked inside the window, it answers the milliseconds left, and the page asks once more just after them:
+ *   at most two calls per change or load. An error is only logged, never retried, so a project without the function
+ *   costs one failed call per change or load.
  */
 import type { RealtimeChannel } from '@supabase/supabase-js'
 import { registerErrorCodes, worldNow, type Kernel } from '../../activity'

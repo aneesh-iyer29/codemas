@@ -374,8 +374,10 @@ begin
   update public.lake_stats set followed_at = now() - interval '11 seconds' where user_id = t1;
   update live.lake_stats set followed_at = now() - interval '11 seconds' where user_id = t1;
   update public.profiles set avatar = avatar || '{"hat": "#FFFFFF"}' where id = t1;
-  if (select ctid::text from public.lake_gifts where slot = 0) <> c0 or (select coat from live.lake_gifts where slot = 0) <> '#1a2b3c' then
-    raise exception 'FAIL: a new hat brought the gifts up to the profile';
+  if (select ctid::text from public.lake_gifts where slot = 0) <> c0 or (select coat from live.lake_gifts where slot = 0) <> '#1a2b3c'
+     or (select followed_at from public.lake_stats where user_id = t1) is distinct from now() - interval '11 seconds'
+     or (select followed_at from live.lake_stats where user_id = t1) is distinct from now() - interval '11 seconds' then
+    raise exception 'FAIL: a new hat brought the gifts up to the profile, or took the window';
   end if;
 
   -- 10 s on, a case-only rename on its own is followed (usernames compare as text, not citext), with the coat it missed
@@ -513,7 +515,8 @@ begin
 end $t$;
 reset role;
 
--- 12. service_role, the dashboard's and scripts' key, has the same rights on both editions' lake objects.
+-- 12. service_role, the dashboard's and scripts' key, has the same rights on both editions' lake objects. In both,
+-- only authenticated may execute catch_gift and lake_follow_me, and no client role the trigger function.
 do $t$
 declare bad text;
 begin
@@ -530,6 +533,25 @@ begin
        <> has_function_privilege('service_role', 'live.lake_follow_me()', 'EXECUTE')
      or not has_table_privilege('service_role', 'live.lake_gifts', 'SELECT') then
     raise exception 'FAIL: service_role''s rights on the lake functions differ between the editions';
+  end if;
+  -- and in both editions only signed-in players call catch_gift and lake_follow_me, and nobody calls the trigger
+  -- function: none is executable by anon or by PUBLIC (which takes anon in). Calls can't show this in live, where anon
+  -- can't use the schema at all
+  select string_agg(r || ' ' || f, ', ') into bad
+  from unnest(array['anon', 'public']) r,
+       unnest(array['public.catch_gift(int, int, text, smallint[])', 'live.catch_gift(int, int, text, smallint[])',
+                    'public.lake_follow_me()', 'live.lake_follow_me()',
+                    'public.lake_follow_profile()', 'live.lake_follow_profile()']) f
+  where has_function_privilege(r, f, 'EXECUTE');
+  if bad is not null then raise exception 'FAIL: execute is granted to %', bad; end if;
+  select string_agg(f, ', ') into bad
+  from unnest(array['public.catch_gift(int, int, text, smallint[])', 'live.catch_gift(int, int, text, smallint[])',
+                    'public.lake_follow_me()', 'live.lake_follow_me()']) f
+  where not has_function_privilege('authenticated', f, 'EXECUTE');
+  if bad is not null then raise exception 'FAIL: authenticated can''t execute %', bad; end if;
+  if has_function_privilege('authenticated', 'public.lake_follow_profile()', 'EXECUTE')
+     or has_function_privilege('authenticated', 'live.lake_follow_profile()', 'EXECUTE') then
+    raise exception 'FAIL: authenticated can execute the follow''s trigger function';
   end if;
 end $t$;
 
@@ -578,6 +600,19 @@ begin
      or (select username || coat from live.lake_gifts where slot = 0) <> 'tester1a#aaaaaa' then
     raise exception 'FAIL: lake_follow_me inside the 10 s window rewrote the gifts';
   end if;
+  -- 8 s into the window: the 2000 ms left, and still nothing written
+  update public.lake_stats set followed_at = now() - interval '8 seconds' where user_id = t1;
+  update live.lake_stats set followed_at = now() - interval '8 seconds' where user_id = t1;
+  n := public.lake_follow_me();
+  m := live.lake_follow_me();
+  if n <> 2000 or m <> 2000 then
+    raise exception 'FAIL: lake_follow_me 8 s into the window answered % and %, not the 2000 ms left', n, m;
+  end if;
+  if (select username || coat from public.lake_gifts where slot = 0) <> 'tester1a#aaaaaa'
+     or (select username || coat from live.lake_gifts where slot = 0) <> 'tester1a#aaaaaa'
+     or (select followed_at from public.lake_stats where user_id = t1) is distinct from now() - interval '8 seconds' then
+    raise exception 'FAIL: lake_follow_me 8 s into the window rewrote the gifts or the throttle';
+  end if;
 
   -- after it: the gifts out of date take the second save's name and ribbon, in each edition, and only those
   update public.lake_stats set followed_at = now() - interval '11 seconds' where user_id = t1;
@@ -617,9 +652,10 @@ end $t$;
 
 -- 14. The follow writes only what's out of date, and only past its 10 s window. A save that leaves every gift as it is
 -- (a coat in another case; a player with no gifts) writes nothing, not even the throttle's time, so a rename right
--- after is followed. 9.9 s after the last follow a save is skipped, and lake_follow_me answers the 100 ms left;
--- 10.000001 s after, it's followed, and a gift already in the new look isn't rewritten. A follow that fails (here an
--- owner's check on the beta's gifts) keeps the save, and leaves that edition's gifts and throttle as they were.
+-- after is followed. 9.9 s after the last follow a save is skipped, and lake_follow_me answers the 100 ms left; at
+-- exactly 10 s both are still skipped (lake_follow_me answers 1); 10.000001 s after, both follow, and a gift already in
+-- the new look isn't rewritten. A follow that fails (here an owner's check on the beta's gifts) keeps the save, and
+-- leaves that edition's gifts and throttle as they were.
 do $t$
 declare
   t1 constant uuid := current_setting('lake.t1');
@@ -627,6 +663,7 @@ declare
   c0 text;
   c1 text;
   n int;
+  m int;
 begin
   -- tester1 as 'tester1' in #abcdef, with a gift in that look in each edition, and no throttle times
   delete from public.lake_gifts;
@@ -668,6 +705,20 @@ begin
   n := live.lake_follow_me();
   if n <> 100 then raise exception 'FAIL: live''s lake_follow_me 9.9 s into the window answered %, not 100', n; end if;
 
+  -- exactly 10 s ago: still inside (the window is strict), for a save and for lake_follow_me, which answers 1 ms
+  update public.lake_stats set followed_at = now() - interval '10 seconds' where user_id = t1;
+  update live.lake_stats set followed_at = now() - interval '10 seconds' where user_id = t1;
+  update public.profiles set avatar = avatar || '{"coat": "#2A2A2A"}' where id = t1;
+  if (select coat from public.lake_gifts where slot = 0) <> '#abcdef' or (select coat from live.lake_gifts where slot = 0) <> '#abcdef' then
+    raise exception 'FAIL: a save exactly 10 s after the last follow was followed';
+  end if;
+  n := public.lake_follow_me();
+  m := live.lake_follow_me();
+  if n <> 1 or m <> 1 then raise exception 'FAIL: lake_follow_me exactly 10 s on answered % and %, not 1', n, m; end if;
+  if (select coat from public.lake_gifts where slot = 0) <> '#abcdef' or (select coat from live.lake_gifts where slot = 0) <> '#abcdef' then
+    raise exception 'FAIL: lake_follow_me followed exactly 10 s on';
+  end if;
+
   -- 10.000001 s ago: followed in each edition, and a gift already in the new look keeps its place on disk
   insert into public.lake_gifts (slot, user_id, username, coat, wrap, hole) values (1, t1, 'tester1r', '#333333', 0, 'poi-1');
   select ctid::text into c1 from public.lake_gifts where slot = 1;
@@ -679,6 +730,17 @@ begin
   end if;
   if (select ctid::text from public.lake_gifts where slot = 1) <> c1 then
     raise exception 'FAIL: the follow rewrote a gift already up to date';
+  end if;
+  -- and lake_follow_me 10.000001 s on: it brings a gift put out of date by hand up to the profile, in each edition
+  update public.lake_gifts set coat = '#444444' where slot = 0;
+  update live.lake_gifts set coat = '#444444' where slot = 0;
+  update public.lake_stats set followed_at = now() - interval '10.000001 seconds' where user_id = t1;
+  update live.lake_stats set followed_at = now() - interval '10.000001 seconds' where user_id = t1;
+  n := public.lake_follow_me();
+  m := live.lake_follow_me();
+  if n <> 0 or m <> 0 or (select coat from public.lake_gifts where slot = 0) <> '#333333' or (select coat from live.lake_gifts where slot = 0) <> '#333333' then
+    raise exception 'FAIL: lake_follow_me 10.000001 s on answered % and %, leaving the gifts at % and %', n, m,
+      (select coat from public.lake_gifts where slot = 0), (select coat from live.lake_gifts where slot = 0);
   end if;
 
   -- the window open again, and an owner's check that the beta's gifts can't be #0000ff (added NOT VALID: the rows
@@ -725,5 +787,49 @@ begin
   end if;
   alter table public.lake_gifts drop constraint lake_test_no_blue;
 end $t$;
+
+-- 15. lake_follow_me's own failure: a rewrite that fails (an owner's check, added NOT VALID, against the new name)
+-- raises nothing, answers 0, and rolls back what it wrote, its throttle time included, in each edition.
+alter table public.lake_gifts add constraint lake_test_no_z check (username <> 'tester1z') not valid;
+alter table live.lake_gifts add constraint lake_test_no_z_live check (username <> 'tester1z') not valid;
+do $t$
+declare t1 constant uuid := current_setting('lake.t1');
+begin
+  delete from public.lake_gifts;
+  delete from live.lake_gifts;
+  insert into public.lake_gifts (slot, user_id, username, coat, wrap, hole) values (5, t1, 'tester1', '#123456', 0, 'poi-1');
+  insert into live.lake_gifts (slot, user_id, username, coat, wrap, hole) values (5, t1, 'tester1', '#123456', 0, 'poi-1');
+  -- the rename leaves the gifts on the old name (its own follow is throttled, or fails on the checks), and the throttles
+  -- are opened
+  update public.profiles set username = 'tester1z' where id = t1;
+  insert into public.lake_stats (user_id, followed_at) values (t1, null) on conflict (user_id) do update set followed_at = null;
+  insert into live.lake_stats (user_id, followed_at) values (t1, null) on conflict (user_id) do update set followed_at = null;
+end $t$;
+set local role authenticated;
+do $t$
+begin
+  perform pg_temp.act('t1');
+  if public.lake_follow_me() <> 0 or live.lake_follow_me() <> 0 then
+    raise exception 'FAIL: a failed lake_follow_me answered other than 0';
+  end if;
+end $t$;
+reset role;
+do $t$
+declare t1 constant uuid := current_setting('lake.t1');
+begin
+  if (select username::text from public.profiles where id = t1) <> 'tester1z' then
+    raise exception 'FAIL: the rename was lost';
+  end if;
+  if (select username from public.lake_gifts where slot = 5) <> 'tester1' or (select username from live.lake_gifts where slot = 5) <> 'tester1' then
+    raise exception 'FAIL: a failed lake_follow_me changed gifts';
+  end if;
+  if (select followed_at from public.lake_stats where user_id = t1) is not null
+     or (select followed_at from live.lake_stats where user_id = t1) is not null then
+    raise exception 'FAIL: a failed lake_follow_me kept its throttle time: % / %',
+      (select followed_at from public.lake_stats where user_id = t1), (select followed_at from live.lake_stats where user_id = t1);
+  end if;
+end $t$;
+alter table public.lake_gifts drop constraint lake_test_no_z;
+alter table live.lake_gifts drop constraint lake_test_no_z_live;
 
 do $t$ begin raise notice 'lake: all checks passed'; end $t$;
