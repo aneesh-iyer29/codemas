@@ -6,7 +6,7 @@
 import { lazy } from 'react'
 import * as THREE from 'three'
 import { CameraGlyph, LiftGlyph, SkiGlyph, featureOn, prefetchActivity, prefetchNear, registerInteractable, registerPresenceView, registerSfx, startActivity, worldSec } from '../../activity'
-import type { ActivityDef, FeatureEntry, Remote, RemotePose } from '../../activity'
+import type { ActivityDef, FeatureEntry, Interactable, Remote, RemotePose } from '../../activity'
 import { LIFT_TIMING, riderPlace } from '../../world/sectors/ski/liftTiming'
 import { groundHeight } from '../../world/shape'
 
@@ -64,6 +64,19 @@ const RACKS: { id: string; x: number; z: number; r: number }[] = [
   { id: 'lodge-rack-deck', x: 323.4, z: -20.5, r: 2.0 },
   { id: 'summit-racks', x: 547.5, z: -25.7, r: 3.0 },
 ]
+
+/** The racks' "Put on skis" prompts, as boot() registers them (tests/ski/rack-gift.test.ts checks them against the gift). */
+export function rackPrompts(): Interactable[] {
+  return RACKS.map((k) => ({
+    id: `ski-${k.id}`,
+    pos: new THREE.Vector3(k.x, groundHeight(k.x, k.z), k.z),
+    radius: k.r,
+    priority: 0,
+    when: () => featureOn('ski'),
+    label: () => 'Put on skis',
+    action: () => void startActivity<SkiParams>('ski', {}),
+  }))
+}
 
 const clamp = (v: number, a: number, b: number) => (v < a ? a : v > b ? b : v)
 
@@ -138,19 +151,7 @@ function liftView(r: Readonly<Remote>, out: RemotePose) {
 
 function boot() {
   const offs: (() => void)[] = sounds()
-  for (const k of RACKS) {
-    offs.push(
-      registerInteractable({
-        id: `ski-${k.id}`,
-        pos: new THREE.Vector3(k.x, groundHeight(k.x, k.z), k.z),
-        radius: k.r,
-        priority: 0,
-        when: () => featureOn('ski'),
-        label: () => 'Put on skis',
-        action: () => void startActivity<SkiParams>('ski', {}),
-      }),
-    )
-  }
+  for (const it of rackPrompts()) offs.push(registerInteractable(it))
   offs.push(
     registerInteractable({
       id: LIFT_PROMPT,
@@ -162,7 +163,9 @@ function boot() {
       action: () => void startActivity<LiftParams>('lift', {}),
     }),
   )
-  // other skiers: the ski stance with their lean and tuck; a tumble cartwheels them round
+  // other skiers: the ski stance with their lean and tuck; a tumble cartwheels them round at your own rate (9 rad/s).
+  // The yaw they send spins too, but it arrives a few times a second and smoothed (and past a packet every 0.35 s it
+  // would turn the wrong way), so the spin replaces that yaw rather than adding to it (which spun them twice as fast)
   offs.push(
     registerPresenceView('ski', {
       pose(r, out) {
@@ -170,7 +173,7 @@ function boot() {
         out.pose = 'ski'
         out.lean = n && Number.isFinite(n[0]) ? clamp(n[0], -1, 1) : 0
         out.crouch = n && Number.isFinite(n[1]) ? clamp(n[1], 0, 1) : 0
-        if (n && Number.isFinite(n[2]) && n[2] & 4) out.yaw += ((performance.now() / 1000) * 9) % (Math.PI * 2)
+        if (n && Number.isFinite(n[2]) && n[2] & 4) out.yaw = ((performance.now() / 1000) * 9) % (Math.PI * 2)
       },
     }),
   )
