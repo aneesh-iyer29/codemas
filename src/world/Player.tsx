@@ -3,6 +3,7 @@ import { useFrame } from '@react-three/fiber'
 import { CapsuleCollider, RigidBody, useRapier, type RapierCollider, type RapierRigidBody } from '@react-three/rapier'
 import * as THREE from 'three'
 import { SPAWN } from '../lib/config'
+import { insideSpawnPlaza, spawnLocked } from '../lib/spawnLock'
 import { player } from '../lib/runtime'
 import { useGame } from '../lib/store'
 import { footstep } from '../lib/audio'
@@ -10,7 +11,7 @@ import { activityTick, bindPlayer, playerBound, TICK_WALK, unbindPlayer, walker 
 import { input, walkJump } from '../activity/input'
 import { resolvePrompt } from '../activity/prompts'
 import { CAPSULE_HALF, CAPSULE_R, CENTER_UP, EYE } from '../activity/standSpot'
-import { hasFallHooks, movingPush, queueTeleport, runFallHooks, type FallState } from '../activity/transitions'
+import { hasFallHooks, movingPush, queueTeleport, runFallHooks, teleportPlayer, teleportQueued, type FallState } from '../activity/transitions'
 import { groundHeight } from './shape'
 
 const WALK = 9
@@ -21,6 +22,7 @@ const GRAVITY = 26
 const DEAD = 0.12
 
 const desired = new THREE.Vector3()
+const spawnFeet = new THREE.Vector3()
 const next = { x: 0, y: 0, z: 0 }
 const push = { x: 0, z: 0 }
 const fall: FallState = { vy: 0, feet: new THREE.Vector3(), clearance: 0 }
@@ -69,6 +71,14 @@ export function Player() {
     const ctl = controller.current
     if (!rb || !col || !ctl) return
     if (!playerBound()) bindPlayer({ world, rapier, body: rb, collider: col, controller: ctl })
+
+    // before launch nobody leaves the spawn plaza (spawnLock.ts): the wall and the shut gate stop walkers, and if anything
+    // else ever carries the body a metre past the fence, it goes straight back to spawn
+    const at = rb.translation()
+    if (!insideSpawnPlaza(at.x, at.z, 1) && !teleportQueued() && spawnLocked()) {
+      spawnFeet.set(SPAWN.x, groundHeight(SPAWN.x, SPAWN.z), SPAWN.z)
+      teleportPlayer(spawnFeet, SPAWN.yaw, { validate: true })
+    }
 
     if (activityTick(dt) !== TICK_WALK) {
       resolvePrompt()
