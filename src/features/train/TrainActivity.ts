@@ -125,6 +125,8 @@ let listOpen = false
 let enteredAt = 0
 /** When I sat in this seat (worldNow ms): presence t0, and my claim to it in a clash (rules.ts yieldSeat). */
 let claimAt = 0
+/** A claim's time in whole ms, as presence carries t0 (backend.ts packAct): what I compare is then what others see. */
+const claimNow = () => Math.round(worldNow())
 /** When the seat was last checked against the other riders' (performance.now). */
 let seatCheckAt = 0
 /** The seat a seat-to-seat move blends from. */
@@ -261,7 +263,7 @@ function pickSeat(train: number): number {
 function moveSeat(st: number) {
   const from = seat
   seat = st
-  claimAt = worldNow()
+  claimAt = claimNow()
   if (view !== 'seat' || from === st || prefersReducedMotion()) return
   const carA = seatLocal(from, _seat).car
   if (seatLocal(st, _seat).car !== carA) return
@@ -296,7 +298,7 @@ function board(kk: number, t: number) {
   const c = ctx!
   k = kk
   seat = pickSeat(k)
-  claimAt = worldNow()
+  claimAt = claimNow()
   seatCheckAt = performance.now()
   if (chosen >= 0) choose(chosen, t)
   const door = doorIndex(seatNow())
@@ -333,7 +335,7 @@ function seatAt(c: ActivityCtx<TrainParams>, kk: number, st: number) {
   if (st === SEATS.balcony) view = 'balcony'
   else if (st === SEATS.footplate) view = 'footplate'
   seat = Number.isInteger(st) && st >= 0 && st < 48 ? st : pickSeat(k)
-  claimAt = worldNow()
+  claimAt = claimNow()
   seatCheckAt = performance.now()
   here = exitStopOf(tau(k, t))
   yaw = stand(here, 0, feet)
@@ -433,7 +435,7 @@ function handle(it: Intent, t: number) {
         // either way, so whoever sat down meanwhile keeps their seat
         readClaims(k)
         seat = isTaken(seat) ? freeSeat(assignSeat(k, me(), []), isTaken) : seat
-        claimAt = worldNow()
+        claimAt = claimNow()
         seatCheckAt = performance.now()
       }
       return

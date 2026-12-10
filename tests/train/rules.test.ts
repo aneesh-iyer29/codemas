@@ -275,6 +275,40 @@ test('a seat clash: the earlier claim keeps the seat, and only an exact tie is l
   assert.equal(yieldSeat(1000, 2000, always), false, 'I sat first: I stay, whatever the coin says')
   assert.equal(yieldSeat(1500, 1500, never), false)
   assert.equal(yieldSeat(1500, 1500, always), true)
+  // claims compare in whole ms, as presence carries them: a fraction never decides
+  assert.equal(yieldSeat(1500.7, 1501, always), true, '1500.7 is 1501 on the wire: a tie, so the coin decides')
+  assert.equal(yieldSeat(1500.7, 1501, never), false)
+  assert.equal(yieldSeat(1500.4, 1501, always), false, '1500.4 is 1500: I sat first')
+  assert.equal(yieldSeat(1501.6, 1501.2, never), true, '1502 against 1501: they sat first')
+})
+
+test('a seat clash through the presence wire: both riders see the same two claims, so exactly one moves', async () => {
+  const { encodeState, decodeState } = await import('../../src/lib/backend.ts')
+  /** A rider's claim as the activity takes it (whole ms, TrainActivity's claimNow) and as the other rider receives it. */
+  const sit = (id: string, worldMs: number) => {
+    const claim = Math.round(worldMs)
+    const st = { id, username: '', avatar: null, p: [0, 0, 0], yaw: 0, moving: false, t: claim, act: { k: 'train', ph: 0, s: seatCode(2, 5), t0: claim } }
+    const got = decodeState(JSON.parse(JSON.stringify(encodeState(st as never))), () => undefined)
+    assert.ok(got?.act, `${id}'s packet decodes with its act`)
+    assert.equal(got.act.t0, claim, 't0 arrives as sent')
+    assert.equal(got.act.s, seatCode(2, 5))
+    return { claim, seen: got.act.t0 as number }
+  }
+  // both board on the same opening, Supabase's fractional clock putting them in the same whole ms: a tie each side
+  // sees alike, so the coins decide (here A's says move, B's says stay) and exactly one moves
+  let A = sit('a', 1765400000123.6), B = sit('b', 1765400000123.7)
+  assert.equal(yieldSeat(A.claim, B.seen, () => true), true)
+  assert.equal(yieldSeat(B.claim, A.seen, () => false), false)
+  // and the same if a claim were compared unrounded (the review's case: both fractions at or above .5 kept both seated)
+  assert.equal(yieldSeat(1765400000123.6, B.seen, () => true), true)
+  assert.equal(yieldSeat(1765400000123.7, A.seen, () => false), false)
+  // a whole ms apart: the earlier keeps the seat whatever either coin says
+  A = sit('a', 1765400000123.2)
+  B = sit('b', 1765400000123.7)
+  for (const coin of [() => true, () => false]) {
+    assert.equal(yieldSeat(A.claim, B.seen, coin), false, 'A sat first and stays')
+    assert.equal(yieldSeat(B.claim, A.seen, coin), true, 'B moves')
+  }
 })
 
 test("a rider's reported heading moves in 30 degree steps, a few times a minute rather than every second", () => {

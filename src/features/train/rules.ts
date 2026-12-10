@@ -289,11 +289,14 @@ export function freeSeat(start: number, taken: (seat: number) => boolean): numbe
 
 /**
  * Whether I give up my seat to another rider showing it in presence: the earlier claim keeps it (claims are when a
- * rider sat down, presence `t0`, on the shared clock). An exact tie is settled by `coin`, a fresh 50:50 draw on each
- * side each check, so it ends within a few checks.
+ * rider sat down, presence `t0`, on the shared clock). Both are compared in whole ms, as presence carries t0, so each
+ * side sees the same two numbers: on Supabase worldNow() is fractional, and comparing my own unrounded claim with
+ * their rounded one could keep two riders in one seat or move both. An exact tie is settled by `coin`, a fresh 50:50
+ * draw on each side each check, so it ends within a few checks.
  */
 export function yieldSeat(mine: number, theirs: number, coin: () => boolean): boolean {
-  return theirs < mine || (theirs === mine && coin())
+  const a = Math.round(mine), b = Math.round(theirs)
+  return b < a || (b === a && coin())
 }
 
 /**
