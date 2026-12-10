@@ -1,16 +1,38 @@
 /**
  * Surfaces, picking and the rules (gingerbread.md §3.2–§3.6, §12): rays find every surface of every roof style, miss
- * outside, pieces win nearer hits, `canPlace` gives each reason, and `remapPieces` keeps, nudges or drops pieces.
+ * outside and stop at a flat roof's slab, pieces win nearer hits, `canPlace` gives each reason (board lines, eaves,
+ * cone tops, and the dup and overlap rules measured in the house), `remapPieces` keeps, nudges or drops pieces, and
+ * `keepOnShell` keeps a hostile body to its plot but every placeable piece where it is.
  */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { K, S, UNIT, starter, surfaceExists, type HouseBody, type PieceV1, type ShellV1 } from '../../src/features/gingerbread/format.ts'
 import {
+  EXTRA_MAX,
+  FLAT,
+  K,
+  KINDS,
+  OVERHANG,
+  S,
+  UNIT,
+  footRadius,
+  isLine,
+  parseHouse,
+  starter,
+  surfaceExists,
+  type HouseBody,
+  type PieceV1,
+  type ShellV1,
+} from '../../src/features/gingerbread/format.ts'
+import { SAMPLES } from '../../src/features/gingerbread/demo.ts'
+import {
+  MARGIN,
   canPlace,
   dims,
+  fitsSurface,
   frameAt,
   hitPiece,
   hitSurface,
+  keepOnShell,
   newFrame,
   pieceMatrix,
   reasonText,
@@ -216,4 +238,118 @@ test('remap: a hip roof turned gable drops what sat on its side planes; removed 
   assert.deepEqual(back, pieces)
   // and a flat roof drops every roof piece
   assert.equal(remapPieces(hip, sh({ roof: 'flat', w: 9, d: 7 }), pieces).pieces.length, 0)
+})
+
+test('board lines: the whole line stays out of the house, not only its ends', () => {
+  const empty = house([])
+  // the house is 3.5 m wide: this line ends 2 m out on each side and runs under it between
+  assert.equal(reason(empty, [K.piping, S.board, -16, -4, 0, 0, 16]), 'inside')
+  assert.equal(reason(empty, [K.piping, S.board, 0, 24, 2, 0, 16]), 'inside', 'from the front lawn in under the house')
+  assert.equal(reason(empty, [K.piping, S.board, -16, 20, 0, 0, 16]), 'ok', 'along the front, outside')
+})
+
+/** The highest v (eighths) a gumdrop takes at u 0 on surface s, or -1. */
+function topV(shell: ShellV1, s: number): number {
+  let best = -1
+  for (let v = 0; v < 70; v++) if (reason({ v: 1, shell, pieces: [] }, [K.gumdrop, s, 0, v, 0, 0, 1]) === 'ok') best = v
+  return best
+}
+
+test('a flush piece on a wall keeps under the eave; gable ends and flat roofs have none', () => {
+  const gable = sh({ roof: 'gable' })
+  const eave = topV(gable, S.front)
+  assert.ok(eave > 0 && eave < topV(gable, S.right), 'the gable end goes on up into its triangle')
+  // just above it the wall itself has room: the eave over it is what refuses
+  assert.ok(surfaceSdf(gable, S.front, 0, (eave + 1) * UNIT) < -(MARGIN.edge + footRadius(K.gumdrop, S.front, 1)))
+  assert.equal(reason(house([]), [K.gumdrop, S.front, 0, eave + 1, 0, 0, 1]), 'edge')
+  assert.equal(topV(sh({ roof: 'gable', gf: 1 }), S.right), eave, 'turned, the eaves are on the sides')
+  const flat = sh({ roof: 'flat' })
+  assert.equal(topV(flat, S.front), topV(flat, S.right))
+  assert.ok(topV(flat, S.front) > eave, 'no eave over a flat roof’s walls')
+})
+
+test('near a cone’s top a flush piece is no wider than half the roof’s radius there', () => {
+  const cone = sh({ plan: 'round', roof: 'cone', w: 7 })
+  const r = footRadius(K.gumdrop, S.roofA, 1)
+  let room = -1
+  for (let v = 0; v < 40; v++) if (surfaceSdf(cone, S.roofA, 0, v * UNIT) < -(MARGIN.edge + r)) room = v
+  const top = topV(cone, S.roofA)
+  assert.ok(top > 0 && top < room, `the radius stops it at ${top}, the roof's edge at ${room}`)
+})
+
+test('the dup and overlap rules measure in the house: near a cone’s top, and round the back of a round wall', () => {
+  const on = (o: Partial<ShellV1>, q: PieceV1, p: PieceV1) => reason(house([q], o), p)
+  const cone = { plan: 'round', roof: 'cone', w: 7 } as const
+  // 4 eighths apart round the cone: apart near the eave, one spot near the top
+  assert.equal(on(cone, [K.gumdrop, S.roofA, 0, 4, 0, 0, 1], [K.gumdrop, S.roofA, 4, 4, 0, 3, 1]), 'ok')
+  assert.equal(on(cone, [K.gumdrop, S.roofA, 0, 23, 0, 0, 1], [K.gumdrop, S.roofA, 4, 23, 0, 3, 1]), 'dup')
+  // u 50 and -50 on a round wall 4 m across are 0.07 m apart round the back
+  const wide = { plan: 'round', roof: 'cone', w: 8 } as const
+  assert.equal(on(wide, [K.gumdrop, S.front, 50, 8, 0, 0, 1], [K.gumdrop, S.front, -50, 8, 0, 3, 1]), 'dup')
+  assert.equal(on(wide, [K.gumdrop, S.front, 50, 8, 0, 0, 1], [K.gumdrop, S.front, -49, 8, 0, 3, 1]), 'ok')
+  // windows at u 41 and -41 on one 3.5 m across are 0.05 m apart there, under the 0.1 m openings keep
+  assert.equal(on(cone, [K.window, S.front, 41, 8, 0, 0, 0], [K.window, S.front, -41, 8, 0, 0, 0]), 'overlap')
+  assert.equal(on(cone, [K.window, S.front, 41, 8, 0, 0, 0], [K.window, S.front, -40, 8, 0, 0, 0]), 'ok')
+})
+
+test('a flat roof’s slab and parapet stop rays', () => {
+  const flat = sh({ roof: 'flat' })
+  const D = dims(flat)
+  const down = (x: number) => (hitSurface(flat, { x, y: 10, z: D.zc }, { x: 0, y: -1, z: 0 }, hit) ? hit.surface : -1)
+  assert.equal(down(0), S.top)
+  assert.equal(down(D.a + OVERHANG - FLAT.wall / 2), -1, 'onto the parapet: nothing, not the board under it')
+  assert.equal(down(D.a + OVERHANG + 0.2), S.board, 'past the overhang')
+})
+
+test('keepOnShell drops what has no room on its shell, and keeps starters, samples and every placeable piece', () => {
+  const hostile = house([
+    [K.gumdrop, S.front, 0, 60, 0, 0, 1], // 7.5 m up a 2.4 m wall
+    [K.gumdrop, S.roofC, 0, 4, 0, 0, 1], // a hip roof's plane, on a gable
+    [K.gumdrop, S.board, 0, -4, 0, 0, 1], // in the middle of the house
+    [K.piping, S.front, 0, 8, 2, 0, 16], // 4 m up from 1 m: its far end is off the wall
+    [K.window, S.front, 15, 8, 0, 0, 0], // its middle on the wall, its far side 0.475 m off
+    [K.window, S.back, 0, 8, 0, 0, 0], // fine
+    [K.window, S.back, 2, 8, 0, 0, 0], // over the one before
+  ])
+  assert.deepEqual(keepOnShell(hostile).pieces, [[K.window, S.back, 0, 8, 0, 0, 0]])
+  // the review's body, 8 to 17 m off the board, the walls and the roof: parseHouse checks only the raw range
+  const review = [[6, 0, 96, 96, 0, 0, 1], [6, 0, -64, -64, 0, 0, 1], [1, 1, 0, 96, 0, 0, 3], [2, 5, 96, 96, 0, 0, 0], [3, 1, -64, -64, 0, 0, 2]]
+  for (const shell of [{}, { plan: 'round', roof: 'cone' }, { roof: 'hip' }]) {
+    const parsed = parseHouse({ v: 1, shell, pieces: review })
+    assert.equal(parsed?.pieces.length, 5)
+    assert.deepEqual(keepOnShell(parsed!).pieces, [], JSON.stringify(shell))
+  }
+  for (const kind of ['cottage', 'tower', 'chalet', 'blank'] as const) {
+    const h = starter(kind)
+    assert.equal(keepOnShell(h), h, kind)
+  }
+  SAMPLES.forEach((s, i) => assert.equal(keepOnShell(s.body), s.body, `sample ${i + 1}`))
+  // whatever fitsSurface takes, keepOnShell keeps: its reach is coarser on purpose
+  const shells: [string, ShellV1][] = [...SHELLS, ['dome on the square board', sh({ plan: 'round', roof: 'dome', w: 9, st: 2, board: 'square' })]]
+  let n = 0
+  const dropped: string[] = []
+  for (const [name, shell] of shells) {
+    for (let k = 0; k < KINDS.length; k++) {
+      const extras = isLine(k) ? [1, 6, 16] : [0, Math.max(0, EXTRA_MAX[k])]
+      const rots = isLine(k) ? [0, 1, 2, 3, 5, 6] : [0]
+      for (let s = 0; s <= 9; s++) {
+        if (!surfaceExists(shell, s)) continue
+        for (let u = -64; u <= 64; u += 4) {
+          for (let v = -32; v <= 72; v += 4) {
+            for (const ex of extras) {
+              for (const rot of rots) {
+                const p: PieceV1 = [k, s, u, v, rot, 0, ex]
+                if (!fitsSurface(shell, p).ok) continue
+                n++
+                const h: HouseBody = { v: 1, shell, pieces: [p] }
+                if (keepOnShell(h) !== h) dropped.push(`${name} ${JSON.stringify(p)}`)
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+  assert.ok(n > 50_000, `${n} placements`)
+  assert.deepEqual(dropped.slice(0, 5), [], `${dropped.length} placeable pieces dropped`)
 })

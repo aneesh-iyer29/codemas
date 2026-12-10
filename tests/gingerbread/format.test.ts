@@ -18,6 +18,7 @@ import {
   type HouseBody,
   type PieceV1,
 } from '../../src/features/gingerbread/format.ts'
+import { keepOnShell } from '../../src/features/gingerbread/surfaces.ts'
 import { SAMPLES } from '../../src/features/gingerbread/demo.ts'
 
 const body = (h: HouseBody) => ({ v: 1 as const, shell: h.shell, pieces: h.pieces })
@@ -80,7 +81,7 @@ test('drops unknown or invalid pieces instead of throwing', () => {
     v: 1,
     shell: { plan: 'rect', roof: 'gable' },
     pieces: [
-      [K.gumdrop, S.board, 20, 20, 0, 3, 1], // fine
+      [K.gumdrop, S.board, 16, 16, 0, 3, 1], // fine: on the board, clear of the house
       [99, S.board, 20, 20, 0, 3], // unknown kind
       [K.gumdrop, 12, 20, 20, 0, 3, 1], // no such surface
       [K.door, S.board, 0, 0, 0, 0, 0], // doors go on walls
@@ -93,26 +94,29 @@ test('drops unknown or invalid pieces instead of throwing', () => {
       'gumdrop',
       { k: 3 },
       [K.peppermint, S.board, 10, 20, 0, 3, 5], // no extra for peppermints: dropped extra
-      [K.piping, S.front, 0, 8, 0, 3, 40], // clamped length
+      [K.piping, S.board, -16, 20, 0, 3, 40], // clamped length, 4 m along the front
       [K.piping, S.front, 0, 12, 0, 3], // default length
       [K.door, S.front, 0, 6, 0, 0, 9], // back to the bottom, variant clamped
     ],
   })
   assert.ok(h)
   assert.deepEqual(h.pieces, [
-    [K.gumdrop, S.board, 20, 20, 0, 3, 1],
+    [K.gumdrop, S.board, 16, 16, 0, 3, 1],
     [K.peppermint, S.board, 10, 20, 0, 3],
-    [K.piping, S.front, 0, 8, 0, 3, 16],
+    [K.piping, S.board, -16, 20, 0, 3, 16],
     [K.piping, S.front, 0, 12, 0, 3, 4],
     [K.door, S.front, 0, 0, 0, 0, 2],
   ])
+  assert.equal(keepOnShell(h), h, 'each piece kept has room on its shell')
 })
 
 test('drops pieces past the caps and the sugar limit, in order', () => {
   const doors: PieceV1[] = [-12, 0, 12].map((u) => [K.door, S.front, u, 0, 0, 0, 0])
-  const lollies: PieceV1[] = Array.from({ length: 70 }, (_, i) => [K.lollipop, S.board, (i % 10) * 4 - 18, Math.floor(i / 10) * 2, 0, 0, 0])
+  // on the front lawn, clear of the house
+  const lollies: PieceV1[] = Array.from({ length: 70 }, (_, i) => [K.lollipop, S.board, (i % 10) * 2 - 9, 12 + Math.floor(i / 10) * 2, 0, 0, 0])
   const h = parseHouse({ v: 1, shell: {}, pieces: [...doors, ...lollies] })
   assert.ok(h)
+  assert.equal(keepOnShell(h), h)
   assert.equal(h.pieces.filter((p) => p[0] === K.door).length, LIMITS.doors)
   assert.equal(sugarOf(h), LIMITS.sugar)
   assert.equal(h.pieces.length, LIMITS.doors + LIMITS.sugar / 2)

@@ -27,6 +27,7 @@ import {
   LINE_R,
   OVERHANG,
   PITCH,
+  S,
   UNIT,
   WALL_H,
   footRadius,
@@ -34,6 +35,7 @@ import {
   isLine,
   isOpening,
   isUpright,
+  isWall,
   kindFits,
   openingSize,
   pieceCost,
@@ -533,7 +535,47 @@ export function hitSurface(sh: ShellV1, ro: Vec3, rd: Vec3, out: SurfaceHit): bo
       out.t = t
     }
   }
+  // the flat roof's slab and parapet are solid: a ray that meets them first hits nothing (not the board below)
+  if (best < Infinity && sh.plan === 'rect' && sh.roof === 'flat' && flatRoofT(dims(sh), ro, rd) < best - 1e-6) return false
   return best < Infinity
+}
+
+let bt0 = 0
+let bt1 = 0
+/** Narrows [bt0, bt1] to where the ray is between lo and hi on one axis; false once it's empty. */
+function clip(o: number, d: number, lo: number, hi: number): boolean {
+  if (Math.abs(d) < 1e-12) return o > lo && o < hi
+  const a = (lo - o) / d
+  const b = (hi - o) / d
+  if (Math.min(a, b) > bt0) bt0 = Math.min(a, b)
+  if (Math.max(a, b) < bt1) bt1 = Math.max(a, b)
+  return bt0 < bt1
+}
+/** t where the ray enters an axis-aligned box, or -1 (also when it starts inside). */
+function rayBox(ro: Vec3, rd: Vec3, x0: number, x1: number, y0: number, y1: number, z0: number, z1: number): number {
+  bt0 = -Infinity
+  bt1 = Infinity
+  if (!clip(ro.x, rd.x, x0, x1) || !clip(ro.y, rd.y, y0, y1) || !clip(ro.z, rd.z, z0, z1)) return -1
+  return bt0 > 0 ? bt0 : -1
+}
+/** t where the ray first meets the flat roof's slab or its parapet, or Infinity. The top surface is the slab's top. */
+function flatRoofT(D: Dims, ro: Vec3, rd: Vec3): number {
+  const A = D.a + OVERHANG
+  const B = D.b + OVERHANG
+  const w = FLAT.wall
+  const y1 = D.H + FLAT.slab
+  const y2 = y1 + FLAT.parapet
+  const z = D.zc
+  let t = Infinity
+  for (const x of [
+    rayBox(ro, rd, -A, A, D.H, y1, z - B, z + B),
+    rayBox(ro, rd, -A, A, y1, y2, z + B - w, z + B),
+    rayBox(ro, rd, -A, A, y1, y2, z - B, z - B + w),
+    rayBox(ro, rd, A - w, A, y1, y2, z - B, z + B),
+    rayBox(ro, rd, -A, -A + w, y1, y2, z - B, z + B),
+  ])
+    if (x > 0 && x < t) t = x
+  return t
 }
 
 /** t of the ray's hit on one surface (or -1), with (u, v) written to `uv.x`, `uv.y`. */
@@ -770,6 +812,51 @@ function inFootprint(D: Dims, x: number, z: number, grow: number): boolean {
   return Math.abs(x) < D.a + grow && Math.abs(z - D.zc) < D.b + grow
 }
 
+/** Whether a board segment (x0, z0)–(x1, z1) runs inside the footprint plus `grow` metres anywhere along it. */
+function segmentInFootprint(D: Dims, x0: number, z0: number, x1: number, z1: number, grow: number): boolean {
+  const dx = x1 - x0
+  const dz = z1 - z0
+  if (D.round) {
+    const L2 = dx * dx + dz * dz
+    const t = L2 > 1e-12 ? Math.max(0, Math.min(1, (-x0 * dx + (D.zc - z0) * dz) / L2)) : 0
+    return Math.hypot(x0 + t * dx, z0 + t * dz - D.zc) < D.a + grow
+  }
+  // Liang–Barsky: clip the segment to the open box |x| < a + grow, |z − zc| < b + grow
+  const ha = D.a + grow
+  const hb = D.b + grow
+  if (ha <= 0 || hb <= 0) return false
+  let t0 = 0
+  let t1 = 1
+  const edges = [-dx, x0 + ha, dx, ha - x0, -dz, z0 - D.zc + hb, dz, hb - (z0 - D.zc)]
+  for (let i = 0; i < 8; i += 2) {
+    const pp = edges[i]
+    const qq = edges[i + 1]
+    if (Math.abs(pp) < 1e-12) {
+      if (qq <= 0) return false
+      continue
+    }
+    const r = qq / pp
+    if (pp < 0) t0 = Math.max(t0, r)
+    else t1 = Math.min(t1, r)
+    if (t0 >= t1) return false
+  }
+  return true
+}
+
+/** The roof's underside height `out` metres in front of wall `s`, where an eave slopes down over it (else Infinity). */
+function eaveUnder(sh: ShellV1, D: Dims, s: number, out: number): number {
+  if (sh.roof === 'flat' || sh.roof === 'dome') return Infinity // the slab and the dome start level with the wall's top
+  const gable = !D.round && (sh.roof === 'gable' || sh.roof === 'steep')
+  if (gable && (sh.gf ? s === S.front || s === S.back : s === S.right || s === S.left)) return Infinity // a gable end
+  return D.H - Math.min(Math.max(0, out), OVERHANG) * Math.tan(D.p)
+}
+
+/** A cone's or dome's distance from its axis at slant distance `v` (m) from the eave. */
+function roundRoofRadius(sh: ShellV1, D: Dims, v: number): number {
+  if (sh.roof === 'dome') return D.Re * Math.cos(arcTheta(v / D.Re))
+  return Math.max(0, D.Re - v * Math.cos(D.p))
+}
+
 /** The opening's rectangle in (u, v): u0, v0, u1, v1. */
 function openingRect(p: PieceV1): [number, number, number, number] {
   const [w, h] = openingSize(p[0], p[6] ?? 0)
@@ -804,30 +891,43 @@ export function fitsSurface(sh: ShellV1, p: PieceV1): PlaceCheck {
     const r = k === K.piping ? LINE_R.piping : LINE_R.licorice
     const [eu, ev] = lineEnd(p)
     if (sdf(u, v) > -(margin + r) + 1e-9 || sdf(eu, ev) > -(margin + r) + 1e-9) return { ok: false, reason: 'edge' }
-    if (s === 0) {
-      const D = dims(sh)
-      if (inFootprint(D, u, v, 0) || inFootprint(D, eu, ev, 0)) return { ok: false, reason: 'inside' }
-    }
+    // the whole line stays out of the house, not only its two ends
+    if (s === 0 && segmentInFootprint(dims(sh), u, v, eu, ev, 0)) return { ok: false, reason: 'inside' }
     return { ok: true }
   }
   const r = footRadius(k, s, ex ?? 0)
   if (sdf(u, v) > -(margin + r) + 1e-9) return { ok: false, reason: 'edge' }
+  const up = isUpright(k, s)
   if (s === 0) {
     const D = dims(sh)
-    const up = isUpright(k, s)
     if (up ? inFootprint(D, u, v, MARGIN.inside + r) : inFootprint(D, u, v, 0)) return { ok: false, reason: 'inside' }
+  }
+  if (!up && (isWall(s) || s === S.roofA)) {
+    const D = dims(sh)
+    // a flush piece on a wall keeps its top under an eave's underside, as far out as the piece stands
+    if (isWall(s) && v + r > eaveUnder(sh, D, s, pieceHeight(k, s, ex ?? 0)) - MARGIN.edge + 1e-9) return { ok: false, reason: 'edge' }
+    // and near a cone's or dome's top it's no wider than half the roof's radius there, so it doesn't stand off it
+    if (s === S.roofA && D.round && r > roundRoofRadius(sh, D, v) / 2 + 1e-9) return { ok: false, reason: 'edge' }
   }
   return { ok: true }
 }
 
-/** Whether two pieces' openings overlap (with the 0.1 m margin). */
-function openingsOverlap(a: PieceV1, b: PieceV1): boolean {
+/** Whether two openings on one wall overlap, closer than `m` metres; the round wall wraps round at the back. */
+function openingsOverlap(sh: ShellV1, a: PieceV1, b: PieceV1, m: number): boolean {
   if (a[1] !== b[1]) return false
   const [a0, a1, a2, a3] = openingRect(a)
-  const [b0, b1, b2, b3] = openingRect(b)
-  const m = MARGIN.opening
+  let [b0, b1, b2, b3] = openingRect(b)
+  if (sh.plan === 'round') {
+    const C = 2 * Math.PI * dims(sh).a
+    const shift = Math.round((a0 + a2 - b0 - b2) / 2 / C) * C
+    b0 += shift
+    b2 += shift
+  }
   return a0 < b2 + m && b0 < a2 + m && a1 < b3 + m && b1 < a3 + m
 }
+
+const FA = newFrame()
+const FB = newFrame()
 
 /**
  * The rules (gingerbread.md §3.4): budgets first (pieces, sugar, the per-kind caps), then where the piece sits, then
@@ -856,13 +956,17 @@ export function canPlace(h: HouseBody, p: PieceV1, ignore = -1): PlaceCheck {
   if (k === K.chimney && chimneys >= LIMITS.chimneys) return { ok: false, reason: 'cap-chimneys' }
   const fit = fitsSurface(h.shell, p)
   if (!fit.ok) return fit
+  let framed = false
   for (let i = 0; i < h.pieces.length; i++) {
     if (i === ignore) continue
     const q = h.pieces[i]
-    if (isOpening(k) && isOpening(q[0]) && openingsOverlap(p, q)) return { ok: false, reason: 'overlap' }
-    if (q[0] === k && q[1] === p[1] && Math.hypot(q[2] - p[2], q[3] - p[3]) * UNIT < DUP_R - 1e-9) {
-      if (!isLine(k) || q[4] === p[4]) return { ok: false, reason: 'dup' }
-    }
+    if (isOpening(k) && isOpening(q[0]) && openingsOverlap(h.shell, p, q, MARGIN.opening)) return { ok: false, reason: 'overlap' }
+    if (q[0] !== k || q[1] !== p[1] || (isLine(k) && q[4] !== p[4])) continue
+    // measured in the house, not in (u, v): near a cone's or dome's top, or across the round wall's back, two
+    // pieces far apart in (u, v) can stand on the same spot
+    if (!framed) framed = frameAt(h.shell, p[1], p[2] * UNIT, p[3] * UNIT, FA)
+    if (!frameAt(h.shell, q[1], q[2] * UNIT, q[3] * UNIT, FB)) continue
+    if (Math.hypot(FA.p.x - FB.p.x, FA.p.y - FB.p.y, FA.p.z - FB.p.z) < DUP_R - 1e-9) return { ok: false, reason: 'dup' }
   }
   return { ok: true }
 }
@@ -918,7 +1022,8 @@ export function remapPieces(
   const removed: [number, PieceV1][] = []
   let moved = 0
   const reach = Math.round(REMAP_REACH / UNIT)
-  const fitsHere = (q: PieceV1) => fitsSurface(next, q).ok && !(isOpening(q[0]) && kept.some((o) => isOpening(o[0]) && openingsOverlap(q, o)))
+  const fitsHere = (q: PieceV1) =>
+    fitsSurface(next, q).ok && !(isOpening(q[0]) && kept.some((o) => isOpening(o[0]) && openingsOverlap(next, q, o, MARGIN.opening)))
   pieces.forEach((p, i) => {
     if (!kindFits(next, p[0], p[1])) {
       removed.push([i, p])
@@ -949,4 +1054,53 @@ export function remapPieces(
     } else removed.push([i, p])
   })
   return { pieces: kept, removed, moved }
+}
+
+// ---- the trust boundary --------------------------------------------------------------------------------------------
+
+/** Whether a stored piece is where its shell has room for it: within REMAP_REACH of its surface, not inside the house. */
+function onShell(sh: ShellV1, D: Dims, p: PieceV1): boolean {
+  const [k, s, u8, v8] = p
+  if (!kindFits(sh, k, s)) return false
+  const u = u8 * UNIT
+  const v = v8 * UNIT
+  const R = REMAP_REACH
+  const off = (uu: number, vv: number) => surfaceSdf(sh, s, uu, vv) > R
+  if (off(u, v)) return false
+  if (isOpening(k)) {
+    const [u0, v0, u1, v1] = openingRect(p)
+    if (off(u0, v0) || off(u1, v0) || off(u0, v1) || off(u1, v1)) return false
+  }
+  let eu = u
+  let ev = v
+  if (isLine(k)) {
+    ;[eu, ev] = lineEnd(p)
+    if (off(eu, ev)) return false
+  }
+  // nothing on the board more than the reach inside the walls, where it would be hidden in the house
+  return s !== S.board || !(isLine(k) ? segmentInFootprint(D, u, v, eu, ev, -R) : inFootprint(D, u, v, -R))
+}
+
+/**
+ * A received or stored house's pieces, kept to its plot (the hostile-house check): drops each piece whose anchor (a
+ * line's far end and an opening's corners too) is more than REMAP_REACH off its surface or hidden inside the house,
+ * and each door or window that overlaps one kept before it. Coarse on purpose: unlike fitsSurface and canPlace it
+ * doesn't move with MARGIN, FOOT or the dup rule, so a house that was fine when baked stays whole. Returns the house
+ * itself when nothing goes. Run it wherever a body comes in: rows from the server and the local pool, the draft, and
+ * before each save (a body that changes is BAD_HOUSE).
+ */
+export function keepOnShell<T extends HouseBody>(h: T): T {
+  const sh = h.shell
+  const D = dims(sh)
+  let kept: PieceV1[] | null = null
+  const openings: PieceV1[] = []
+  for (let i = 0; i < h.pieces.length; i++) {
+    const p = h.pieces[i]
+    const ok = onShell(sh, D, p) && !(isOpening(p[0]) && openings.some((o) => openingsOverlap(sh, p, o, 0)))
+    if (ok) {
+      if (isOpening(p[0])) openings.push(p)
+      kept?.push(p)
+    } else if (!kept) kept = h.pieces.slice(0, i)
+  }
+  return kept ? { ...h, pieces: kept } : h
 }

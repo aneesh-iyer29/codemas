@@ -349,10 +349,10 @@ export interface HouseV1 extends HouseBody {
 
 export const RECT_ROOFS: readonly RoofStyle[] = ['gable', 'steep', 'hip', 'flat']
 export const ROUND_ROOFS: readonly RoofStyle[] = ['cone', 'dome']
-const WPS: readonly WallPattern[] = ['plain', 'bricks', 'timber', 'dots']
-const RPS: readonly RoofPattern[] = ['smooth', 'shingles', 'wafers', 'buttons']
-const TRIMS: readonly Trim[] = ['drips', 'scallops', 'beads', 'none']
-const BOARDS: readonly BoardShape[] = ['round', 'square']
+export const WPS: readonly WallPattern[] = ['plain', 'bricks', 'timber', 'dots']
+export const RPS: readonly RoofPattern[] = ['smooth', 'shingles', 'wafers', 'buttons']
+export const TRIMS: readonly Trim[] = ['drips', 'scallops', 'beads', 'none']
+export const BOARDS: readonly BoardShape[] = ['round', 'square']
 const SHELL_KEYS = ['plan', 'w', 'd', 'st', 'roof', 'gf', 'wall', 'wp', 'rt', 'rp', 'ic', 'icc', 'snow', 'board', 'bc', 'lights'] as const
 
 // ---- parsing -------------------------------------------------------------------------------------------------------
@@ -364,15 +364,24 @@ function int(x: unknown, lo: number, hi: number, dflt: number): number {
 }
 const pick = <T extends string>(x: unknown, list: readonly T[], dflt: T): T => (list.includes(x as T) ? (x as T) : dflt)
 
-/** Trims a house name and collapses its runs of spaces (the server does the same). */
-export const cleanName = (s: string) => s.replace(/\s+/g, ' ').trim()
+/**
+ * A house name as it's stored, the server's way (save_gingerbread): NFKC first, so pasted fancy letters, full-width
+ * forms and decomposed accents become the plain letters they stand for, then runs of spaces, tabs and line breaks
+ * made one space, and trimmed.
+ */
+export const cleanName = (s: string) => s.normalize('NFKC').replace(/[\t\n\v\f\r ]+/g, ' ').trim()
+/** The first `n` code points of a string (never half a surrogate pair). */
+export const cutName = (s: string, n: number = LIMITS.name) => (s.length <= n ? s : [...s].slice(0, n).join(''))
 
-/** Untrusted input → a valid shell: every field clamped or defaulted. */
+/** Whether a shell's walls would stand past the round board: a 9 × 9 house has the square board. */
+export const needsSquareBoard = (sh: Pick<ShellV1, 'plan' | 'w' | 'd'>) => sh.plan === 'rect' && sh.w === 9 && sh.d === 9
+
+/** Untrusted input → a valid shell: every field clamped or defaulted, and a 9 × 9 house on the square board. */
 export function parseShell(raw: unknown): ShellV1 {
   const r = isObj(raw) ? raw : {}
   const plan = pick(r.plan, ['rect', 'round'] as const, 'rect')
   const roofs = plan === 'round' ? ROUND_ROOFS : RECT_ROOFS
-  return {
+  const sh: ShellV1 = {
     plan,
     w: int(r.w, 5, 9, 7),
     d: int(r.d, 5, 9, 6),
@@ -390,6 +399,8 @@ export function parseShell(raw: unknown): ShellV1 {
     bc: int(r.bc, 0, BOARD_COLORS.length - 1, 0),
     lights: int(r.lights, 0, 1, 0) as 0 | 1,
   }
+  if (needsSquareBoard(sh)) sh.board = 'square'
+  return sh
 }
 
 const isSmallInt = (x: unknown): x is number => typeof x === 'number' && Number.isInteger(x) && x >= -999 && x <= 999
@@ -401,7 +412,8 @@ const isSmallInt = (x: unknown): x is number => typeof x === 'number' && Number.
  */
 export function parsePiece(sh: ShellV1, raw: unknown): PieceV1 | null {
   if (!Array.isArray(raw) || raw.length < 6 || raw.length > 7) return null
-  if (!raw.every(isSmallInt)) return null
+  // an index loop, not every(): every() skips the holes of a sparse array
+  for (let i = 0; i < raw.length; i++) if (!isSmallInt(raw[i])) return null
   const [k, s, u, v, rot, col] = raw as number[]
   if (k < 0 || k >= KINDS.length || !kindFits(sh, k, s)) return null
   if (u < -64 || u > 96 || v < -64 || v > 96 || rot < 0 || rot > 7 || col < 0 || col >= CANDY.length) return null
@@ -449,14 +461,18 @@ export function parseHouse(raw: unknown, name?: string): HouseV1 | null {
     pieces.push(p)
   }
   const nm = typeof name === 'string' ? name : typeof r.name === 'string' ? r.name : ''
-  return { v: 1, shell, pieces, name: cleanName(nm).slice(0, LIMITS.name) }
+  return { v: 1, shell, pieces, name: cutName(cleanName(nm)) }
 }
 
-/** Stable key order and no whitespace. The name is not part of the body (the server keeps it in its own column). */
+/**
+ * Stable key order and no whitespace. The name is not part of the body (the server keeps it in its own column). A
+ * piece whose `extra` slot holds undefined is written without it, as parsePiece reads it.
+ */
 export function serializeHouse(h: HouseBody): string {
   const shell: Record<string, unknown> = {}
   for (const key of SHELL_KEYS) shell[key] = h.shell[key]
-  return JSON.stringify({ v: 1, shell, pieces: h.pieces })
+  const pieces = h.pieces.map((p) => (p.length > 6 && p[6] === undefined ? p.slice(0, 6) : p))
+  return JSON.stringify({ v: 1, shell, pieces })
 }
 
 export function sugarOf(h: HouseBody): number {
