@@ -1,0 +1,137 @@
+/* Skyview's HUD (skyview.md §7): the eyepiece iris, the constellation caption, and the night glass tokens. UI.md
+   classes and tokens only; everything here is pointer-events none. Loaded with the activities' chunks. */
+
+/* ---------- night glass: the same shapes and classes, darker tokens while night is up (set on <html> above 0.55) ---------- */
+html[data-ambience='night'] {
+  --lg-tint: rgb(20 24 44 / 0.52); --lg-tint-thick: rgb(20 24 44 / 0.66);
+  --lg-rim: rgb(255 255 255 / 0.22); --lg-rim-soft: rgb(255 255 255 / 0.12); --lg-edge: rgb(0 0 0 / 0.35);
+  --text: rgb(255 255 255 / 0.92); --text-2: rgb(255 255 255 / 0.68); --text-3: rgb(255 255 255 / 0.42);
+  --fill: rgb(255 255 255 / 0.08); --fill-2: rgb(255 255 255 / 0.14); --solid: #1b2038; --solid-2: #232945;
+}
+html[data-ambience='night'] .lg-lens::after { opacity: 0.5; }
+html[data-ambience='night'] .act-glyph { color: rgb(255 255 255 / 0.8); }
+
+/* ---------- the eyepiece: an iris that opens from the whole screen to a circle ---------- */
+@property --sv-r {
+  syntax: '<length>';
+  inherits: true;
+  initial-value: 0px;
+}
+/* under the touch layer (3), the veil (4), the HUD with the menu button (5) and the activity shell (6) */
+.sv-eyepiece {
+  position: fixed; inset: 0; z-index: 2; pointer-events: none;
+  --sv-r: min(46vh, 46vw);
+  /* a soft lens vignette inside the circle, then the dark of the tube outside it, deepening over 60 px */
+  background: radial-gradient(
+    circle at 50% 50%,
+    transparent 0 calc(var(--sv-r) * 0.7),
+    rgb(0 0 0 / 0.18) calc(var(--sv-r) - 0.5px),
+    rgb(8 10 18 / 0.9) calc(var(--sv-r) + 0.5px),
+    rgb(8 10 18 / 0.97) calc(var(--sv-r) + 60px)
+  );
+  animation: sv-iris 0.6s var(--ease-panel, cubic-bezier(0.32, 0.72, 0, 1)) backwards;
+}
+/* the brass ring */
+.sv-eyepiece::after {
+  content: ''; position: absolute; left: 50%; top: 50%; translate: -50% -50%;
+  width: calc(var(--sv-r) * 2); height: calc(var(--sv-r) * 2); border-radius: 50%;
+  box-shadow: 0 0 0 1.5px rgb(201 162 58 / 0.6);
+}
+/* the lookout's range-finder mark: four 9 px ticks around a 10 px gap */
+/* the long beam passing along the view: a warm flush at the rim, played by the lookout (0 → 0.22 → 0 over 0.5 s) */
+.sv-flush {
+  position: absolute; inset: 0; opacity: 0;
+  background: radial-gradient(
+    circle at 50% 50%,
+    transparent calc(var(--sv-r) * 0.55),
+    rgb(255 214 150) calc(var(--sv-r) - 0.5px),
+    transparent calc(var(--sv-r) + 0.5px)
+  );
+}
+.sv-reticle {
+  position: absolute; left: 50%; top: 50%; width: 28px; height: 28px; translate: -50% -50%;
+  filter: drop-shadow(0 0 0.5px rgb(0 0 0 / 0.9));
+}
+.sv-reticle::before, .sv-reticle::after { content: ''; position: absolute; }
+.sv-reticle::before {
+  left: 0; right: 0; top: 13.5px; height: 1px;
+  background: linear-gradient(90deg, rgb(255 255 255 / 0.75) 0 9px, transparent 9px 19px, rgb(255 255 255 / 0.75) 19px 28px);
+}
+.sv-reticle::after {
+  top: 0; bottom: 0; left: 13.5px; width: 1px;
+  background: linear-gradient(180deg, rgb(255 255 255 / 0.75) 0 9px, transparent 9px 19px, rgb(255 255 255 / 0.75) 19px 28px);
+}
+@keyframes sv-iris {
+  from { --sv-r: 100vmax; opacity: 0; }
+  30% { opacity: 1; }
+}
+.sv-eyepiece.is-closing { animation: sv-iris-out 0.35s var(--ease-panel, cubic-bezier(0.32, 0.72, 0, 1)) forwards; }
+@keyframes sv-iris-out {
+  to { --sv-r: 100vmax; opacity: 0; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .sv-eyepiece, .sv-eyepiece.is-closing { animation: none; }
+}
+
+/* ---------- the caption: the night variant of .cinematic-caption ---------- */
+.sv-caption {
+  position: absolute; left: 50%; bottom: 64px; translate: -50% 0; margin: 0; text-align: center;
+  font-family: var(--font-serif); color: #f4f1ea; white-space: nowrap; pointer-events: none;
+  text-shadow:
+    0.5px 0 0 rgb(10 12 24 / 0.5), -0.5px 0 0 rgb(10 12 24 / 0.5), 0 0.5px 0 rgb(10 12 24 / 0.5), 0 -0.5px 0 rgb(10 12 24 / 0.5),
+    0 0 14px rgb(10 12 24 / 0.7);
+  opacity: 0;
+}
+.sv-caption p { margin: 0; }
+.sv-caption-title { font-size: 30px; line-height: 1.2; }
+.sv-caption-sub { margin-top: 4px; font-size: 17px; line-height: 1.3; font-style: italic; opacity: 0.75; }
+/* rise 0.8 s, hold 6 s, fade 0.6 s */
+.sv-caption.is-on { animation: sv-caption 7.4s linear both; }
+@keyframes sv-caption {
+  0% { opacity: 0; transform: translateY(12px); animation-timing-function: cubic-bezier(0.32, 0.72, 0, 1); }
+  10.8% { opacity: 1; transform: none; }
+  91.9% { opacity: 1; transform: none; }
+  100% { opacity: 0; transform: none; }
+}
+@keyframes sv-caption-still {
+  0% { opacity: 0; }
+  10.8% { opacity: 1; }
+  91.9% { opacity: 1; }
+  100% { opacity: 0; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .sv-caption.is-on { animation-name: sv-caption-still; }
+}
+html[data-touch-layer] .sv-caption { white-space: normal; width: calc(100vw - 48px); }
+html[data-touch-layer] .sv-caption-title { font-size: 26px; }
+
+/* ---------- the lookout's labels: the map's capsules, hung above their anchors ---------- */
+.sv-labels { position: absolute; inset: 0; overflow: hidden; pointer-events: none; }
+.sv-label {
+  position: absolute; left: 0; top: 0; translate: -50% calc(-100% - 6px);
+  display: block; height: auto; padding: 0 11px 0 4px; will-change: transform, opacity;
+  /* twelve backdrop filters stay cheap: only the focused card blurs */
+  --lg-blur: 0px;
+}
+.sv-label.tree, .sv-label:not(:has(.map-hour)) { padding-left: 12px; }
+.sv-label-row { display: flex; align-items: center; gap: 6px; height: 26px; }
+.sv-dist { margin-left: 0; color: var(--text-2); font-variant-numeric: tabular-nums; }
+.sv-label.is-focus {
+  --lg-blur: 14px;
+  border-radius: 14px; padding: 8px 12px; max-width: 260px; white-space: normal;
+  transition: border-radius 0.18s var(--ease-panel, ease-out), padding 0.18s var(--ease-panel, ease-out);
+}
+.sv-label.is-focus .sv-label-row { height: 22px; }
+.sv-card-line { margin-top: 4px; font: 500 12px/1.35 var(--font); color: var(--text-2); }
+.sv-card-foot { margin-top: 4px; font: 500 11px/1.3 var(--font); color: var(--text-3); }
+/* lit by the long beam for 700 ms as it crosses the label's bearing: a warm inner glow */
+.sv-label::after {
+  content: ''; position: absolute; inset: 0; border-radius: inherit; pointer-events: none;
+  box-shadow: inset 0 0 10px 1px rgb(255 196 110 / 0.7);
+  opacity: 0; transition: opacity 0.2s ease-out;
+}
+.sv-label[data-lit]::after { opacity: 1; }
+@media (prefers-reduced-motion: reduce) {
+  .sv-label.is-focus { transition: none; }
+  .sv-label::after { transition: none; }
+}
