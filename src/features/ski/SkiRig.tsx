@@ -7,6 +7,9 @@ import { useEffect, useMemo } from 'react'
 import * as THREE from 'three'
 import { useRapier } from '@react-three/rapier'
 import { useFeatureFrame, prefersReducedMotion } from '../../activity'
+import { poleMatrix, skiMatrix } from './gear'
+
+export { SNOW_TO_ROOT } from './gear'
 
 type RapierWorld = ReturnType<typeof useRapier>['world']
 type RapierApi = ReturnType<typeof useRapier>['rapier']
@@ -37,30 +40,11 @@ export const rig = {
 }
 
 const SPRAY_N = 56
-const SKI_LEN = 1.7
-const POLE_LEN = 1.15
-/** Body-frame hands of the avatar's ski pose (Avatar.tsx): x ±0.48, +0.73, 0.25 m ahead; a tuck brings them to +0.52, 0.6 m ahead. */
-const HAND = { x: 0.48, y: 0.73, ahead: 0.25, tuckY: 0.52, tuckAhead: 0.6 }
-/**
- * The groomed decal sits 5 cm over the ground mesh (Groomed.tsx), so the skis ride on top of it: their centre this far
- * above the snow, 3.5 cm thick; the soles on the bindings and the avatar root 0.05 above the soles.
- */
-const SKI_LIFT = 0.075
-export const SNOW_TO_ROOT = SKI_LIFT + 0.0175 + 0.03 + 0.05
-const LEAN_ROLL = (40 * Math.PI) / 180
 
 const _m = new THREE.Matrix4()
 const _q = new THREE.Quaternion()
 const _s = new THREE.Vector3()
 const _p = new THREE.Vector3()
-const _f = new THREE.Vector3()
-const _r = new THREE.Vector3()
-const _u = new THREE.Vector3()
-const _a = new THREE.Vector3()
-const _b = new THREE.Vector3()
-const _n = new THREE.Vector3()
-const _basis = new THREE.Matrix4()
-const Y = new THREE.Vector3(0, 1, 0)
 
 type Puff = { x: number; y: number; z: number; vx: number; vy: number; vz: number; life: number; max: number; size: number }
 
@@ -130,54 +114,10 @@ export function SkiRig() {
   )
 }
 
-/** The two skis on the snow under the feet (rolled onto their edges by the lean) and the poles from the hands. */
+/** The two skis on the snow under the feet (rolled onto their edges with the boots) and the poles from the hands (gear.ts). */
 function placeGear(mesh: THREE.InstancedMesh) {
-  const fx = -Math.sin(rig.yaw), fz = -Math.cos(rig.yaw)
-  // the ski frame: up = the snow's normal, forward = the facing projected onto the snow
-  _u.set(rig.nx, rig.ny, rig.nz).normalize()
-  _f.set(fx, 0, fz)
-  _f.addScaledVector(_u, -_f.dot(_u)).normalize()
-  _r.crossVectors(_f, _u).normalize() // right = forward × up
-  const roll = -rig.lean * 0.35
-  for (let i = 0; i < 2; i++) {
-    const side = i ? 1 : -1
-    _p.set(rig.x, rig.y, rig.z).addScaledVector(_r, side * 0.13).addScaledVector(_u, SKI_LIFT)
-    // rolled about the forward axis by the edge angle
-    _a.copy(_u).applyAxisAngle(_f, roll)
-    _b.crossVectors(_f, _a).normalize()
-    _basis.makeBasis(_b, _a, _n.copy(_f).negate())
-    _q.setFromRotationMatrix(_basis)
-    _s.set(0.095, 0.035, SKI_LEN)
-    _m.compose(_p, _q, _s)
-    mesh.setMatrixAt(i, _m)
-  }
-  // poles: the body faces yaw, upright; the lean rolls it about the line between the soles
-  const c = rig.crouch
-  const hy = HAND.y + (HAND.tuckY - HAND.y) * c
-  const ha = HAND.ahead + (HAND.tuckAhead - HAND.ahead) * c
-  const th = LEAN_ROLL * rig.lean
-  const cs = Math.cos(th), sn = Math.sin(th)
-  const rx = Math.cos(rig.yaw), rz = -Math.sin(rig.yaw) // the body's right, flat
-  // the pole runs from the hand back and down to the snow, tucked under the arm in a tuck
-  const dUp = -0.86 + 0.6 * c, dBack = 0.5 + 0.45 * c
-  const dl = Math.hypot(dUp, dBack)
-  for (let i = 0; i < 2; i++) {
-    const side = i ? 1 : -1
-    const bx = side * HAND.x, by = hy + SNOW_TO_ROOT
-    // roll (x right, y up) about the soles
-    const lx = bx * cs + by * sn
-    const ly = -bx * sn + by * cs
-    const hx = rig.x + rx * lx + fx * ha
-    const hz = rig.z + rz * lx + fz * ha
-    const hyW = rig.y + ly
-    // direction: down and back (behind = −forward)
-    _a.set(-fx * (dBack / dl), dUp / dl, -fz * (dBack / dl))
-    _p.set(hx, hyW, hz).addScaledVector(_a, POLE_LEN * 0.5 - 0.08)
-    _q.setFromUnitVectors(Y, _a)
-    _s.set(0.028, POLE_LEN, 0.028)
-    _m.compose(_p, _q, _s)
-    mesh.setMatrixAt(2 + i, _m)
-  }
+  for (let i = 0; i < 2; i++) mesh.setMatrixAt(i, skiMatrix(_m, i ? 1 : -1, rig.x, rig.y, rig.z, rig.yaw, rig.nx, rig.ny, rig.nz, rig.lean))
+  for (let i = 0; i < 2; i++) mesh.setMatrixAt(2 + i, poleMatrix(_m, i ? 1 : -1, rig.x, rig.y, rig.z, rig.yaw, rig.lean, rig.crouch))
   mesh.instanceMatrix.needsUpdate = true
 }
 

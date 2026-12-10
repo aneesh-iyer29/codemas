@@ -15,6 +15,7 @@ import { useGame } from '../../lib/store'
 import { useMenu } from '../../ui/Menu'
 import { chairPose, DECK_STAND, LIFT_TIMING, nextChair, PLATFORM_EXIT, rideProgress, rideTime, seatPose, UNLOAD_DECK, UNLOAD_HEADING, waitStand } from '../../world/sectors/ski/liftTiming'
 import type { LiftParams, SkiParams } from './entry'
+import { danglingSkiMatrix } from './gear'
 
 const DEG = Math.PI / 180
 const clamp = (v: number, a: number, b: number) => (v < a ? a : v > b ? b : v)
@@ -522,18 +523,6 @@ function barGeometry() {
   return merge(parts)
 }
 
-/** Two skis hanging off the rider's boots, tips down (rider-local: the slot's centre under the hips). */
-function skisGeometry() {
-  const parts: THREE.BufferGeometry[] = []
-  for (const s of [-1, 1]) {
-    const ski = new THREE.BoxGeometry(0.095, 0.035, 1.7)
-    ski.rotateX(0.32)
-    ski.translate(s * 0.13, 0, 0)
-    parts.push(ski)
-  }
-  return merge(parts)
-}
-
 function merge(parts: THREE.BufferGeometry[]) {
   let n = 0, ni = 0
   for (const g of parts) {
@@ -559,15 +548,18 @@ function merge(parts: THREE.BufferGeometry[]) {
   return out
 }
 
+const _m = new THREE.Matrix4()
+const s4 = [0, 0, 0, 0]
+
 function LiftRig() {
   const root = useRef<THREE.Group>(null)
   const bar = useRef<THREE.Group>(null)
-  const skis = useRef<THREE.Mesh>(null)
+  const skis = useRef<THREE.InstancedMesh>(null)
   const res = useMemo(
     () => ({
       bar: barGeometry(),
-      skis: skisGeometry(),
       steel: new THREE.MeshStandardMaterial({ color: '#aab3bd', roughness: 0.45, metalness: 0.6 }),
+      box: new THREE.BoxGeometry(1, 1, 1),
       red: new THREE.MeshStandardMaterial({ color: '#d8323f', roughness: 0.5 }),
     }),
     [],
@@ -575,8 +567,8 @@ function LiftRig() {
   useEffect(
     () => () => {
       res.bar.dispose()
-      res.skis.dispose()
       res.steel.dispose()
+      res.box.dispose()
       res.red.dispose()
     },
     [res],
@@ -584,8 +576,10 @@ function LiftRig() {
   useFeatureFrame(() => {
     const g = root.current
     if (!g) return
-    g.visible = view.seated && phase === 'ride'
-    if (!g.visible) return
+    const on = view.seated && phase === 'ride'
+    g.visible = on
+    if (skis.current) skis.current.visible = on
+    if (!on) return
     // the chair's own frame (Lifts.tsx hangs the art 0.05 m under the grip point)
     chairPose(chair, worldSec(), g4)
     g.position.set(g4[0], g4[1] + 0.05, g4[2])
@@ -595,14 +589,22 @@ function LiftRig() {
       bar.current.rotation.x = -2.0 * view.bar
       bar.current.visible = view.bar < 0.98
     }
-    if (skis.current) skis.current.position.set(LIFT_TIMING.slots[slot] ?? 0, LIFT_TIMING.seatY - 0.5, LIFT_TIMING.seatZ + 0.5)
+    const sk = skis.current
+    if (sk) {
+      // two skis hanging off the rider's boots, tips down, placed as other riders' are (gear.ts), in world space
+      seatPose(chair, slot, worldSec(), s4)
+      for (let k = 0; k < 2; k++) sk.setMatrixAt(k, danglingSkiMatrix(_m, k ? 1 : -1, s4[0], s4[1], s4[2], riderYaw(s4[3])))
+      sk.instanceMatrix.needsUpdate = true
+    }
   }, 0)
   return (
-    <group ref={root} visible={false} name="lift-rider">
-      <group ref={bar} position={[0, -1.72, 0.2]}>
-        <mesh geometry={res.bar} material={res.steel} />
+    <>
+      <group ref={root} visible={false} name="lift-rider">
+        <group ref={bar} position={[0, -1.72, 0.2]}>
+          <mesh geometry={res.bar} material={res.steel} />
+        </group>
       </group>
-      <mesh ref={skis} geometry={res.skis} material={res.red} />
-    </group>
+      <instancedMesh ref={skis} args={[res.box, res.red, 2]} name="lift-rider-skis" visible={false} frustumCulled={false} />
+    </>
   )
 }
