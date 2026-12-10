@@ -3,18 +3,37 @@
  * and print the speeds, times and checks the brief asks for.
  *
  *   node --import ./tests/setup.mjs scripts/ski-sim.mjs            (all of it)
- *   node --import ./tests/setup.mjs scripts/ski-sim.mjs glide stop  (sections: runs ridge glide stop crossing dt)
+ *   node --import ./tests/setup.mjs scripts/ski-sim.mjs glide stop  (sections: runs ridge glide stop crossing park dt)
  *
- * Exit status 1 when a check fails. No obstacles here (that's Rapier, in the browser): the clearing's first
- * centreline collider comes from the browser's search, passed as --first=<r> (default: none, the r 50.2 floor rules).
+ * Exit status 1 when a check fails. The obstacles are the ski sector's static colliders as SkiSector.tsx puts them in
+ * the world (not the rideable body, which the game's sweep skips too), swept with the game's ball (SKI.hit.radius at
+ * hip height) in JS here instead of Rapier. --obstacles=all (the default) takes them all, --obstacles=runs only the
+ * runs layer's (nets, hydrants, signposts), --obstacles=none none. The Centre's colliders aren't among them:
+ * the clearing's first centreline collider comes from the browser's search, passed as --first=<r> (default: none, the
+ * r 50.2 floor rules).
  */
 import { createSki, stepSki, EV } from '../src/features/ski/physics.ts'
 import { SKI } from '../src/features/ski/tuning.ts'
 import { zoneAt, newZone } from '../src/features/ski/zones.ts'
-import { surfaceHeight } from '../src/features/ski/surface.ts'
+import { setPatches, surfaceHeight } from '../src/features/ski/surface.ts'
+import { UNLOAD_DECK } from '../src/world/sectors/ski/liftTiming.ts'
 import { Substepper } from '../src/activity/motion.ts'
 import { ROUTE_PTS, rl } from '../src/features/ski/routes.ts'
 import { ringR } from '../src/world/rail/route.ts'
+import * as THREE from 'three'
+import { natureData } from '../src/world/sectors/ski/nature.tsx'
+import { liftColliders } from '../src/world/sectors/ski/Lifts.tsx'
+import { runsData } from '../src/world/sectors/ski/runs.ts'
+import { jumpData } from '../src/world/sectors/ski/jump.ts'
+import { parkData } from '../src/world/sectors/ski/park.ts'
+import { placesData } from '../src/world/sectors/ski/places.ts'
+import { extrasData } from '../src/world/sectors/ski/extras.ts'
+import { pathsData } from '../src/world/sectors/ski/paths.ts'
+import { fillData } from '../src/world/sectors/ski/fill.ts'
+import { mergeBags } from '../src/world/sectors/ski/bag.ts'
+import { itemColliders, rideColliders } from '../src/world/sectors/ski/solid.ts'
+import { clearShape } from '../src/world/sectors/ski/corridor.ts'
+import { parkKickers } from '../src/world/sectors/ski/kickers.ts'
 
 const args = process.argv.slice(2)
 const only = args.filter((a) => !a.startsWith('--'))
@@ -38,6 +57,173 @@ const check = (ok, what) => {
   if (!ok) failures.push(what)
   return ok ? 'ok' : 'FAIL'
 }
+
+/** The sector's solid colliders, the way useSectorData (SkiSector.tsx) builds them; keep the two in step. */
+function sectorShapes(which) {
+  if (which === 'runs') {
+    const runs = runsData()
+    return [...runs.colliders, ...itemColliders([runs.bag])]
+  }
+  const BUDGET = 890 // SkiSector.tsx COLLIDER_BUDGET
+  const paths = pathsData()
+  const layers = [runsData(), jumpData(), parkData(), placesData(), extrasData(), paths]
+  const fill = fillData()
+  const bag = mergeBags(layers.map((l) => l.bag))
+  const nature = natureData()
+  const shapes = [...nature.colliders, ...liftColliders(), ...layers.flatMap((l) => l.colliders), ...fill.colliders, ...itemColliders([bag, fill.bag])].filter(clearShape)
+  const rails = rideColliders([bag, fill.bag]).filter(clearShape)
+  shapes.push(...nature.firColliders.filter(clearShape).slice(0, Math.max(0, BUDGET - shapes.length - rails.length)))
+  return shapes
+}
+
+/**
+ * A Caster (physics.ts) over the shapes: the ball of radius R swept from (x, y, z) by (dx, dy, dz), first touch's toi
+ * (0..1) and the outward normal, as Rapier's castShape gives them. A substep moves under 0.3 m and the thinnest wall
+ * is 0.12 m, so testing the ends and the middle, then bisecting, can't step through anything.
+ */
+function makeCaster(shapes, R) {
+  const CELL = 8
+  const grid = new Map()
+  const key = (gx, gz) => gx * 100003 + gz
+  const q = new THREE.Quaternion(), e = new THREE.Euler(), m4 = new THREE.Matrix4()
+  const solids = shapes.map((s) => {
+    if (s.kind === 'ball') return { k: 0, x: s.x, y: s.y, z: s.z, r: s.r, br: s.r, s }
+    if (s.kind === 'cyl') return { k: 1, x: s.x, y: s.y, z: s.z, r: s.r, hh: s.hh, br: s.r, s }
+    if (s.kind === 'box') q.setFromEuler(e.set(0, s.ry ?? 0, 0))
+    else q.set(s.q[0], s.q[1], s.q[2], s.q[3])
+    // columns: the box's local axes in world
+    const m = m4.makeRotationFromQuaternion(q).elements
+    return { k: 2, x: s.x, y: s.y, z: s.z, hx: s.hx, hy: s.hy, hz: s.hz, m: [m[0], m[1], m[2], m[4], m[5], m[6], m[8], m[9], m[10]], br: Math.hypot(s.hx, s.hy, s.hz), s }
+  })
+  solids.forEach((o, i) => {
+    const rr = o.br + R + 0.5
+    for (let gx = Math.floor((o.x - rr) / CELL); gx <= Math.floor((o.x + rr) / CELL); gx++) {
+      for (let gz = Math.floor((o.z - rr) / CELL); gz <= Math.floor((o.z + rr) / CELL); gz++) {
+        const k = key(gx, gz)
+        if (!grid.has(k)) grid.set(k, [])
+        grid.get(k).push(i)
+      }
+    }
+  })
+  const N = [0, 0, 0]
+  const clamp = (v, h) => (v < -h ? -h : v > h ? h : v)
+  /** Distance from (px, py, pz) to the solid (negative inside), its outward normal in N. */
+  function dist(o, px, py, pz) {
+    const dx = px - o.x, dy = py - o.y, dz = pz - o.z
+    if (o.k === 0) {
+      const d = Math.hypot(dx, dy, dz) || 1e-9
+      N[0] = dx / d
+      N[1] = dy / d
+      N[2] = dz / d
+      return d - o.r
+    }
+    if (o.k === 1) {
+      const rh = Math.hypot(dx, dz) || 1e-9
+      const ox = Math.max(0, rh - o.r), oy = Math.max(0, Math.abs(dy) - o.hh)
+      if (ox === 0 && oy === 0) {
+        // inside: out through the nearer of the side and the cap
+        if (o.r - rh < o.hh - Math.abs(dy)) {
+          N[0] = dx / rh
+          N[1] = 0
+          N[2] = dz / rh
+          return rh - o.r
+        }
+        N[0] = 0
+        N[1] = Math.sign(dy) || 1
+        N[2] = 0
+        return Math.abs(dy) - o.hh
+      }
+      const d = Math.hypot(ox, oy)
+      N[0] = (dx / rh) * (ox / d)
+      N[1] = (Math.sign(dy) * oy) / d
+      N[2] = (dz / rh) * (ox / d)
+      return d
+    }
+    const m = o.m
+    const lx = m[0] * dx + m[1] * dy + m[2] * dz
+    const ly = m[3] * dx + m[4] * dy + m[5] * dz
+    const lz = m[6] * dx + m[7] * dy + m[8] * dz
+    let vx = lx - clamp(lx, o.hx), vy = ly - clamp(ly, o.hy), vz = lz - clamp(lz, o.hz)
+    let d = Math.hypot(vx, vy, vz)
+    if (d === 0) {
+      // inside: out through the nearest face
+      const px2 = o.hx - Math.abs(lx), py2 = o.hy - Math.abs(ly), pz2 = o.hz - Math.abs(lz)
+      vx = vy = vz = 0
+      if (px2 <= py2 && px2 <= pz2) vx = Math.sign(lx) || 1
+      else if (py2 <= pz2) vy = Math.sign(ly) || 1
+      else vz = Math.sign(lz) || 1
+      d = -Math.min(px2, py2, pz2)
+      N[0] = m[0] * vx + m[3] * vy + m[6] * vz
+      N[1] = m[1] * vx + m[4] * vy + m[7] * vz
+      N[2] = m[2] * vx + m[5] * vy + m[8] * vz
+      return d
+    }
+    N[0] = (m[0] * vx + m[3] * vy + m[6] * vz) / d
+    N[1] = (m[1] * vx + m[4] * vy + m[7] * vz) / d
+    N[2] = (m[2] * vx + m[5] * vy + m[8] * vz) / d
+    return d
+  }
+  const stamp = new Int32Array(solids.length)
+  let tick = 0
+  const cast = (x, y, z, dx, dy, dz, out) => {
+    tick++
+    let best = 2, bn0 = 0, bn1 = 0, bn2 = 0, bo = null
+    const gx0 = Math.floor((Math.min(x, x + dx) - R) / CELL), gx1 = Math.floor((Math.max(x, x + dx) + R) / CELL)
+    const gz0 = Math.floor((Math.min(z, z + dz) - R) / CELL), gz1 = Math.floor((Math.max(z, z + dz) + R) / CELL)
+    for (let gx = gx0; gx <= gx1; gx++) {
+      for (let gz = gz0; gz <= gz1; gz++) {
+        const cell = grid.get(key(gx, gz))
+        if (!cell) continue
+        for (const i of cell) {
+          if (stamp[i] === tick) continue
+          stamp[i] = tick
+          const o = solids[i]
+          let lo = 0, hi = -1
+          for (const t of [0, 0.5, 1]) {
+            if (t >= best) break
+            if (dist(o, x + dx * t, y + dy * t, z + dz * t) <= R) {
+              hi = t
+              break
+            }
+            lo = t
+          }
+          if (hi < 0) continue
+          if (hi > 0) {
+            for (let k = 0; k < 10; k++) {
+              const mid = (lo + hi) / 2
+              if (dist(o, x + dx * mid, y + dy * mid, z + dz * mid) <= R) hi = mid
+              else lo = mid
+            }
+          }
+          if (hi < best) {
+            dist(o, x + dx * hi, y + dy * hi, z + dz * hi)
+            best = hi
+            bn0 = N[0]
+            bn1 = N[1]
+            bn2 = N[2]
+            bo = o.s
+          }
+        }
+      }
+    }
+    if (!bo) return false
+    out.toi = best
+    out.nx = bn0
+    out.ny = bn1
+    out.nz = bn2
+    cast.last = bo
+    return true
+  }
+  cast.count = solids.length
+  return cast
+}
+// the summit deck's top is ridden, as SkiActivity sets it while you ski (its collider is among the obstacles)
+setPatches([UNLOAD_DECK.world()])
+const OBSTACLES = (args.find((a) => a.startsWith('--obstacles=')) ?? '--obstacles=all').slice(12)
+const CAST = OBSTACLES === 'none' ? undefined : makeCaster(sectorShapes(OBSTACLES), SKI.hit.radius)
+/** Where each crash happened, for the report lines: radius, lateral, speed and what was hit. */
+const crashNote = (tr) =>
+  tr.crashAt.map((c) => ` [r ${f1(c.r)}, lat ${f1(c.lat)}, ${f1(c.v)} m/s${c.what ? `, ${c.what.kind} at ${f1(c.what.x)}, ${f1(c.what.z)}` : ''}]`).join('')
 
 const wrap = (a) => a - 2 * Math.PI * Math.floor((a + Math.PI) / (2 * Math.PI))
 const yawOf = (dx, dz) => Math.atan2(-dx, -dz)
@@ -92,7 +278,7 @@ function ski(pts, { mode = 'tuck', speed = 2.5, maxT = 240, dtFrame = 1 / 60, st
   const s = createSki(x0, z0, yawOf(x1 - x0, z1 - z0), speed)
   const step = new Substepper(1 / SKI.substep, SKI.maxSubsteps)
   const inp = { steer: 0, throttle: 0, pop: false, crouch: false }
-  const out = { t: 0, crashes: 0, trace: [], peak: 0, stopR: null, maxStepY: 0, takeoffs: 0, landings: 0, rough: 0 }
+  const out = { t: 0, crashes: 0, crashAt: [], trace: [], peak: 0, stopR: null, maxStepY: 0, takeoffs: 0, landings: 0, rough: 0 }
   let stopped = 0, t = 0, prevY = s.y, lastR = Math.hypot(s.x, s.z)
   while (t < maxT) {
     // the bot: steer toward a point ahead on the path
@@ -105,7 +291,8 @@ function ski(pts, { mode = 'tuck', speed = 2.5, maxT = 240, dtFrame = 1 / 60, st
     inp.throttle = mode === 'tuck' && straight ? 1 : mode === 'brake' && s.speed > brakeAt ? -1 : 0
     inp.crouch = s.zone.mogul > 0 && mode === 'tuck'
     step.step(dtFrame, (h) => {
-      stepSki(s, inp, h)
+      const v0 = s.speed
+      stepSki(s, inp, h, CAST)
       t += h
       const dy = Math.abs(s.y - prevY)
       prevY = s.y
@@ -114,7 +301,10 @@ function ski(pts, { mode = 'tuck', speed = 2.5, maxT = 240, dtFrame = 1 / 60, st
       if (s.ev & EV.takeoff) out.takeoffs++
       if (s.ev & EV.land) out.landings++
       if (s.ev & EV.rough) out.rough++
-      if (s.ev & EV.crash) out.crashes++
+      if (s.ev & EV.crash) {
+        out.crashAt.push({ r, lat: Math.atan2(s.z, s.x) * r, v: v0, what: CAST?.last })
+        out.crashes++
+      }
       s.ev = 0
       out.peak = Math.max(out.peak, s.speed)
       out.trace.push([t, r, Math.atan2(s.z, s.x) * r, s.speed, s.zone.id, s.y])
@@ -151,7 +341,7 @@ const band = (tr, a, b) => {
 const timeAt = (tr, r) => at(tr, r)?.[0] ?? NaN
 
 console.log(`ski-sim: g ${SKI.g}, glide ${f1((SKI.glide * 180) / Math.PI)}°, pull green/blue/black ${SKI.pull.green}/${SKI.pull.blue}/${SKI.pull.black}, clearing μ ${SKI.clearing.mu0}→${SKI.clearing.mu1} over r ${SKI.clearing.r1}→${SKI.clearing.r0}`)
-console.log(`walk ${WALK} m/s, run ${RUN} m/s; stop floor r ${f1(STOP_MIN)}${FIRST_HIT ? ` (first centreline collider at r ${FIRST_HIT})` : ''}\n`)
+console.log(`walk ${WALK} m/s, run ${RUN} m/s; stop floor r ${f1(STOP_MIN)}${FIRST_HIT ? ` (first centreline collider at r ${FIRST_HIT})` : ''}; obstacles: ${CAST ? `${OBSTACLES}, ${CAST.count} colliders` : 'none'}\n`)
 
 if (want('runs')) {
   console.log('== runs (bot follows the centre line, tucks when straight, crouches in the moguls) to the clearing')
@@ -168,7 +358,7 @@ if (want('runs')) {
       const g286 = band(tr, 286, 104)
       const ok = tr.crashes === 0
       const pk = mode === 'tuck' ? check(hi >= R.target[0] - 0.05, `${R.name} peak ${f1(hi)} < ${R.target[0]}`) : '—'
-      console.log(`${R.name.padEnd(20)} ${mode.padEnd(7)} peak ${f1(hi).padStart(4)} (target ${R.target[0]}–${R.target[1]} ${pk})  finish ${f1(tf)} s  clearing ${f1(t104)} s  glide r286→104 ${f1(g286[0])}–${f1(g286[1])}  stop r ${f1(tr.stopR)}  air ${tr.takeoffs}/${tr.rough} rough  crashes ${tr.crashes} ${check(ok, `${R.name} ${mode} crashed`)}`)
+      console.log(`${R.name.padEnd(20)} ${mode.padEnd(7)} peak ${f1(hi).padStart(4)} (target ${R.target[0]}–${R.target[1]} ${pk})  finish ${f1(tf)} s  clearing ${f1(t104)} s  glide r286→104 ${f1(g286[0])}–${f1(g286[1])}  stop r ${f1(tr.stopR)}  air ${tr.takeoffs}/${tr.rough} rough  crashes ${tr.crashes} ${check(ok, `${R.name} ${mode} crashed`)}${crashNote(tr)}`)
     }
   }
   console.log()
@@ -179,7 +369,7 @@ if (want('ridge')) {
   for (const mode of ['tuck', 'upright']) {
     const tr = ski(ROUTE_PTS.ridge(), { mode, speed: 2.5 })
     const sp = tr.trace.map((p) => p[3])
-    console.log(`${mode.padEnd(7)} time ${f1(tr.t)} s, speed ${f1(Math.min(...sp.slice(60)))}–${f1(Math.max(...sp))} m/s, crashes ${tr.crashes}`)
+    console.log(`${mode.padEnd(7)} time ${f1(tr.t)} s ${check(tr.t < 30, `Ridge Road ${mode}: ${f1(tr.t)} s, never got to the Ibex start`)}, speed ${f1(Math.min(...sp.slice(60)))}–${f1(Math.max(...sp))} m/s, crashes ${tr.crashes} ${check(tr.crashes === 0, `Ridge Road ${mode} crashed`)}${crashNote(tr)}`)
   }
   console.log()
 }
@@ -197,7 +387,7 @@ if (want('glide')) {
       const reach = check(tr.stopR < 90, `glide ${mode} from ${v0}: stopped at r ${f1(tr.stopR)}, not in the clearing`)
       const gate = check(g && Math.abs(g[2]) <= 1.5, `glide ${mode} from ${v0}: |lat| at the gateway ${g ? f1(Math.abs(g[2])) : '?'}`)
       const floor = check(tr.stopR >= STOP_MIN, `glide ${mode} from ${v0}: stop r ${f1(tr.stopR)} < ${f1(STOP_MIN)}`)
-      console.log(`${String(v0).padStart(5)}  ${mode.padEnd(7)} ${f1(a286?.[3] ?? NaN).padStart(5)}  ${f1(lo).padStart(5)}–${f1(hi).padEnd(5)}         ${f1(a104?.[3] ?? NaN).padStart(5)}  ${f1(Math.abs(g?.[2] ?? NaN)).padStart(5)}        ${f1(tr.stopR).padStart(5)}   min ${fast}, reach ${reach}, gate ${gate}, floor ${floor}`)
+      console.log(`${String(v0).padStart(5)}  ${mode.padEnd(7)} ${f1(a286?.[3] ?? NaN).padStart(5)}  ${f1(lo).padStart(5)}–${f1(hi).padEnd(5)}         ${f1(a104?.[3] ?? NaN).padStart(5)}  ${f1(Math.abs(g?.[2] ?? NaN)).padStart(5)}        ${f1(tr.stopR).padStart(5)}   min ${fast}, reach ${reach}, gate ${gate}, floor ${floor}, crashes ${check(tr.crashes === 0, `glide ${v0} ${mode} crashed`)}${crashNote(tr)}`)
     }
   }
   console.log()
@@ -237,6 +427,45 @@ if (want('crossing')) {
   const tr = ski([rl(372, 0), rl(360, 0), [0, 0]], { mode: 'tuck', speed: 18, maxT: 60, stopAtR: 240 })
   console.log(`surface: biggest height change per 0.25 m over r 266–298, |lat| ≤ 3: ${(maxStep * 100).toFixed(1)} cm at r ${at2} ${check(maxStep <= 0.15, 'crossing step')}`)
   console.log(`a skier at 18 m/s: biggest height change per substep ${(tr.maxStepY * 100).toFixed(1)} cm, take-offs ${tr.takeoffs} ${check(tr.takeoffs === 0, 'airborne at the crossing')}\n`)
+}
+
+if (want('park')) {
+  console.log('== Snow park kickers: straight down each jump line from 11 m above it (coasting; tucked at 12), then into the side of its table')
+  /** Skis from the kicker's local (u, w) heading `head` (0 down its line, ±π/2 across) at v; 4 s of 1/120 substeps. */
+  const kick = (k, u, w, head, v, throttle) => {
+    const s = createSki(k.x + u * k.c + w * k.s, k.z - u * k.s + w * k.c, k.yaw + Math.PI + head, v)
+    const inp = { steer: 0, throttle, pop: false, crouch: false }
+    const o = { crashes: 0, bumps: 0, takeoffs: 0, landings: 0, air: 0, rise: 0, endW: 0, endV: 0 }
+    let prevY = s.y, wasGrounded = s.grounded
+    for (let i = 0; i < 480; i++) {
+      s.ev = 0
+      stepSki(s, inp, 1 / 120, CAST)
+      if (s.ev & EV.crash) o.crashes++
+      if (s.ev & EV.bump) o.bumps++
+      if (s.ev & EV.takeoff) o.takeoffs++
+      if (s.ev & EV.land) o.landings++
+      o.air = Math.max(o.air, s.y - surfaceHeight(s.x, s.z))
+      // a grounded skier lifted more than a hand in one substep was snapped up onto something
+      if (s.grounded && wasGrounded) o.rise = Math.max(o.rise, s.y - prevY)
+      prevY = s.y
+      wasGrounded = s.grounded
+    }
+    o.endW = (s.x - k.x) * k.s + (s.z - k.z) * k.c
+    o.endV = s.speed
+    return o
+  }
+  for (const [n, k] of parkKickers().entries()) {
+    const line = []
+    for (const [v, th] of [[8, 0], [10, 0], [12, 0], [14, 0], [12, 1]]) {
+      const o = kick(k, 0, -11, 0, v, th)
+      const flew = v < 12 || o.takeoffs > 0
+      line.push(`${v}${th ? ' tuck' : ''}: air ${o.air.toFixed(2)} m, crashes ${o.crashes} ${check(o.crashes === 0 && flew, `kicker ${n + 1} at ${v}${th ? ' tucked' : ''}: crashes ${o.crashes}, take-offs ${o.takeoffs}`)}`)
+    }
+    const side = [-1, 1].map((d) => kick(k, 6 * d, -0.9, (-d * Math.PI) / 2, 6, 0))
+    const sideOk = side.every((o) => o.rise < 0.3 && o.bumps + o.crashes > 0)
+    console.log(`kicker ${n + 1} (r ${f1(Math.hypot(k.x, k.z))}): ${line.join('; ')}; from the side at 6 m/s: ${side.map((o) => `${o.bumps} bump/${o.crashes} crash, biggest snap ${(o.rise * 100).toFixed(0)} cm`).join(' and ')} ${check(sideOk, `kicker ${n + 1}: the side lifts a skier or lets them through`)}`)
+  }
+  console.log()
 }
 
 if (want('dt')) {

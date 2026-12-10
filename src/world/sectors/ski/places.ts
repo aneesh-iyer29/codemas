@@ -317,7 +317,7 @@ export const placesData = lazy((): Layer & { texts: SignText[]; chimneys: Spot3[
       [-2, -27, 'skirack', 0],
       [3, -28.5, 'skirack', 0.1],
       [-13, -20, 'bench', yaw],
-      [-11, 19, 'bench', yaw],
+      [-2, 13, 'bench', yaw], // on the shelf east of the terminal, off Ridge Road's flat (it stood on it at (536, 21))
       [-6, 21, 'toboggan', yaw + 0.3],
       [-9, 14, 'mapboard', yaw],
       [6, -26, 'board', 0.3],

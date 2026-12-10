@@ -142,7 +142,8 @@ function Signs() {
 
 /**
  * Districts: clusters whose few-off props are baked into one mesh each (centre r, lat, radius, casts a
- * shadow). Anything of a non-culled prop type within a district's radius is baked there.
+ * shadow). Anything of a non-culled prop type within a district's radius is baked there. A district follows what it
+ * bakes: 'finish' sits on the finish arch (extras.ts, r 408) and 'pump' on the pump house (P(374, 66)).
  */
 const DISTRICTS: [string, number, number, number, boolean][] = [
   ['summit-hut', 553.2, -11.9, 14, true],
@@ -151,8 +152,8 @@ const DISTRICTS: [string, number, number, number, boolean][] = [
   ['alm', 466, 66, 12, true],
   ['aid', 350, 76, 11, true],
   ['patrol', 359, 61, 6, false],
-  ['finish', 386, -24.5, 14, true],
-  ['pump', 392, 30, 6, true],
+  ['finish', 408, -28.1, 14, true],
+  ['pump', 374, 66, 6, true],
   ['forts', 197, -26, 10, false],
   ['igloo', 176, -21, 6, true],
   ['school-hut', 264, -56, 8, true],

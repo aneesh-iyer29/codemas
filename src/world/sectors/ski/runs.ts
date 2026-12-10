@@ -7,7 +7,7 @@ import * as THREE from 'three'
 import { groundHeight } from '../../shape'
 import { buildProp, type Part, scatterWedge } from '../scatter'
 import { fenceWall, type SkiShape } from './colliders'
-import { firDensity, groomAt, LIFT, type Run, RUNS, SUMMIT } from '../biomes/ski'
+import { firDensity, groomAt, LIFT, roadNear, ROADS, type Run, RUNS, SUMMIT } from '../biomes/ski'
 import { bays, type Layer, makeBag, put } from './bag'
 import { box, C, cyl, rod, torusGeo } from './parts'
 import { onSlope, P, yawDown } from './layout'
@@ -60,6 +60,11 @@ export const runsData = lazy((): Layer & { cannons: { x: number; y: number; z: n
   const colliders: SkiShape[] = []
   const play = RUNS.filter((r) => r.play)
   const nearSummit = (x: number, z: number, d: number) => Math.hypot(x - SUMMIT.x, z - SUMMIT.z) < d
+  /** How far (x, z) is outside the nearest road's flat (negative on it). */
+  const offRoad = (x: number, z: number) => {
+    const q = roadNear(x, z)
+    return q.i < 0 ? Infinity : q.d - ROADS[q.i].half
+  }
 
   // piste markers along both edges, coloured by grade; hydrants a little outside them
   for (const run of play) {
@@ -74,6 +79,8 @@ export const runsData = lazy((): Layer & { cannons: { x: number; y: number; z: n
         put(b, 'marker', { x: p.x, y: p.y - 0.15, z: p.z, color: col, ry: i * 0.7 })
         if (i % 2 === 1 && run.grade !== 'black') {
           const q = P(r + 4, lat + side * 2.2)
+          // never on a road's flat (Snowberry runs along the blue run's edge above r 456)
+          if (offRoad(q.x, q.z) < 1) continue
           put(b, 'hydrant', { x: q.x, y: q.y - 0.1, z: q.z, ry: yawDown(q.x, q.z) + (side > 0 ? 0 : Math.PI) })
         }
       }
@@ -81,7 +88,8 @@ export const runsData = lazy((): Layer & { cannons: { x: number; y: number; z: n
   }
 
   // orange safety nets: the blue run's edge above the jump's flank, the black run's edge under the
-  // avalanche ridge, and a U around the ski-jump out-run
+  // avalanche ridge, and a U around the ski-jump out-run (jump.ts). None on the red run's edge: its foot runs
+  // into the black run's, so a net there would stand in the moguls.
   const [blue, red, black] = play
   const edgePts = (run: Run, k: number, pad: number, r0: number, r1: number, step = 6) => {
     const pts: [number, number][] = []
@@ -91,7 +99,7 @@ export const runsData = lazy((): Layer & { cannons: { x: number; y: number; z: n
     }
     return pts
   }
-  const netLine = (pts: [number, number][], flip = false) => {
+  const netRun = (pts: [number, number][], flip: boolean) => {
     for (let i = 0; i < pts.length - 1; i++) bays(b, 'net', pts[i][0], pts[i][1], pts[i + 1][0], pts[i + 1][1], 6, groundHeight, 0.12, flip)
     // the net stops you: one wall per two bays, following the slope
     for (let i = 0; i < pts.length - 1; i += 2) {
@@ -99,13 +107,25 @@ export const runsData = lazy((): Layer & { cannons: { x: number; y: number; z: n
       colliders.push(fenceWall(pts[i][0], pts[i][1], pts[j][0], pts[j][1], groundHeight, 1.9, 0.12))
     }
   }
+  // a net never crosses a road: the line stops 3 m short of a road's flat and the road runs on through the gap
+  // (Snowberry comes in through the blue run's edge at r 467)
+  const netLine = (pts: [number, number][], flip = false) => {
+    let run: [number, number][] = []
+    for (const p of pts) {
+      if (offRoad(p[0], p[1]) > 3) run.push(p)
+      else {
+        if (run.length > 1) netRun(run, flip)
+        run = []
+      }
+    }
+    if (run.length > 1) netRun(run, flip)
+  }
   netLine(edgePts(blue, -1, 2.5, 414, 474))
   netLine(edgePts(black, 1, 2.6, 452, 536), true)
-  netLine(edgePts(red, 1, 2.2, 404, 428), true)
 
-  // the giant-slalom course down the blue run
+  // the giant-slalom course down the blue run, its last gate just above the finish arch (extras.ts, r 408)
   let g = 1
-  for (let r = 406; r <= 526; r += 12, g++) {
+  for (let r = 418; r <= 526; r += 12, g++) {
     const p = P(r, blue.lat(r) + (g % 2 ? 4.5 : -4.5))
     put(b, 'gate', { x: p.x, y: p.y - 0.1, z: p.z, ry: yawDown(p.x, p.z), color: g % 2 ? C.blue : C.red })
   }
@@ -132,15 +152,15 @@ export const runsData = lazy((): Layer & { cannons: { x: number; y: number; z: n
     put(b, 'yardsale', { x: p.x, y: p.y + 0.02, z: p.z, ...onSlope(p.x, p.z, 0.6, 1, 2) })
   }
 
-  // run signposts at the junctions
+  // run signposts at the junctions, beside the ways down (the funnel's mouth, Ridge Road) rather than in them
   const sign = (r: number, lat: number) => {
     const p = P(r, lat)
     put(b, 'signpost', { x: p.x, y: p.y - 0.15, z: p.z, ry: yawDown(p.x, p.z) })
   }
-  sign(372, -2)
+  sign(362, -10)
   sign(457, 56)
   sign(534, -24)
-  sign(536, 28)
+  sign(542, 30)
   sign(362, -42)
   sign(412, across(black, 412, -1) - 1.5)
 

@@ -131,10 +131,12 @@ export const extrasData = lazy((): Layer => {
   let adi = 0
   const ad = (x: number, z: number, ry: number) => put(b, 'adboard', { x, y: groundHeight(x, z) - 0.06, z, ry, color: AD[adi++ % AD.length] })
 
-  // --- the race finish at the foot of the blue run ---
+  // --- the race finish near the foot of the blue run, just above the apron: every way down the run goes through the
+  // arch, and its funnel stands above where the apron starts carrying skiers across to the Glide home arch (zones.ts,
+  // below r 407), so nobody is carried into a fence ---
   {
     const blue = RUNS[0]
-    const r = 386, p = P(r, blue.lat(r))
+    const r = 408, p = P(r, blue.lat(r))
     const yaw = yawDown(p.x, p.z)
     put(b, 'finisharch', { x: p.x, y: minGround(p.x, p.z, 7) - 0.1, z: p.z, ry: yaw })
     const f = frameAt(p.x, p.z, yaw)
@@ -171,9 +173,10 @@ export const extrasData = lazy((): Layer => {
     colliders.push(fenceWall(a.x, a.z, m.x, m.z, groundHeight, 1.25, 0.12), fenceWall(m.x, m.z, c.x, c.z, groundHeight, 1.25, 0.12))
   }
 
-  // --- the snowmaking pump house at the foot of the red run, with a pipe stack and a hydrant ---
+  // --- the snowmaking pump house by the foot of the red run (outside its far edge, clear of the apron's skiers),
+  // with a pipe stack and a hydrant ---
   {
-    const p = P(392, 30)
+    const p = P(374, 66)
     const yaw = face(p.x, p.z, 330, 0)
     put(b, 'pumphouse', { x: p.x, y: minGround(p.x, p.z, 3) - 0.15, z: p.z, ry: yaw })
     colliders.push({ kind: 'box', x: p.x, y: p.y + 1.5, z: p.z, hx: 2.4, hy: 1.6, hz: 1.9, ry: yaw })
@@ -220,9 +223,10 @@ export const extrasData = lazy((): Layer => {
     put(b, 'picnic', { x: q.x, y: q.y - 0.05, z: q.z, ry: 1.2 })
   }
 
-  // --- park office shed at the foot of the half-pipe, boards and a bench (the railway has the pipe's top end) ---
+  // --- park office shed beside the half-pipe's top end, facing the park, and its boards (the pipe's foot is its
+  // outrun; the railway's keep-out is 7 m off) ---
   {
-    const p = P(225, 47)
+    const p = P(267, 60)
     const yaw = face(p.x, p.z, 260, 40)
     put(b, 'hut', { x: p.x, y: minGround(p.x, p.z, 3) - 0.3, z: p.z, ry: yaw, s: 0.7 })
     colliders.push({ kind: 'box', x: p.x, y: p.y + 1.6, z: p.z, hx: 2.5, hy: 1.6, hz: 1.8, ry: yaw })

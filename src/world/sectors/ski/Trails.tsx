@@ -153,7 +153,8 @@ function buildGeometry(trails: Trail[]) {
   const B = new Builder()
   for (const t of trails) {
     const h = t.w / 2
-    B.ribbon(t.pts, 0.7, [-h, -h * 0.55, 0, h * 0.55, h], [0, 0.85, 1, 0.85, 0], 0.04, (c, k) => c.lerp(TRAIL, t.tint * k), t.boots, 0)
+    // 0.06 over the snow: above the groomed corduroy decal (0.05, Groomed.tsx), which hid the boot prints near the eye
+    B.ribbon(t.pts, 0.7, [-h, -h * 0.55, 0, h * 0.55, h], [0, 0.85, 1, 0.85, 0], 0.06, (c, k) => c.lerp(TRAIL, t.tint * k), t.boots, 0)
   }
   return B.geometry()
 }

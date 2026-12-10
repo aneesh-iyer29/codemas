@@ -11,7 +11,7 @@ import { clearShape } from './corridor'
 import { railClear } from '../../rail/clear'
 import { tilted } from './solid'
 import { blocked } from '../frame'
-import { firDensity, groomAt, JUMP, jumpMask, LIFT, PEAKS, rockAt, runDist, SUMMIT } from '../biomes/ski'
+import { firDensity, groomAt, JUMP, jumpMask, LIFT, PEAKS, roadNear, ROADS, rockAt, runDist, SUMMIT } from '../biomes/ski'
 import { ball, C, cyl } from './parts'
 import { cragProp, firFarProp, firProp, slabProp } from './props'
 import { DEG, onSlope, P, rand } from './layout'
@@ -235,8 +235,11 @@ export const natureData = lazy(() => {
   const hedge: Item[] = []
   const shrubs: Item[] = []
   // a crag stops you where its drawn top stands 0.8 m or more over the snow beside it (the lowest of its middle
-  // and the ends of its rock, on a slope): balls fitted inside its drawn rock (cragBalls)
+  // and the ends of its rock, on a slope): balls fitted inside its drawn rock (cragBalls). None whose rock would
+  // reach into a road's flat (two did, at the tops of Ridge Road and Snowberry, and stopped skiers on the road)
   const crag = (c: { x: number; y: number; z: number; sx: number; sy: number; sz: number; ry: number }) => {
+    const road = roadNear(c.x, c.z)
+    if (road.i >= 0 && road.d - ROADS[road.i].half < 1.25 * Math.max(c.sx, c.sz)) return
     crags.push(c)
     const cos = Math.cos(c.ry), sin = Math.sin(c.ry), ex = 1.25 * c.sx, ez = 0.95 * c.sz
     const snow = Math.min(...[[0, 0], [ex, 0], [-ex, 0], [0, ez], [0, -ez]].map(([lx, lz]) => groundHeight(c.x + lx * cos + lz * sin, c.z - lx * sin + lz * cos)))

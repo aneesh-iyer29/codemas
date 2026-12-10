@@ -172,10 +172,13 @@ const rl = (r: number, lat: number): [number, number] => [r * Math.cos(lat / r),
  * The *Glide home* lane: a dead-straight strip down the path from the lodge pad (r 290) to the clearing (r 104),
  * flat within `half` m of the centre line and easing back into the snowfields by `edge` m. The pad stays at 0 m, so
  * the lane cancels the shared drift and the biome's rolling (which would stall a glider) and keeps a gentle
- * self-centring dish; skiers are carried by the ski feature's virtual glide assist. It starts at r 96, outside the
- * clearing's gateway, so nothing of the centre moves.
+ * self-centring dish; skiers are carried by the ski feature's virtual glide assist (laneMask, from r 96). Its ground
+ * and corduroy ease in from r 105 to 115 (LANE_GROUND), outside the Centre (r < 104: the paved ring path at r 95–101
+ * and the walkways' rosettes), so nothing of the Centre moves or is painted over.
  */
 export const LANE = { r0: 104, r1: 290, half: 6, edge: 14, dish: 0.2 }
+/** Where the lane's ground (and its corduroy) eases in: from nothing at r0 to all of it at r1. */
+const LANE_GROUND = { r0: 105, r1: 115 }
 /** 0..1: on the *Glide home* lane (1 on its flat strip). */
 export function laneMask(r: number, lat: number) {
   if (r <= 96 || r >= 300) return 0
@@ -491,8 +494,8 @@ function evaluate(x: number, z: number, r: number, off: number, full = true) {
       S.park = pm
       S.groom = Math.max(S.groom, pm)
     }
-    // the Glide home lane: flat but for its dish (the shared drift is cancelled too), groomed
-    const lm = laneMask(r, lat)
+    // the Glide home lane: flat but for its dish (the shared drift is cancelled too), groomed; outside the Centre
+    const lm = laneMask(r, lat) * smoothstep(LANE_GROUND.r0, LANE_GROUND.r1, r)
     if (lm > 0) {
       h += (-drift(x, z) - laneDish(r, lat) - h) * lm
       if (full) S.groom = Math.max(S.groom, lm)
