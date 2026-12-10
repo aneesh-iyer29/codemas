@@ -11,7 +11,7 @@ npm run dev
 ```
 
 Without Supabase keys the site runs as a **local demo**: "sign in" is instant, progress is kept in the
-browser, and three sample puzzles are included
+browser, other tabs show up as other players, and three sample puzzles are included
 (Day 1 `MERRY CODEMAS`, Day 2 at Mount Rushmore `SNOWFLAKE`, Day 3 `HELLO`).
 Pretend it's another day with `?asof=2026-12-20T18:00:00Z` (the default is Dec 16, 1pm ET).
 
@@ -153,11 +153,10 @@ Checked as you type with the `obscenity` library, and enforced in the database b
 
 ## Other players
 
-Switched off: players don't see each other in the world (`SHOW_OTHER_PLAYERS` in `src/lib/config.ts`). The code
-stays. Switched on, players see each other over a private Supabase Realtime channel (`world`), at most 5 position
-updates a second while moving and a heartbeat every 2 s, slowed down to keep the whole project under
-`PRESENCE_BUDGET`. To switch it back on, follow the note at `SHOW_OTHER_PLAYERS`: check it with two accounts in
-two browsers, and put back the privacy policy's live-sharing section and the other copy that came out with it.
+Players see each other over a private Supabase Realtime channel (`world`), at most 5 position updates a second
+while moving and a heartbeat every 2 s, slowed down to keep the whole project under `PRESENCE_BUDGET`.
+`SHOW_OTHER_PLAYERS` in `src/lib/config.ts` switches it off for everyone (the code stays). Flip it only together with
+the copy described at `SHOW_OTHER_PLAYERS`, and check it with two accounts in two browsers.
 
 ## Deploy
 
