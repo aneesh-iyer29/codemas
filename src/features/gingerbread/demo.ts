@@ -318,7 +318,7 @@ export const SAMPLES: readonly Sample[] = [
       p(K.window, S.front, 1.5, 0.875, { col: 7 }),
       p(K.window, S.right, 0, 0.875, { col: 7 }),
       p(K.window, S.left, 0, 0.875, { col: 7 }),
-      ...joy(S.front, 2.125),
+      ...joy(S.front, 2),
     ],
   ),
 ]

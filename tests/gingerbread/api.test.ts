@@ -1,16 +1,21 @@
 /**
- * The local backend (gingerbread.md §6.4, §12): bakes and the 10 s gap, the name and body checks, hearts and their
- * recount, no hearts or reports on your own house, three reporters hiding a house its owner still sees, samples that
- * follow the clock (bakers and hearts only in the demo), the gallery's order and pages, and garbage in storage.
+ * The local backend (gingerbread.md §6.4, §12): bakes and the 10 s gap, the name and body checks, Day 1, hearts and
+ * their recount, take-backs, no hearts or reports on your own house, three reporters hiding a house its owner still
+ * sees, removals that keep the first bake's date and the reports, samples that follow the clock (bakers and hearts
+ * only in the demo), the gallery's order and pages, and garbage in storage. Then the Supabase backend's gallery total.
  */
-import { test, afterEach } from 'node:test'
+import { test, afterEach, beforeEach } from 'node:test'
 import assert from 'node:assert/strict'
 import { fakeKernel, type Store } from './kernel.ts'
-import { localGingerbread, cleanPool } from '../../src/features/gingerbread/api.ts'
+import { localGingerbread, cleanPool, supabaseGingerbread } from '../../src/features/gingerbread/api.ts'
 import { starter, type HouseBody } from '../../src/features/gingerbread/format.ts'
 import { setNow } from '../../src/lib/clock.ts'
+import type { GbReportReason } from '../../src/features/gingerbread/types.ts'
 import { releaseAt } from '../../src/lib/config.ts'
 
+const day1 = releaseAt(1).getTime()
+// every test plays an hour into Day 1 unless it moves the clock (the server takes nothing before: NOT_RELEASED)
+beforeEach(() => setNow(new Date(day1 + 3_600_000)))
 afterEach(() => setNow(new Date()))
 
 const house = starter('cottage')
@@ -46,6 +51,9 @@ test('one bake per 10 s, and the checks on name, body and sign-in', async () => 
   await rejects(gb.save('   ', house), 'BAD_NAME')
   await rejects(gb.save('x'.repeat(33), house), 'BAD_NAME')
   await rejects(gb.save('www.cookies.com', house), 'NAME_NOT_ALLOWED')
+  await rejects(gb.save('me@home', house), 'NAME_NOT_ALLOWED')
+  await rejects(gb.save('Mint: Nook', house), 'BAD_NAME')
+  await rejects(gb.save('\u0395\u03bb\u03bb\u03b7\u03bd\u03b9\u03ba\u03cc Hall', house), 'BAD_NAME')
   await rejects(gb.save('Fine', { ...house, pieces: [[99, 0, 0, 0, 0, 0]] } as HouseBody), 'BAD_HOUSE')
   setUser(null)
   await rejects(gb.save('Nook', house), 'NOT_SIGNED_IN')
@@ -72,6 +80,36 @@ test('hearts across accounts: toggles, recount, no heart on your own house', asy
   assert.equal((await localGingerbread(alice.k).mine())?.name, 'Alice House')
 })
 
+test('nothing is baked, hearted or reported before Day 1 by the client clock; reads go on', async () => {
+  const store: Store = new Map()
+  await localGingerbread(fakeKernel({ user: 'local-alice', store }).k).save('Alice House', house)
+  const bob = localGingerbread(fakeKernel({ user: 'local-bob', store }).k)
+  setNow(new Date(day1 - 1))
+  await rejects(bob.save('Bob House', house), 'NOT_RELEASED')
+  await rejects(bob.heart('local-alice', true), 'NOT_RELEASED')
+  await rejects(bob.heart('local-alice', false), 'NOT_RELEASED')
+  await rejects(bob.report('local-alice', 'name'), 'NOT_RELEASED')
+  assert.equal((await bob.get('local-alice'))?.name, 'Alice House')
+  setNow(new Date(day1))
+  assert.equal((await bob.save('Bob House', house)).rev, 1, 'open at noon, and the refusals spent no bake')
+})
+
+test('taking a heart back never fails on a hidden or missing house, and answers 0', async () => {
+  const store: Store = new Map()
+  const owner = localGingerbread(fakeKernel({ user: 'local-alice', store }).k)
+  await owner.save('Alice House', house)
+  const fan = localGingerbread(fakeKernel({ user: 'local-fan', store }).k)
+  assert.equal(await fan.heart('local-alice', true), 1)
+  for (const u of ['local-b', 'local-c', 'local-d']) await localGingerbread(fakeKernel({ user: u, store }).k).report('local-alice', 'name')
+  assert.equal(await fan.heart('local-alice', false), 0, 'a hidden house: 0, not its count')
+  assert.equal((await owner.mine())?.hearts, 0, 'the heart came off all the same')
+  assert.equal(await fan.heart('local-nobody', false), 0, 'a missing house: 0')
+  await rejects(fan.heart('local-nobody', true), 'NOT_FOUND')
+  const sample = (await fan.samples())[0]
+  assert.equal(await fan.heart(sample.owner, false), 0, 'a sample, which takes no hearts here')
+  await rejects(fan.heart(sample.owner, true), 'NOT_FOUND')
+})
+
 test('30 heart changes a minute', async () => {
   const store: Store = new Map()
   await localGingerbread(fakeKernel({ user: 'local-alice', store }).k).save('Alice House', house)
@@ -94,12 +132,63 @@ test('three reporters hide a house; its owner still sees it, nobody else does', 
   assert.equal(await others[2].get('local-alice'), null)
   assert.ok(!(await others[2].lane()).some((r) => r.owner === 'local-alice'))
   assert.ok(!(await others[2].gallery({ sort: 'new' })).rows.some((r) => r.owner === 'local-alice'))
+  // no hearts or reports on a hidden house, but a heart can be taken back
+  await rejects(others[0].heart('local-alice', true), 'NOT_FOUND')
+  await others[0].heart('local-alice', false)
+  await rejects(others[0].report('local-alice', 'name'), 'NOT_FOUND')
   const mine = await owner.mine()
   assert.equal(mine?.hidden, true)
   assert.ok((await owner.gallery({ sort: 'new' })).rows.some((r) => r.owner === 'local-alice' && r.hidden))
   // re-baking doesn't unhide it
   later(store, 'local-alice')
   assert.equal((await owner.save('Alice House Two', house)).hidden, true)
+})
+
+test('a repeat report changes nothing and costs nothing, even at the day’s 10', async () => {
+  const store: Store = new Map()
+  const owners = Array.from({ length: 11 }, (_, i) => `local-o${i}`)
+  for (const o of owners) await localGingerbread(fakeKernel({ user: o, store }).k).save('Mint Nook', house)
+  const me = localGingerbread(fakeKernel({ user: 'local-me', store }).k)
+  for (let i = 0; i < 10; i++) await me.report(owners[i], 'name')
+  await me.report(owners[0], 'design')
+  const reports = cleanPool(JSON.parse(store.get('codemas:gb:pool')!))['local-o0'].reports
+  assert.deepEqual(reports.map((r) => r.reason), ['name'])
+  await rejects(me.report(owners[10], 'name'), 'RATE_LIMITED')
+})
+
+test('removing a house and baking again keeps the first bake’s date and the reports; the rev and hearts start over', async () => {
+  const store: Store = new Map()
+  const owner = localGingerbread(fakeKernel({ user: 'local-alice', store }).k)
+  const first = await owner.save('Alice House', house)
+  later(store, 'local-alice')
+  await owner.save('Alice House Two', house)
+  const fan = localGingerbread(fakeKernel({ user: 'local-fan', store }).k)
+  await fan.heart('local-alice', true)
+  const two = ['local-b', 'local-c'].map((u) => localGingerbread(fakeKernel({ user: u, store }).k))
+  for (const r of two) await r.report('local-alice', 'design')
+  setNow(new Date(day1 + 5 * 3_600_000))
+  await owner.remove()
+  assert.equal(await owner.mine(), null)
+  await rejects(two[0].report('local-alice', 'name'), 'NOT_FOUND')
+  await owner.remove() // nothing to remove: fine
+  later(store, 'local-alice')
+  const again = await owner.save('Alice House Three', house)
+  assert.equal(again.rev, 1)
+  assert.equal(again.created_at, first.created_at)
+  assert.equal(again.hidden, false, 'two reporters: still up')
+  assert.equal((await owner.mine())?.hearts, 0, 'its hearts went with it')
+  assert.equal(store.has('codemas:gb:baker:local-alice'), false, 'the new house holds what the removal kept')
+  // the two reports came back with it: theirs are repeats now, and a third reporter hides it
+  await two[0].report('local-alice', 'name')
+  assert.equal((await fan.get('local-alice'))?.hidden, false)
+  await localGingerbread(fakeKernel({ user: 'local-d', store }).k).report('local-alice', 'other')
+  assert.equal(await fan.get('local-alice'), null)
+  // hidden, removed and baked again: still hidden, still dated from the first bake
+  await owner.remove()
+  later(store, 'local-alice')
+  const fourth = await owner.save('Alice House Four', house)
+  assert.equal(fourth.hidden, true)
+  assert.equal(fourth.created_at, first.created_at)
 })
 
 test('production local mode: samples read as samples, take no hearts or reports', async () => {
@@ -109,13 +198,13 @@ test('production local mode: samples read as samples, take no hearts or reports'
   assert.ok(s.every((r) => r.demo && r.username === '' && r.hearts === 0 && !r.mine))
   await rejects(gb.heart(s[0].owner, true), 'NOT_FOUND')
   await rejects(gb.report(s[0].owner, 'name'), 'NOT_FOUND')
+  await rejects(gb.report(s[0].owner, 'spam' as GbReportReason), 'BAD_REPORT')
   assert.equal((await gb.get(s[0].owner))?.name, s[0].name)
   const page = await gb.gallery({ sort: 'new' })
   assert.equal(page.total, s.length, 'samples in the local gallery')
 })
 
 test('the demo: samples show bakers, grow hearts with ?asof, and take local hearts', async () => {
-  const day1 = releaseAt(1).getTime()
   const { k } = fakeKernel({ demo: true })
   const gb = localGingerbread(k)
   setNow(new Date(day1 + 30 * 3_600_000))
@@ -166,4 +255,42 @@ test('garbage in storage reads as nothing, and a bad record is dropped alone', a
   assert.equal(Object.keys(cleanPool(JSON.parse(store.get('codemas:gb:pool')!))).length, 1)
   store.set('codemas:gb:log:local-me', '"nope"')
   await gb.save('Mine Again', house)
+})
+
+test('ids like __proto__ and constructor are only ever keys', async () => {
+  const store: Store = new Map()
+  const odd = localGingerbread(fakeKernel({ user: '__proto__', store }).k)
+  assert.equal(await odd.mine(), null)
+  await odd.save('Odd Nook', house)
+  assert.equal((await odd.mine())?.name, 'Odd Nook')
+  const x = localGingerbread(fakeKernel({ user: 'local-x', store }).k)
+  assert.equal((await x.get('__proto__'))?.name, 'Odd Nook')
+  assert.equal(await x.get('constructor'), null)
+  assert.equal(await x.get('toString'), null)
+  await rejects(x.heart('constructor', true), 'NOT_FOUND')
+  assert.equal(await x.heart('__proto__', true), 1)
+  assert.deepEqual(Object.keys(cleanPool(JSON.parse(store.get('codemas:gb:pool')!))), ['__proto__'])
+})
+
+test('the Supabase gallery: a page past the end still reads the total from the first page', async () => {
+  const { k: local } = fakeKernel()
+  const asked: unknown[] = []
+  const row = { user_id: 'u1', username: 'alice', name: 'Mint Nook', hearts: 0, rev: 1, created_at: '2026-12-15T00:00:00Z', total: 30 }
+  const k = {
+    ...local,
+    mode: 'supabase' as const,
+    rpc: async <T,>(fn: string, args?: Record<string, unknown>): Promise<T> => {
+      asked.push([fn, args?.p_offset, args?.p_limit])
+      return (fn === 'gingerbread_gallery' && args?.p_offset === 0 ? [{ ...row, body: JSON.parse(JSON.stringify(house)) }] : []) as T
+    },
+  }
+  const gb = supabaseGingerbread(k)
+  const past = await gb.gallery({ sort: 'new', offset: 48, limit: 24 })
+  assert.deepEqual(past.rows, [])
+  assert.equal(past.total, 30)
+  assert.deepEqual(asked, [['gingerbread_gallery', 48, 24], ['gingerbread_gallery', 0, 1]])
+  const head = await gb.gallery({ sort: 'new' })
+  assert.equal(head.total, 30)
+  assert.equal(head.rows[0].name, 'Mint Nook')
+  assert.equal(asked.length, 3, 'the first page carries its own total')
 })

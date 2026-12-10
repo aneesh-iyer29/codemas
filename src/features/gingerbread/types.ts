@@ -50,8 +50,9 @@ export interface GbGalleryQuery {
 
 /**
  * Both backends (api.ts): `localGingerbread(kernel)` in this browser's storage, `supabaseGingerbread(kernel)` on the
- * edition's RPCs. Every method rejects with `Error(code)`: NOT_SIGNED_IN, NO_PROFILE, RATE_LIMITED, BAD_NAME,
- * NAME_NOT_ALLOWED, BAD_HOUSE, OWN_HOUSE, NOT_FOUND, or a network error's message.
+ * edition's RPCs. Every method rejects with `Error(code)`: NOT_SIGNED_IN, NO_PROFILE, NOT_RELEASED (writes before
+ * Day 1), RATE_LIMITED, BAD_NAME, NAME_NOT_ALLOWED, BAD_HOUSE, BAD_REPORT, OWN_HOUSE, NOT_FOUND, or a network error's
+ * message.
  */
 export interface GingerbreadApi {
   /** Your house (hidden or not), or null. */
@@ -62,7 +63,10 @@ export interface GingerbreadApi {
   get(owner: string): Promise<GbRow | null>
   save(name: string, house: HouseBody): Promise<GbSaved>
   remove(): Promise<void>
-  /** Gives or takes back your heart; resolves with the house's new count. */
+  /**
+   * Gives or takes back your heart; resolves with the house's new count (0 for a hidden or missing house, which a
+   * take-back never fails on).
+   */
   heart(owner: string, on: boolean): Promise<number>
   report(owner: string, reason: GbReportReason): Promise<void>
   /** The bakery samples baked by now (their dates follow `?asof`), with hearts only in the demo. */
