@@ -1,8 +1,8 @@
 /**
  * The sled feature's world, mounted near the mill and along the run: the red sled lying by the front gate where a
  * ride starts (its prompt is in entry.ts), a red sled under every other rider (one instanced draw, on their avatars'
- * roots, tilted to the run's slope from their `act.s`: the nearest 48 within 160 m), and the house's front door
- * (SledDoor.tsx). None casts a shadow (the feature's one added caster is the course's near firs).
+ * roots, tilted to the run's slope from their `act.s`: every rider Players draws, out to 160 m), and the house's
+ * front door (SledDoor.tsx). None casts a shadow (the feature's one added caster is the course's near firs).
  */
 import { useEffect, useMemo } from 'react'
 import * as THREE from 'three'
@@ -13,8 +13,12 @@ import { gradeAt, RUN_LEN } from '../../world/sectors/mill/run'
 import { DECK_TOP, SEAT_BACK, sledGeometry, sledMaterial } from './sledProp'
 import SledDoor from './SledDoor'
 
-/** Sleds drawn under other riders: the nearest MAX within FAR m of the camera whose avatars are shown (Players' cap). */
-const MAX = 48
+/**
+ * Sleds drawn under other riders: those within FAR m of the camera whose avatars are shown (their anchors visible),
+ * nearest first. Players draws at most 48 in full and 128 stand-ins out to 160 m (Players.tsx FULL_MAX + FAR_MAX), so
+ * MAX holds them all: the cut is Players' own, with no rank of ours for a rider to flicker across.
+ */
+const MAX = 48 + 128
 const FAR = 160
 const _m = new THREE.Matrix4()
 const _q = new THREE.Quaternion()
