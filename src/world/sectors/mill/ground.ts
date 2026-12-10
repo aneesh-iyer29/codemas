@@ -60,17 +60,51 @@ let ROWS: number[] | null = null
 const FR: RunFrame = { x: 0, z: 0, tx: 0, tz: 0, rx: 0, rz: 0 }
 /** Column k's d (≥ 0) where the run is hw wide. */
 const colD = (k: number, hw: number) => (ACROSS[k][1] ? hw + ACROSS[k][0] : ACROSS[k][0])
-/** The ribbon's vertex at row s, column k on side sg (±1): its height. */
-function vertexY(s: number, k: number, sg: number): number {
+
+/** A vertex of the drawn ribbon: world (x, z) and its height. */
+type Corner = { x: number; z: number; y: number }
+/** The vertices of the rows either side of s, by column (only those a call looks at are filled). */
+const ROW0: Corner[] = ACROSS.map(() => ({ x: 0, z: 0, y: 0 })), ROW1: Corner[] = ACROSS.map(() => ({ x: 0, z: 0, y: 0 }))
+/** The ribbon's vertex at row s, column k on side sg (±1), as courseArt.ts draws it. */
+function corner(s: number, k: number, sg: number, out: Corner): Corner {
   const d = sg * colD(k, halfWidth(s))
   frameAt(s, FR)
-  return ribbonY(s, d, k, groundMeshH(FR.x + FR.rx * d, FR.z + FR.rz * d))
+  out.x = FR.x + FR.rx * d
+  out.z = FR.z + FR.rz * d
+  out.y = ribbonY(s, d, k, groundMeshH(out.x, out.z))
+  return out
+}
+/** The best triangle so far for the point: its height there, and the least of the point's barycentric weights in it
+ *  (negative outside the triangle, by about the distance out over the triangle's height there). */
+const BEST = { y: 0, w: -Infinity }
+/** The drawn triangle (a, b, c) at world (x, z): kept in BEST if the point is further inside it than BEST's. */
+function tryTri(a: Corner, b: Corner, c: Corner, x: number, z: number) {
+  const det = (b.z - c.z) * (a.x - c.x) + (c.x - b.x) * (a.z - c.z)
+  if (Math.abs(det) < 1e-12) return
+  const la = ((b.z - c.z) * (x - c.x) + (c.x - b.x) * (z - c.z)) / det
+  const lb = ((c.z - a.z) * (x - c.x) + (a.x - c.x) * (z - c.z)) / det
+  const lc = 1 - la - lb
+  const w = Math.min(la, lb, lc)
+  if (w <= BEST.w) return
+  BEST.w = w
+  BEST.y = la * a.y + lb * b.y + lc * c.y
+}
+/** The drawn quad between columns q and q + 1 on side sg (±1), from ROW0 and ROW1: its corners left to right (columns
+ *  q, q + 1 on the right; q + 1, q on the left) and down the hill, drawn as the triangles (a, b, c) and (b, e, c). */
+function tryQuad(q: number, sg: number, x: number, z: number) {
+  const kA = sg > 0 ? q : q + 1, kB = sg > 0 ? q + 1 : q
+  tryTri(ROW0[kA], ROW0[kB], ROW1[kA], x, z)
+  tryTri(ROW0[kB], ROW1[kB], ROW1[kA], x, z)
 }
 
 /**
  * The run's drawn surface at course (s, d), world (x, z), for the sled: the ribbon's own triangle there (between its
  * rows either side of s and its columns either side of d, split as courseArt.ts splits them), or the ground mesh where
  * that stands higher (between columns, and over the last 2 m, where the ribbon dips under it), with 3 cm to spare.
+ * The triangle and its weights come from where (x, z) falls among the drawn corners in the world: the drawn edges are
+ * straight between rows, so in the bends a blend in course space missed the drawn surface by up to 4.7 cm beside the
+ * steep columns. Course space only picks the quad, and in a bend (x, z) can sit a centimetre or so across one of its
+ * column edges (a column runs as a straight chord between rows 1–2 m apart), so the quads either side are tried too.
  */
 export function runSurfaceY(s: number, d: number, x: number, z: number): number {
   const rows = (ROWS ??= ribbonRows())
@@ -88,11 +122,22 @@ export function runSurfaceY(s: number, d: number, x: number, z: number): number 
   const hw = halfWidth(s0) + (halfWidth(s1) - halfWidth(s0)) * u
   let k = 0
   while (k < SKIRT - 1 && colD(k + 1, hw) <= a) k++
-  const d0 = colD(k, hw), d1 = colD(k + 1, hw)
-  const f = Math.min(1, Math.max(0, (a - d0) / (d1 - d0)))
-  // the quad's corners left to right (columns k, k + 1 on the right; k + 1, k on the left) and down the hill
-  const kA = sg > 0 ? k : k + 1, kB = sg > 0 ? k + 1 : k, v = sg > 0 ? f : 1 - f
-  const ya = vertexY(s0, kA, sg), yb = vertexY(s0, kB, sg), yc = vertexY(s1, kA, sg), ye = vertexY(s1, kB, sg)
-  const y = u + v <= 1 ? ya + (yc - ya) * u + (yb - ya) * v : ye + (yb - ye) * (1 - u) + (yc - ye) * (1 - v)
-  return Math.max(y, g)
+  corner(s0, k, sg, ROW0[k])
+  corner(s0, k + 1, sg, ROW0[k + 1])
+  corner(s1, k, sg, ROW1[k])
+  corner(s1, k + 1, sg, ROW1[k + 1])
+  BEST.w = -Infinity
+  tryQuad(k, sg, x, z)
+  // outside it, across a column edge: the quads either side (on this side of the middle, which is flat across)
+  if (BEST.w < -1e-9 && k > 0) {
+    corner(s0, k - 1, sg, ROW0[k - 1])
+    corner(s1, k - 1, sg, ROW1[k - 1])
+    tryQuad(k - 1, sg, x, z)
+  }
+  if (BEST.w < -1e-9 && k + 2 <= SKIRT) {
+    corner(s0, k + 2, sg, ROW0[k + 2])
+    corner(s1, k + 2, sg, ROW1[k + 2])
+    tryQuad(k + 1, sg, x, z)
+  }
+  return BEST.w > -Infinity ? Math.max(BEST.y, g) : g
 }
