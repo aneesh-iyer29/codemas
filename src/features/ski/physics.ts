@@ -251,9 +251,9 @@ function groundStep(s: SkiState, inp: SkiInput, dt: number, Z: ZoneSample, cast?
   if (s.brake === 2) res += SKI.brake.skidDecel
   if (s.forceStop && s.brake === 1) res += SKI.brake.skidDecel * 0.6
 
-  // edge hold (ski.md §2): nearly stopped and holding the brake, the edges park the skis on slopes up to ~19°;
-  // let go and gravity takes you (snow friction alone holds you on the gentlest slopes and the clearing)
-  if (speed < 0.3 && braking && Math.sqrt(1 - ny * ny) < SKI.brake.holdMu * ny) {
+  // edge hold (ski.md §3.3): nearly stopped with no push, or braking, the edges park the skis on slopes up to ~19°;
+  // W sets off again (after a recovery too, so nobody slides away before they're ready)
+  if (speed < 0.3 && (inp.throttle <= 0.2 || braking) && Math.sqrt(1 - ny * ny) < SKI.brake.holdMu * ny) {
     s.vx = s.vy = s.vz = 0
     s.y = surfaceHeight(s.x, s.z)
     return
