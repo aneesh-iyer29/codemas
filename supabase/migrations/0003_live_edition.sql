@@ -15,9 +15,11 @@
 -- - live.questions.release_at can never be earlier than noon New York time on its day's real date
 --   (questions_never_early), so no edit, paste or copy from the beta can move a real puzzle forward.
 -- - The beta's puzzles open 8 days early to every tester, so public.questions and public.answers refuse every
---   change (beta_puzzles_locked): a real puzzle pasted there by mistake is stopped instead of published. To change a
---   beta puzzle on purpose, run in the SQL editor:
+--   change, truncating included (beta_puzzles_locked): a real puzzle pasted there by mistake is stopped instead of
+--   published. To change a beta puzzle on purpose, run in the SQL editor:
 --     begin; set local codemas.edit_beta = 'on'; update public.questions set ... where day = 3; commit;
+--   The lock also keeps the beta's `questions` bucket shut: its policy serves only files a beta row's pdf_path names,
+--   and those can't change either. Real PDFs go in `live-questions`.
 -- - The live functions pin search_path = live, pg_temp and name every shared object with its schema (public.profiles,
 --   public.codemas_score), so an unqualified name can only ever mean a live table, never the beta's.
 --
@@ -68,11 +70,13 @@ comment on table live.answers is 'The real answers, one row per day. Never reada
 alter table live.answers enable row level security;  -- no policies
 
 -- ---------------------------------------------------------------------------
--- Player progress (as in 0001 and 0002), against the shared profiles
+-- Player progress (as in 0001 and 0002), against the shared profiles. Unlike the beta's, a day's finds and solves
+-- keep its question from being deleted (on delete restrict): the real puzzles are edited by hand while players play,
+-- and a deleted row would take everyone's progress on that day with it.
 -- ---------------------------------------------------------------------------
 create table live.solves (
   user_id    uuid not null references public.profiles (id) on delete cascade,
-  day        int  not null references live.questions (day) on delete cascade,
+  day        int  not null references live.questions (day) on delete restrict,
   solved_at  timestamptz not null default now(),
   primary key (user_id, day)
 );
@@ -104,7 +108,7 @@ create policy "insert own visits" on live.visits for insert with check (auth.uid
 
 create table live.finds (
   user_id   uuid not null references public.profiles (id) on delete cascade,
-  day       int  not null references live.questions (day) on delete cascade,
+  day       int  not null references live.questions (day) on delete restrict,
   found_at  timestamptz not null default now(),
   primary key (user_id, day)
 );
@@ -344,6 +348,11 @@ create trigger beta_puzzles_locked before insert or update or delete on public.q
   for each row execute function public.beta_puzzles_locked();
 create trigger beta_puzzles_locked before insert or update or delete on public.answers
   for each row execute function public.beta_puzzles_locked();
+-- row triggers never see TRUNCATE (nor `truncate public.questions cascade`, which would empty finds and solves too)
+create trigger beta_puzzles_locked_truncate before truncate on public.questions
+  for each statement execute function public.beta_puzzles_locked();
+create trigger beta_puzzles_locked_truncate before truncate on public.answers
+  for each statement execute function public.beta_puzzles_locked();
 
 -- ---------------------------------------------------------------------------
 -- Who may do what in `live`: first nothing, whoever applies this file, then what the client uses

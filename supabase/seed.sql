@@ -6,8 +6,9 @@
 --              "Hiding spots" table in README.md. Optional x/y/z nudge it in metres (+z toward the tree)
 --   prompt   : the question, shown in the pop-up once the gift is found
 --   pdf_path : optional printable version, uploaded to the private `questions` storage bucket
--- 0003 locks the beta's questions and answers against edits (beta_puzzles_locked); this session unlocks them.
-set codemas.edit_beta = 'on';
+-- 0003 locks the beta's questions and answers against edits (beta_puzzles_locked); this transaction unlocks them.
+begin;
+set local codemas.edit_beta = 'on';
 insert into public.questions (day, title, clue, hide, prompt, release_at)
 select d,
        'Day ' || d,
@@ -18,6 +19,7 @@ select d,
        make_timestamptz(2026, 12, 13 + d, 12, 0, 0, 'America/New_York')
 from generate_series(1, 12) as d
 on conflict (day) do nothing;
+commit;
 
 -- No answers here: submit_answer() says NO_ANSWER_SET until the real answer is set in the dashboard.
 
