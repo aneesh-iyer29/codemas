@@ -15,7 +15,7 @@ import { pileGeometries, pilePaperMaterial, pileRibbonMaterial, SHAPE_DIMS } fro
 import { GOLDEN_CAP, WRAP_GOLDEN } from './lakePile'
 import { addTick } from './ticks'
 import { camPos } from './frame'
-import { pileView } from './pileView'
+import { pileLand, pileView } from './pileView'
 
 const HIDE_BEYOND = 300
 const ARRIVE_WITHIN = 120
@@ -134,7 +134,8 @@ export function GiftPile() {
     const grow = (i: number, now: number) => {
       const t0 = landing.get(i)
       if (t0 === undefined) return 1
-      const u = (now - t0) / 1000 / LAND
+      // nothing until it starts (a replay can begin a moment from now)
+      const u = Math.max(0, (now - t0) / 1000 / LAND)
       if (u >= 1) {
         landing.delete(i)
         return 1
@@ -203,6 +204,10 @@ export function GiftPile() {
 
     refreshAvoid()
     rebuild()
+    pileLand.play = (i, delay) => {
+      if (!shown[i] || prefersReducedMotion()) return
+      landing.set(i, performance.now() + delay * 1000)
+    }
     const offPile = usePile.subscribe((s, prev) => {
       if (s.version === prev.version) return
       // new arrivals bounce in (unless reduced motion)
@@ -231,6 +236,7 @@ export function GiftPile() {
       offGame()
       offTick()
       if (pileView.heights === heights) pileView.heights = pileView.shown = null
+      pileLand.play = null
     }
   }, [built])
 

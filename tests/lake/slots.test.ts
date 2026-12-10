@@ -1,12 +1,16 @@
 /**
  * The pile's 120 slots against the real tree (fishing.md §4): between the trunk and the presents, clear of the ramp's
- * first strut, no two on one layer overlapping; how upper gifts rest; and the slots kept clear of an unsolved hide.
+ * first strut, no two on one layer overlapping; how upper gifts rest; and the slots kept clear of an unsolved hide
+ * (only one down among the gifts).
  */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import '../../src/world/shape.ts'
 import { avoidSlots, restHeights, resting, R_IN, R_OUT } from '../../src/features/lake/slots.ts'
 import { AVOID_MAX } from '../../src/features/lake/lakePile.ts'
+import { currentAvoid, pileSlots } from '../../src/features/lake/avoid.ts'
+import { useGame } from '../../src/lib/store.ts'
+import type { HideSpot, QuestionMeta } from '../../src/lib/types.ts'
 import { slotCheck } from './harness.ts'
 
 const check = slotCheck()
@@ -51,4 +55,28 @@ test('slots near an unsolved hide by the trunk stay clear, with whatever rests o
   // hides out past r 8 don't touch the pile
   assert.deepEqual(avoidSlots(slots, [{ x: 0, z: -9 }]), [])
   assert.deepEqual(avoidSlots(slots, []), [])
+})
+
+test("only an unsolved hide down among the gifts keeps slots clear: not a solved day's, one up high or the top platform's", () => {
+  const all = pileSlots()
+  const base = all.find((s) => s.layer === 0)
+  assert.ok(base)
+  const q = (day: number, hide: HideSpot): QuestionMeta => ({ day, title: '', clue: '', hide, release_at: '' })
+  const before = useGame.getState()
+  try {
+    // an unsolved hide on the skirt, under a gift
+    useGame.setState({ questions: [q(3, { poi: 'tree', x: base.x, z: base.z })], solves: {} })
+    assert.ok(currentAvoid().includes(base.i))
+    // once that day is solved, it blocks nothing
+    useGame.setState({ solves: { 3: { day: 3, solved_at: '', score: 1 } } })
+    assert.deepEqual(currentAvoid(), [])
+    // up a bough over the same slot, and on the top platform (Dec 25's, at (0, 55.8, 2.6)): nothing either
+    useGame.setState({ questions: [q(4, { poi: 'tree', x: base.x, y: 3, z: base.z }), q(12, { poi: 'tree', x: 0, z: 2.6, top: true })], solves: {} })
+    assert.deepEqual(currentAvoid(), [])
+    // a low one (a gift tucked 1 m up the trunk's skirt) still counts
+    useGame.setState({ questions: [q(5, { poi: 'tree', x: base.x, y: 1, z: base.z })], solves: {} })
+    assert.ok(currentAvoid().includes(base.i))
+  } finally {
+    useGame.setState({ questions: before.questions, solves: before.solves })
+  }
 })

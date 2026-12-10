@@ -76,6 +76,18 @@ test('striking early or late scares the fish off at the same depth; two misses t
   assert.ok(ev & EV.LATE)
   assert.equal(s.assist, true)
   assert.equal(s.fails, 2)
+  // what they do: a longer strike window at the next bite, then a wider glint and a slower sink on the next cast
+  run(s, R, () => ({ hold: false, press: false }), (x) => x.phase === PH.BITE)
+  assert.equal(s.window, TUNING.strikeAssist)
+  assert.ok(TUNING.strikeAssist > TUNING.strike)
+  nextCast(s, R)
+  assert.equal(s.phase, PH.DROP)
+  assert.ok(Math.abs(s.bandHi - s.bandLo - TUNING.bandAssist) < 1e-9)
+  assert.ok(TUNING.bandAssist > TUNING.band)
+  const line0 = s.line
+  stepFish(s, true, false, DT, R)
+  assert.ok(Math.abs(s.line - line0 - TUNING.sinkAssist * DT) < 1e-9)
+  assert.ok(TUNING.sinkAssist < TUNING.sink)
 })
 
 test('holding through the tugs snaps the line; never reeling lets the catch escape', () => {

@@ -25,10 +25,14 @@ type PileState = {
 
 export const usePile = create<PileState>(() => ({ pile: emptyPile(), loaded: false, count: 0, mine: 0, version: 0, arrivals: [] }))
 
-/** Production local mode has no other fishers: copy counts "your gifts" there instead of the shared pile. */
-export const yourGiftsOnly = (): boolean => kernel.mode === 'local' && !kernel.demo
+/**
+ * Outside demos, a pile that isn't the edition's shared one only ever holds your gifts. That covers production local
+ * mode, and Supabase mode until migration 0008 brings `supabaseLake`. There the copy counts "your gifts" instead of
+ * "N of 120".
+ */
+export const yourGiftsOnly = (): boolean => !kernel.demo && !lakeApi().shared
 
-/** "87 of 120 under the tree", or in production local mode "3 of your gifts under the tree". */
+/** "87 of 120 under the tree", or on a pile that's only yours "3 of your gifts under the tree". */
 export function pileLine(s: Pick<PileState, 'count' | 'mine'> = usePile.getState()): string {
   if (yourGiftsOnly()) return s.mine ? `${s.mine} of your gifts under the tree` : 'No gifts of yours under the tree yet'
   return `${s.count} of ${PILE_CAP} under the tree`

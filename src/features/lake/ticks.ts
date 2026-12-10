@@ -4,15 +4,18 @@
  */
 export type Tick = (dt: number, t: number) => void
 
-const ticks = new Set<Tick>()
+/** Replaced, never changed in place, when a step comes or goes: a frame walks it with no iterator, and a step that
+ *  removes itself (or adds one) mid-frame doesn't disturb the walk. */
+let ticks: readonly Tick[] = []
 
 export function addTick(f: Tick): () => void {
-  ticks.add(f)
+  ticks = [...ticks, f]
   return () => {
-    ticks.delete(f)
+    ticks = ticks.filter((g) => g !== f)
   }
 }
 
 export function runTicks(dt: number, t: number): void {
-  for (const f of ticks) f(dt, t)
+  const list = ticks
+  for (let i = 0; i < list.length; i++) list[i](dt, t)
 }

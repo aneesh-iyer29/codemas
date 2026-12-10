@@ -16,8 +16,10 @@ export type FishUi = {
   card: Card | null
   tip: string | null
   touch: boolean
+  /** The first-catch cutaway's caption while it plays (fishing.md §7), else null. */
+  caption: string | null
 }
-export const useFishUi = create<FishUi>(() => ({ phase: -1, callout: null, card: null, tip: null, touch: false }))
+export const useFishUi = create<FishUi>(() => ({ phase: -1, callout: null, card: null, tip: null, touch: false, caption: null }))
 
 let calloutId = 0
 export function callout(text: string, big = false): void {

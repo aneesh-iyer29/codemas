@@ -46,6 +46,7 @@
   animation: fish-shimmer 2.4s ease-in-out infinite;
 }
 .fish-gauge[data-phase='3'] .fish-band { display: none; }
+.fish-gauge[data-cut] { visibility: hidden; }
 .fish-esc {
   position: absolute;
   left: 2px;

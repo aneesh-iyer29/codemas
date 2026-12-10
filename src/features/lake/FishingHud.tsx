@@ -14,6 +14,7 @@ const TICKS = [0, 4, 8, 12]
 export function FishingHud() {
   const phase = useFishUi((s) => s.phase)
   const callout = useFishUi((s) => s.callout)
+  const caption = useFishUi((s) => s.caption)
   const card = useFishUi((s) => s.card)
   const tip = useFishUi((s) => s.tip)
   const touch = useFishUi((s) => s.touch)
@@ -33,7 +34,8 @@ export function FishingHud() {
       if (!s) return
       const g = gauge.current
       if (g) {
-        g.style.setProperty('--line', (s.line / TUNING.maxDepth).toFixed(4))
+        // the line runs on past the gauge's 12 m while reeling (to depth + 3): the dot stops at the bottom
+        g.style.setProperty('--line', Math.min(1, s.line / TUNING.maxDepth).toFixed(4))
         g.style.setProperty('--lo', (s.bandLo / TUNING.maxDepth).toFixed(4))
         g.style.setProperty('--hi', (s.bandHi / TUNING.maxDepth).toFixed(4))
         g.style.setProperty('--esc', (Math.min(1, (s.depth + TUNING.escape) / TUNING.maxDepth)).toFixed(4))
@@ -75,7 +77,14 @@ export function FishingHud() {
   return (
     <>
       <HudSlot name="layer">
-        <div ref={gauge} className="fish-gauge lg lg-clear lg-capsule" data-phase={phase} data-touch={touch ? '' : undefined} aria-hidden="true">
+        <div
+          ref={gauge}
+          className="fish-gauge lg lg-clear lg-capsule"
+          data-phase={phase}
+          data-touch={touch ? '' : undefined}
+          data-cut={caption ? '' : undefined}
+          aria-hidden="true"
+        >
           <div className="fish-gauge-track">
             {TICKS.map((d) => (
               <span key={d} className="fish-tick" style={{ top: `${(d / TUNING.maxDepth) * 100}%` }}>
@@ -94,7 +103,8 @@ export function FishingHud() {
       </HudSlot>
       <HudSlot name="card">
         <div className="fish-stack">
-          {callout && shown === callout.id && (
+          {caption && <div className="fish-callout lg lg-thick lg-lens lg-capsule">{caption}</div>}
+          {callout && shown === callout.id && !caption && (
             <div key={callout.id} className={`fish-callout lg lg-thick lg-lens lg-capsule${callout.big ? ' is-big' : ''}`}>
               {callout.text}
             </div>
@@ -115,10 +125,10 @@ export function FishingHud() {
               </span>
             </div>
           )}
-          {tip && !card && <div className="fish-tip">{tip}</div>}
+          {tip && !card && !caption && <div className="fish-tip">{tip}</div>}
         </div>
         <div className="fish-live" aria-live="polite">
-          {card ? `${card.title} ${card.body}` : callout && shown === callout.id ? callout.text : ''}
+          {caption ?? (card ? `${card.title} ${card.body}` : callout && shown === callout.id ? callout.text : '')}
         </div>
       </HudSlot>
     </>

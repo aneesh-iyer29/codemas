@@ -93,6 +93,7 @@ export function localLake(k: Kernel): LakeApi {
   }
 
   return {
+    shared: false,
     async load() {
       const r0 = k.kv.read<Rec | null>(key, null)
       if (demo && !(r0 && r0.v === 1)) {
@@ -146,6 +147,7 @@ export function memoryLake(n: number): LakeApi {
   let pile = demoPile(n, now())
   const subs = new Set<(c: PileChange) => void>()
   return {
+    shared: false,
     async load() {
       return pile.slice()
     },

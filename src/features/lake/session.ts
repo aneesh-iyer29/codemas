@@ -19,6 +19,9 @@ import { callout, run, useFishUi, type Card } from './run'
 import type { CatchResult } from './types'
 import { FishingHud } from './FishingHud'
 import { FishingRig } from './rig'
+import { pileSlots } from './avoid'
+import { cutBlockers, cutShot } from './cutaway'
+import { pileLand, pileView } from './pileView'
 
 type Params = { hole?: string }
 type Progress = { v: 1; gifts: number; boots: number; fish: number }
@@ -30,11 +33,24 @@ const PITCH_MIN = -70 * DEG
 const PITCH_MAX = 10 * DEG
 const IDLE = 90
 const GRACE = 0.6
+/** The pitch a seated fisher reports: the 'fish' remote view's. */
+const SEAT_PITCH = -0.4
 const FISH_NAMES: [string, string][] = [
   ['A little arctic char.', 'You let it go.'],
   ['A speckled trout.', 'You let it go.'],
   ['A tiny perch.', 'You let it go.'],
 ]
+
+/** The first-catch cutaway (fishing.md §3, §7): how long it lasts (s), its caption, how long the gift waits to land. */
+const CUT_SECONDS = 2
+const CUT_CAPTION = 'Your gift is under the tree'
+const CUT_LAND = 0.45
+/** Seconds into the cutaway (-1: none), whether this reveal is your first gift ever, and where the cutaway looks. */
+let cut = -1
+let firstGift = false
+const cutEye = new THREE.Vector3()
+const cutTarget = new THREE.Vector3()
+const cutBlock: number[] = []
 
 /** The presence's `n`, reused: [v] (fishing.md §6). */
 const PRESENCE_N = [0]
@@ -43,12 +59,13 @@ const catchCode = () => (run.kind === KIND.BOOT ? REVEAL_CODE.BOOT : run.kind ==
 let ctx: ActivityCtx<Params> | null = null
 let hole: FishHole = fishingHoles()[0]
 let holeIndex = 0
+/** Whether the action and E (leave) take presses yet: each waits until it's let go after you sit down or skip. */
 let armed = false
+let backArmed = false
 let seated = 0
 let idle = 0
 let casts = 0
 let lastPhase = -1
-let lastHint = ''
 let sitT0 = 0
 let raceCheck = 0
 let lastCatchAt = -Infinity
@@ -65,15 +82,23 @@ const bot = createBot(PROFILES.sharp)
 let frozen = false
 const tmpTarget = new THREE.Vector3()
 
+/** Bumped by every load, so a load for an earlier user that answers late is dropped. */
+let progGen = 0
+/**
+ * Reads this player's counts. Until they're read nothing is saved and no gift counts as a first. If the read fails it
+ * stays that way: never save a default over progress that couldn't be read (FEATURES.md §2.12).
+ */
 function loadProg() {
+  const gen = ++progGen
+  prog = { v: 1, gifts: 0, boots: 0, fish: 0 }
+  progLoaded = false
   loadProgress<Progress>('lake', prog)
     .then((p) => {
+      if (gen !== progGen) return
       if (p && p.v === 1) prog = { v: 1, gifts: p.gifts | 0, boots: p.boots | 0, fish: p.fish | 0 }
       progLoaded = true
     })
-    .catch(() => {
-      progLoaded = true
-    })
+    .catch(() => {})
 }
 loadProg()
 kernel.onUser(() => loadProg())
@@ -89,31 +114,52 @@ const vibrate = (ms: number) => {
   }
 }
 
-function hintFor(phase: number, touch: boolean): HudPatch['hint'] {
-  if (run.reveal) return null
-  switch (phase) {
-    case PH.DROP:
-      return touch ? { text: 'Hold the button to drop the line, let go in the glint', ring: true } : { text: 'Hold the left button or Space to drop the line, let go in the glint', ring: true }
-    case PH.WAIT:
-      return { text: 'Wait for the bobber to dive', status: true }
-    case PH.BITE:
-      return touch ? { text: 'Strike now: tap the button' } : { text: 'Strike now: click or press Space' }
-    case PH.REEL:
-      return touch ? { text: 'Hold the button to reel, let go when it tugs', ring: true } : { text: 'Hold the left button or Space to reel, let go when it tugs', ring: true }
-    default:
-      return null
-  }
+type Hint = NonNullable<HudPatch['hint']>
+/** Each phase's hint, made once (the HUD compares them by reference, so a frame allocates nothing). */
+const HINTS: Record<'drop' | 'wait' | 'bite' | 'reel', { mouse: Hint; touch: Hint }> = {
+  drop: {
+    mouse: { text: 'Hold the left button or Space to drop the line, let go in the glint', ring: true },
+    touch: { text: 'Hold the button to drop the line, let go in the glint', ring: true },
+  },
+  wait: { mouse: { text: 'Wait for the bobber to dive', status: true }, touch: { text: 'Wait for the bobber to dive', status: true } },
+  bite: { mouse: { text: 'Strike now: click or press Space' }, touch: { text: 'Strike now: tap the button' } },
+  reel: {
+    mouse: { text: 'Hold the left button or Space to reel, let go when it tugs', ring: true },
+    touch: { text: 'Hold the button to reel, let go when it tugs', ring: true },
+  },
 }
 
+function hintFor(phase: number, touch: boolean): Hint | null {
+  if (run.reveal) return null
+  const h = phase === PH.DROP ? HINTS.drop : phase === PH.WAIT ? HINTS.wait : phase === PH.BITE ? HINTS.bite : phase === PH.REEL ? HINTS.reel : null
+  return h ? (touch ? h.touch : h.mouse) : null
+}
+
+/** The pile's line, made again only when the pile's state changes. */
+let pileFor: unknown = null
+let pileText = ''
+function pileDetail(): string {
+  const st = usePile.getState()
+  if (st !== pileFor) {
+    pileFor = st
+    pileText = pileLine(st)
+  }
+  return pileText
+}
+
+/** What the HUD was last given: the hint (by reference), the pile's line and the catches, so a quiet frame returns. */
+let lastHint: Hint | null | undefined
+let lastDetail = ''
+let lastLanded = -1
 function syncHud(force = false) {
   const s = run.sim
   if (!ctx || !s) return
-  const touch = useFishUi.getState().touch
-  const hint = hintFor(s.phase, touch)
-  const detail = pileLine()
-  const key = `${s.phase}|${run.reveal}|${touch}|${hint?.text ?? ''}|${detail}|${landedHere}`
-  if (!force && key === lastHint) return
-  lastHint = key
+  const hint = cut >= 0 ? null : hintFor(s.phase, useFishUi.getState().touch)
+  const detail = pileDetail()
+  if (!force && hint === lastHint && detail === lastDetail && landedHere === lastLanded) return
+  lastHint = hint
+  lastDetail = detail
+  lastLanded = landedHere
   ctx.setHud({ hint, detail, chips: sessionChips() })
 }
 
@@ -147,6 +193,7 @@ function tipFor(phase: number): string | null {
 
 function startReveal() {
   const s = run.sim!
+  firstGift = s.kind === KIND.GIFT && progLoaded && prog.gifts === 0
   run.reveal = 1
   run.revealT = 0
   run.kind = s.kind
@@ -195,7 +242,7 @@ function startReveal() {
     landedHere++
   } else if (s.kind === KIND.BOOT) prog = { ...prog, boots: prog.boots + 1 }
   else prog = { ...prog, fish: prog.fish + 1 }
-  void saveProgress('lake', prog).catch(() => {})
+  if (progLoaded) void saveProgress('lake', prog).catch(() => {})
   useFishUi.setState({ callout: null, tip: null })
   syncHud(true)
 }
@@ -222,11 +269,33 @@ function showCard() {
   useFishUi.setState({ card })
 }
 
+/** Cuts to the tree, clear of the presents round it (`cutaway.ts`), while the gift lands again in its slot. */
+function startCut(slot: number) {
+  const sl = pileSlots()[slot]
+  const heights = pileView.heights
+  if (!sl || !heights) return
+  cutShot(sl, heights[slot] + sl.h / 2, cutBlockers(cutBlock), cutEye, cutTarget)
+  cut = 0
+  pileLand.play?.(slot, CUT_LAND)
+  useFishUi.setState({ caption: CUT_CAPTION, callout: null, tip: null })
+  syncHud(true)
+}
+
+function endCut() {
+  if (cut < 0) return
+  cut = -1
+  useFishUi.setState({ caption: null })
+  syncHud(true)
+}
+
 function endReveal() {
   run.reveal = 0
   run.revealT = 0
   useFishUi.setState({ card: null })
   nextCast(run.sim!, rand)
+  // your first gift ever: two seconds at the tree to watch it land (never under reduced motion)
+  if (firstGift && result && !failed && !prefersReducedMotion()) startCut(result.gift.slot)
+  firstGift = false
   // the press that skipped the card doesn't start the next drop
   armed = false
   casts++
@@ -270,12 +339,13 @@ const mod: ActivityModule<Params> = {
     const l = Math.hypot(ux, uz) || 1
     run.eye.set(hole.x + (ux / l) * 1.3, hole.y + 1.15, hole.z + (uz / l) * 1.3)
     armed = false
+    backArmed = false
     seated = 0
     idle = 0
     casts = 0
     landedHere = 0
     lastPhase = -1
-    lastHint = ''
+    lastHint = undefined
     raceCheck = 0.3
     sitT0 = worldNow()
     result = null
@@ -298,17 +368,30 @@ const mod: ActivityModule<Params> = {
     const active = input.primary || input.secondary || input.lookDX !== 0 || input.lookDY !== 0 || input.moveX !== 0 || input.moveY !== 0
     idle = active ? 0 : idle + dt
     if (idle > IDLE) return c.end('idle')
-    if (input.secondaryPressed) return c.end('done')
+    // E leaves only on a new press: the E at "Fish for gifts" is still in the first frame's input, held or not, so a
+    // press counts only once E has been seen up since you sat down (read before arming, so that frame never counts)
+    const back = backArmed && input.secondaryPressed
+    if (!input.secondary) backArmed = true
+    if (cut >= 0) {
+      cut += dt
+      if (cut >= CUT_SECONDS || input.primaryPressed || back || input.confirmPressed) endCut()
+      // the press that skipped it doesn't start a drop
+      armed = false
+      return
+    }
+    if (back) return c.end('done')
     if (seated > GRACE && (Math.abs(input.moveX) > 0.5 || Math.abs(input.moveY) > 0.5)) return c.end('done')
     checkSeatRace(dt)
     if (!ctx) return
     // look around the hole
     run.yaw = Math.max(-YAW_RANGE, Math.min(YAW_RANGE, run.yaw - input.lookDX))
     run.pitch = Math.max(PITCH_MIN, Math.min(PITCH_MAX, run.pitch - input.lookDY))
-    // a hold from before you sat down doesn't count: the action needs a new press
+    // a hold or a tap from before you sat down (or from the skip) doesn't count: the action needs a new press, read
+    // before arming like E's
+    const wasArmed = armed
     if (!armed && !input.primary) armed = true
     let hold = armed && input.primary
-    let pressed = armed && input.primaryPressed
+    let pressed = wasArmed && input.primaryPressed
     if (auto) {
       botStep(bot, s, dt, rand)
       hold = bot.hold
@@ -354,7 +437,8 @@ const mod: ActivityModule<Params> = {
   pose(out: PoseOut) {
     out.pos.set(hole.seat[0], hole.seatY + 1.15, hole.seat[1])
     out.yaw = run.body
-    out.pitch = run.pitch
+    // fixed while seated, so looking round the hole sends nothing (the 'fish' remote view draws this pitch anyway)
+    out.pitch = SEAT_PITCH
     out.pose = 'sit'
     out.lean = 0
     out.crouch = 0
@@ -363,6 +447,13 @@ const mod: ActivityModule<Params> = {
   },
 
   camera(out: CameraOut) {
+    if (cut >= 0) {
+      tmpEye.copy(cutEye).lerp(cutTarget, 0.12 * Math.min(1, cut / CUT_SECONDS))
+      aim(out, tmpEye, cutTarget)
+      out.blend = 0
+      out.showSelf = false
+      return true
+    }
     const yaw = run.body + run.yaw
     const cp = Math.cos(run.pitch)
     tmpEye.copy(run.eye)
@@ -388,8 +479,10 @@ const mod: ActivityModule<Params> = {
     run.sim = null
     run.reveal = 0
     run.flyT = -1
+    cut = -1
+    firstGift = false
     ctx = null
-    useFishUi.setState({ phase: -1, callout: null, card: null, tip: null })
+    useFishUi.setState({ phase: -1, callout: null, card: null, tip: null, caption: null })
   },
 
   exitPose() {
@@ -416,7 +509,18 @@ if (import.meta.env.DEV && typeof window !== 'undefined') {
       frozen = true
       return true
     },
-    state: () => (run.sim ? { ...run.sim, reveal: run.reveal, hole: run.hole?.id, landed: landedHere } : null),
+    state: () => (run.sim ? { ...run.sim, reveal: run.reveal, hole: run.hole?.id, landed: landedHere, cut } : null),
+    /** Counts the next gift as your first ever (in memory only), so the first-catch cutaway plays after its card. */
+    fresh() {
+      prog = { ...prog, gifts: 0 }
+      return true
+    },
+    /** Plays the first-catch cutaway at pile slot `slot` now (while seated). */
+    cut(slot: number) {
+      if (!run.active) return false
+      startCut(slot)
+      return cut >= 0
+    },
   }
 }
 

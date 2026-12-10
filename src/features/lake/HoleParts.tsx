@@ -152,14 +152,17 @@ export function Holes() {
           const v = other?.state.act?.n?.[0]
           const code = typeof v === 'number' && v >= 0 && v <= REVEAL_CODE.FISH ? Math.round(v) : -1
           if (code >= 0 && (lastPh[i] !== PH.LANDED || code !== lastCode[i])) {
-            // a new catch starts over; the same gift turning golden (the tree's answer) only changes its paper
-            const gift = code < REVEAL_CODE.BOOT
-            if (lastPh[i] !== PH.LANDED || revHole !== i || gift !== (revCode < REVEAL_CODE.BOOT)) {
+            // a new landing (or a boot that became a gift: the bot's fake arrivals) starts over; the same gift turning
+            // golden (the tree's answer) only changes its paper, and only while it's still the one on show
+            const prev = lastPh[i] === PH.LANDED ? lastCode[i] : -1
+            if (prev < 0 || (code < REVEAL_CODE.BOOT) !== (prev < REVEAL_CODE.BOOT)) {
               revHole = i
               revT0 = t
             }
-            revCode = code
-            catches.geometry = geoFor(code, other?.state.avatar?.coat ?? '#c8324a')
+            if (revHole === i) {
+              revCode = code
+              catches.geometry = geoFor(code, other?.state.avatar?.coat ?? '#c8324a')
+            }
           }
           lastCode[i] = code
         } else lastCode[i] = -1

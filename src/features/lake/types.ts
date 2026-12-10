@@ -43,6 +43,8 @@ export type PileChange = { slot: number; gift: LakeGift | null; replaced: LakeGi
 
 /** What the pile store needs from a backend half (api.ts: `localLake` or `supabaseLake`). */
 export interface LakeApi {
+  /** Whether this is the edition's shared pile (supabaseLake), not one kept in this browser or in memory. */
+  readonly shared: boolean
   /** The whole pile, PILE_CAP long. Rejects on a network error (the store keeps what it had). */
   load(): Promise<Pile>
   /** Puts a caught gift under the tree. Rejects with an uppercase code (BAD_CATCH, RATE_LIMITED, NOT_SIGNED_IN…). */

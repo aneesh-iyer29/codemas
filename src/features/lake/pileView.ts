@@ -9,3 +9,6 @@ export const view: { camera: THREE.Camera | null; w: number; h: number } = { cam
 
 /** Each slot's resting base height (m) and 1 where its gift shows, as GiftPile laid them out; null until it mounts. */
 export const pileView: { heights: Float32Array | null; shown: Uint8Array | null } = { heights: null, shown: null }
+
+/** Plays slot `slot`'s landing again after `delay` s (the first-catch cutaway); GiftPile sets it while mounted. */
+export const pileLand: { play: ((slot: number, delay: number) => void) | null } = { play: null }

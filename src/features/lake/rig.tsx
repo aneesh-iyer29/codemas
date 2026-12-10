@@ -88,7 +88,7 @@ export function FishingRig() {
   useEffect(() => {
     const { group, rod, line, bobber, item, frost } = parts
     const pos = line.geometry.attributes.position as THREE.BufferAttribute
-    return addTick((_dt, t) => {
+    const off = addTick((_dt, t) => {
       const s = run.sim
       const h = run.hole
       if (!run.active || !s || !h) {
@@ -187,6 +187,15 @@ export function FishingRig() {
         frost.visible = false
       }
     })
+    return () => {
+      off()
+      // R3F doesn't dispose a <primitive>, and the World remounts for every session: free what this rig built
+      rod.dispose()
+      for (const o of [rod, line, bobber, item, frost]) {
+        o.geometry.dispose()
+        ;(o.material as THREE.Material).dispose()
+      }
+    }
   }, [parts])
 
   return <primitive object={parts.group} />
