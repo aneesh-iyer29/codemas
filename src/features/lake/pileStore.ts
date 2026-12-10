@@ -4,6 +4,7 @@
  */
 import { create } from 'zustand'
 import { kernel } from '../../activity'
+import { backend } from '../../lib/backend'
 import { useGame } from '../../lib/store'
 import { lakeApi } from './api'
 import { emptyPile, mineCount, pileCount, PILE_CAP } from './lakePile'
@@ -50,6 +51,7 @@ export function chalkLine(s: Pick<PileState, 'count' | 'mine'> = usePile.getStat
 
 let started = false
 let unsub: (() => void) | null = null
+let offRecount: (() => void) | null = null
 
 function set(pile: Pile, change: PileChange | null) {
   const me = lakeApi().ownerKey()
@@ -89,15 +91,39 @@ export function startPile(): void {
       console.warn('[lake] pile load failed', e)
       set(emptyPile(), null)
     })
-  // my gifts go by my key, which on the shared pile is my username: it can come after the id, with the profile
+  // my gifts go by my key: my id, or on the shared pile my username, which can come after the id (with the profile).
+  // Either changing recounts, once. (A switch on the local pile can keep the name: local usernames needn't be unique.)
   const recount = () => {
     const s = usePile.getState()
     usePile.setState({ mine: mineCount(s.pile, api.ownerKey()) })
   }
-  kernel.onUser(recount)
-  useGame.subscribe((s, p) => {
-    if (s.profile?.username !== p.profile?.username) recount()
+  offRecount = useGame.subscribe((s, p) => {
+    if (s.user?.id !== p.user?.id || s.profile?.username !== p.profile?.username) recount()
   })
+}
+
+/**
+ * The shared pile disagrees with this tab about my name: it renamed one of my gifts away from my name (or to it), put
+ * another's catch under my name, or answered my own catch here under another. My profile changed in another tab or on
+ * another device, so read it again (one read at a time); "Your catch" and my count then follow the name the server
+ * has. (lake_follow_me can't help: it's this tab that's behind.) A read that finds nothing new changes nothing.
+ */
+let rereading = false
+function rereadProfile() {
+  const uid = useGame.getState().user?.id
+  if (rereading || !uid) return
+  rereading = true
+  void backend
+    .getProfile()
+    .then((p) => {
+      const s = useGame.getState()
+      if (p && p.id === uid && s.user?.id === uid && (p.username !== s.profile?.username || p.avatar.coat !== s.profile?.avatar.coat))
+        useGame.setState({ profile: p })
+    })
+    .catch(() => {})
+    .finally(() => {
+      rereading = false
+    })
 }
 
 /** Folds one change into the pile (also used by the session for its own catch, ahead of the subscription echo). */
@@ -110,9 +136,11 @@ export function applyChange(c: PileChange): void {
     // the same catch: the echo of my own, or its catcher's new name or ribbon (0008's profile-follow trigger), which
     // repaints it where it lies instead of landing it again
     if (g.userId === c.gift.userId && g.username === c.gift.username && g.coat === c.gift.coat && g.golden === c.gift.golden) return
+    if (lakeApi().shared && isMine(g) !== isMine(c.gift)) rereadProfile()
     set(pile, null)
     return
   }
+  if (lakeApi().shared && c.gift && (c.source === 'me' ? !isMine(c.gift) : isMine(c.gift))) rereadProfile()
   set(pile, c)
 }
 
@@ -120,6 +148,8 @@ export function applyChange(c: PileChange): void {
 export function stopPile(): void {
   unsub?.()
   unsub = null
+  offRecount?.()
+  offRecount = null
   started = false
 }
 
