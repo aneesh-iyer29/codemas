@@ -47,18 +47,21 @@ import {
   doorIndex,
   dwellLeft,
   exitStopOf,
+  freeSeat,
   offersSkipWait,
   pickRows,
   platformStatus,
   rideRows,
   rideStatus,
   rideTime,
+  rideYaw,
   seatCode,
   skipTarget,
   standingAt,
   stopIndex,
   stopWindow,
   tau,
+  yieldSeat,
   type Boarding,
   type RideStatus,
 } from './rules'
@@ -89,6 +92,13 @@ const DOOR_EYE_Y = SEATS.floorY + EYE_STAND - 0.05
 /** Fades: the skip and Skip the wait (600 ms in all), and leaving a moving train from the × or Esc. */
 const SKIP_FADE = { out: 210, hold: 120, in: 270 }
 const LEAVE_FADE = { out: 220, hold: 120, in: 260 }
+/**
+ * The × on a moving train ends the ride at once, and the driver holds the last view until the veil is opaque, with no
+ * interior and the coach sliding on: so it cuts to the veil instead, holding as long as LEAVE_FADE takes to get there.
+ */
+const CUT_FADE = { out: 0, hold: LEAVE_FADE.out + LEAVE_FADE.hold, in: LEAVE_FADE.in }
+/** How often a seated rider checks nobody with an earlier claim shows their seat (ms). */
+const SEAT_CHECK_MS = 500
 const QUICK_FADE = { out: 160, hold: 80, in: 220 }
 
 // ---- state (one ride at a time) -------------------------------------------------------------------------------
@@ -113,8 +123,12 @@ let chosen = -1
 let chosenDep = Infinity
 let listOpen = false
 let enteredAt = 0
-/** Since boarding (worldNow ms): presence t0, and the order seats are given in. */
-let since = 0
+/** When I sat in this seat (worldNow ms): presence t0, and my claim to it in a clash (rules.ts yieldSeat). */
+let claimAt = 0
+/** When the seat was last checked against the other riders' (performance.now). */
+let seatCheckAt = 0
+/** The seat a seat-to-seat move blends from. */
+let prevSeat = 0
 /** The 1.5 s window after arriving at the chosen stop. */
 let arrivedStop = -1
 let arrivedAt = 0
@@ -146,6 +160,8 @@ const _e = new THREE.Euler(0, 0, 0, 'YXZ')
 const _car: RailPose = { x: 0, y: 0, z: 0, yaw: 0, grade: 0 }
 const _seat = { car: 2, x: 0, y: 0, z: 0, back: false }
 const _sp = { pos: new THREE.Vector3(), yaw: 0 }
+const _ref = { train: 0, seat: 0 }
+const _dec = { train: 0, seat: 0 }
 const _ts: TrainState = { k: 0, frontS: 0, speed: 0, stop: -1, nextStop: 0, etaNext: 0, dwellLeft: 0 }
 const _b: Boarding = { k: 0, open: false, leaveIn: 0, inSec: 0 }
 const _rs = {} as RideStatus
@@ -166,10 +182,12 @@ function carPoint(car: number, t: number, lx: number, ly: number, lz: number, ou
   return out.set(_car.x + x * c + lz * s, _car.y + y, _car.z - x * s + lz * c)
 }
 
-/** The eye of view `v` at t (world), returning that view's default look yaw. */
-function viewEye(v: View, t: number, out: THREE.Vector3): number {
-  const st = v === 'seat' ? seat : v === 'balcony' ? SEATS.balcony : SEATS.footplate
-  seatPose({ train: k, seat: st }, t, _sp)
+/** The eye of view `v` at t (world), from seat `inSeat` for the seat view, returning that view's default look yaw. */
+function viewEye(v: View, t: number, out: THREE.Vector3, inSeat = seat): number {
+  const st = v === 'seat' ? inSeat : v === 'balcony' ? SEATS.balcony : SEATS.footplate
+  _ref.train = k
+  _ref.seat = st
+  seatPose(_ref, t, _sp)
   out.copy(_sp.pos)
   out.y += v === 'seat' ? EYE_SIT : EYE_STAND
   if (v === 'seat') {
@@ -214,18 +232,55 @@ function me(): string {
   return useGame.getState().profile?.id ?? 'me'
 }
 
-/** That train's riders as presence tells it (and me, as the latest to board). */
-function riders(train: number): { id: string; since: number }[] {
-  const list: { id: string; since: number }[] = []
-  const self = me()
-  forEachRemote((id, _p, r) => {
-    const a = r.state.act
-    if (!a || a.k !== 'train' || a.ph === PH_PLATFORM || id === self) return
-    const d = decodeSeat(a.s)
-    if (d && d.train === train && d.seat < 48) list.push({ id, since: a.t0 ?? 0 })
-  })
-  list.push({ id: self, since })
-  return list
+/** The seats other riders of a train show in presence, each as when it was claimed (Infinity: free). */
+const claims = new Float64Array(48)
+let claimTrain = 0
+const readClaim: Parameters<typeof forEachRemote>[0] = (_id, _p, r) => {
+  const a = r.state.act
+  if (!a || a.k !== 'train' || a.ph === PH_PLATFORM) return
+  const d = decodeSeat(a.s, _dec)
+  if (d && d.train === claimTrain && d.seat < 48) claims[d.seat] = Math.min(claims[d.seat], a.t0 ?? 0)
+}
+function readClaims(train: number) {
+  claims.fill(Infinity)
+  claimTrain = train
+  forEachRemote(readClaim)
+}
+const isTaken = (st: number) => claims[st] < Infinity
+
+/**
+ * A seat on that train nobody shows in presence, from my own start (rules.ts freeSeat): riders' broadcast seats decide,
+ * so two tabs of one local account never share one (build-central.md Verification 7).
+ */
+function pickSeat(train: number): number {
+  readClaims(train)
+  return freeSeat(assignSeat(train, me(), []), isTaken)
+}
+
+/** Sit in seat `st` now: a fresh claim, and a short glide from the old seat when it's in the same coach. */
+function moveSeat(st: number) {
+  const from = seat
+  seat = st
+  claimAt = worldNow()
+  if (view !== 'seat' || from === st || prefersReducedMotion()) return
+  const carA = seatLocal(from, _seat).car
+  if (seatLocal(st, _seat).car !== carA) return
+  prevSeat = from
+  prevView = 'seat'
+  viewAt = performance.now()
+}
+
+/**
+ * Seated: give my seat up when another rider of this train shows it with an earlier claim (two boarding at once, or
+ * one back from the balcony to a seat taken meanwhile), at most every SEAT_CHECK_MS.
+ */
+function checkSeat(now: number) {
+  if (view !== 'seat' || now - seatCheckAt < SEAT_CHECK_MS) return
+  seatCheckAt = now
+  readClaims(k)
+  if (!isTaken(seat) || !yieldSeat(claimAt, claims[seat], () => Math.random() < 0.5)) return
+  const st = freeSeat(assignSeat(k, me(), []), isTaken)
+  if (st !== seat && !isTaken(st)) moveSeat(st)
 }
 
 // ---- phases --------------------------------------------------------------------------------------------------------
@@ -240,8 +295,9 @@ function choose(j: number, t: number) {
 function board(kk: number, t: number) {
   const c = ctx!
   k = kk
-  since = worldNow()
-  seat = assignSeat(k, me(), riders(k))
+  seat = pickSeat(k)
+  claimAt = worldNow()
+  seatCheckAt = performance.now()
   if (chosen >= 0) choose(chosen, t)
   const door = doorIndex(seatNow())
   const side = doorSide(here, feet.x, feet.z)
@@ -274,10 +330,11 @@ function board(kk: number, t: number) {
 function seatAt(c: ActivityCtx<TrainParams>, kk: number, st: number) {
   const t = railNow()
   k = kk
-  since = worldNow()
   if (st === SEATS.balcony) view = 'balcony'
   else if (st === SEATS.footplate) view = 'footplate'
-  seat = Number.isInteger(st) && st >= 0 && st < 48 ? st : assignSeat(k, me(), riders(k))
+  seat = Number.isInteger(st) && st >= 0 && st < 48 ? st : pickSeat(k)
+  claimAt = worldNow()
+  seatCheckAt = performance.now()
   here = exitStopOf(tau(k, t))
   yaw = stand(here, 0, feet)
   pitch = 0
@@ -367,9 +424,18 @@ function handle(it: Intent, t: number) {
     case 'view':
       if (phase !== 'ride') return
       prevView = view
+      prevSeat = seat
       view = VIEWS[(VIEWS.indexOf(view) + 1) % VIEWS.length]
       viewAt = prefersReducedMotion() ? -Infinity : performance.now()
       lookYaw = lookPitch = 0
+      if (view === 'seat') {
+        // back from the balcony or footplate: my seat if nobody took it meanwhile, else a free one; a fresh claim
+        // either way, so whoever sat down meanwhile keeps their seat
+        readClaims(k)
+        seat = isTaken(seat) ? freeSeat(assignSeat(k, me(), []), isTaken) : seat
+        claimAt = worldNow()
+        seatCheckAt = performance.now()
+      }
       return
   }
 }
@@ -386,7 +452,7 @@ function cameraEye(t: number, out: THREE.Vector3): THREE.Vector3 {
   curPitch = clamp(VIEW_PITCH + lookPitch, PITCH_MIN, PITCH_MAX)
   const u = (performance.now() - viewAt) / VIEW_BLEND_MS
   if (u < 1) {
-    const baseA = viewEye(prevView, t, _eyeB)
+    const baseA = viewEye(prevView, t, _eyeB, prevSeat)
     const w = ease(u)
     out.lerpVectors(_eyeB, out, w)
     curYaw = baseA + wrap(curYaw - baseA) * w
@@ -411,7 +477,8 @@ function glide(out: THREE.Vector3): number {
 let cardSig = ''
 /** The card is rebuilt at most 4 times a second, or at once when the ride's state changes. */
 let cardTick = -1
-let cardOf = ''
+/** What the card last showed it for: phase, chosen stop, list, view, arrival and touch (compared one by one). */
+const cardOf = { phase: '' as Phase | '', chosen: -2, listOpen: false, view: '' as View | '', arrived: -2, touch: false }
 const stopSite = (poi: string) => {
   const j = STOPS.findIndex((s) => s.poi === poi)
   return siteOf(poi, j < 0 ? 0 : j)
@@ -421,10 +488,15 @@ function writeCard(t: number, touch: boolean) {
   const c = ctx
   if (!c) return
   const tick = Math.floor(t * 4)
-  const of = phase + chosen + (listOpen ? 'l' : '') + view + arrivedStop + (touch ? 't' : '')
-  if (tick === cardTick && of === cardOf) return
+  const o = cardOf
+  if (tick === cardTick && o.phase === phase && o.chosen === chosen && o.listOpen === listOpen && o.view === view && o.arrived === arrivedStop && o.touch === touch) return
   cardTick = tick
-  cardOf = of
+  o.phase = phase
+  o.chosen = chosen
+  o.listOpen = listOpen
+  o.view = view
+  o.arrived = arrivedStop
+  o.touch = touch
   const locked = spawnLocked()
   let status = ''
   let statusKey = ''
@@ -503,7 +575,7 @@ const mod: ActivityModule<TrainParams> = {
     boardFade = false
     cardSig = ''
     cardTick = -1
-    cardOf = ''
+    cardOf.phase = ''
     clearIntents()
     useCard.setState(EMPTY_CARD)
     enteredAt = performance.now()
@@ -556,6 +628,7 @@ const mod: ActivityModule<TrainParams> = {
         if (!boardFade && now - glideAt >= glideMs) phase = 'ride'
         break
       case 'ride': {
+        checkSeat(now)
         const at = standingAt(tau(k, t))
         if (chosen >= 0 && t >= chosenDep) {
           // the train left your stop while this tab slept: you're on its platform now (train.md §3.7)
@@ -596,10 +669,14 @@ const mod: ActivityModule<TrainParams> = {
       out.pitch = curPitch
       out.pose = 'stand'
     } else if (aboard() && !boardFade) {
-      seatPose({ train: k, seat: seatNow() }, t, _sp)
+      _ref.train = k
+      _ref.seat = seatNow()
+      seatPose(_ref, t, _sp)
       out.pos.set(_sp.pos.x, _sp.pos.y + 1.6, _sp.pos.z)
-      out.yaw = _sp.yaw + lookYaw
-      out.pitch = clamp(VIEW_PITCH + lookPitch, PITCH_MIN, PITCH_MAX)
+      // other clients pose riders from their own clock and ignore these: a yaw drifting round the ring, or the look,
+      // would only send packets (rules.ts rideYaw)
+      out.yaw = rideYaw(_sp.yaw)
+      out.pitch = 0
       out.pose = view === 'seat' ? 'sit' : 'stand'
       trainState(k, t, _ts)
       if (_ts.speed > 0) {
@@ -642,7 +719,7 @@ const mod: ActivityModule<TrainParams> = {
     }
     out.ph = phase === 'board' ? PH_BOARD : phase === 'ride' ? PH_RIDE : PH_ALIGHT
     out.s = seatCode(k, seatNow())
-    out.t0 = since
+    out.t0 = claimAt
   },
 
   requestExit() {
@@ -670,8 +747,9 @@ const mod: ActivityModule<TrainParams> = {
         exitDoor = phase === 'alight' ? glideDoor : doorIndex(seatNow())
         if (reason === 'button' || reason === 'escape' || reason === 'done') {
           toastStop = exitStop
-          // leaving a moving train: a short fade covers the move to the next platform (the driver holds until it's dark)
-          if (at < 0 && phase === 'ride') void c.transition(LEAVE_FADE)
+          // leaving a moving train: the move to the next platform happens behind the veil, which comes down at once
+          // (the driver holds the last view till it's opaque, and this ride's interior is already gone)
+          if (at < 0 && phase === 'ride') void c.transition(CUT_FADE)
         }
       }
       if (reason === 'teleport' || reason === 'signout' || reason === 'error' || reason === 'cinematic' || reason === 'phase') toastStop = -1

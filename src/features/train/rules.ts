@@ -275,6 +275,35 @@ export function doorIndex(seat: number): number {
   return (_seat.car - 2) * 2 + (_seat.x >= 0 ? 0 : 1)
 }
 
+/**
+ * The seat to take (train.md §3.6): the first one nobody shows in presence, from `start` (rail's `assignSeat` for me
+ * alone, my id's hash mod 24) upward through the window seats, then the aisle seats; `start` itself when all 48 are
+ * taken (seats are shared past 48 riders). Riders' broadcast seats decide, not ids: in local mode another tab knows me
+ * by an id I never see (build-central.md Verification 7).
+ */
+export function freeSeat(start: number, taken: (seat: number) => boolean): number {
+  for (let i = 0; i < 24; i++) if (!taken((start + i) % 24)) return (start + i) % 24
+  for (let i = 0; i < 24; i++) if (!taken(24 + ((start + i) % 24))) return 24 + ((start + i) % 24)
+  return start
+}
+
+/**
+ * Whether I give up my seat to another rider showing it in presence: the earlier claim keeps it (claims are when a
+ * rider sat down, presence `t0`, on the shared clock). An exact tie is settled by `coin`, a fresh 50:50 draw on each
+ * side each check, so it ends within a few checks.
+ */
+export function yieldSeat(mine: number, theirs: number, coin: () => boolean): boolean {
+  return theirs < mine || (theirs === mine && coin())
+}
+
+/**
+ * The heading a seated rider reports to presence: the coach's yaw in 30° steps. Other clients pose riders from their
+ * own rail clock and ignore it (presenceView.ts), so a yaw that drifts round the ring would only send packets
+ * (FEATURES 5.1: 0.5 a second); the step keeps the map's arrow roughly true.
+ */
+export const RIDE_YAW_STEP = Math.PI / 6
+export const rideYaw = (yaw: number) => Math.round(yaw / RIDE_YAW_STEP) * RIDE_YAW_STEP
+
 /** A seat's presence value, train * 100 + seat (build-central.md change 11), and back. */
 export const seatCode = (train: number, seat: number) => train * 100 + seat
 export function decodeSeat(s: number | undefined, out = { train: 0, seat: 0 }): { train: number; seat: number } | null {

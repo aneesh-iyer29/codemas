@@ -4,7 +4,9 @@
  * no lag at 12 m/s. The packet's `p` is ignored while `act.s` names a seat.
  *
  * `act`: `{ k: 'train', ph, s, t0 }`, where ph is 0 riding, 1 boarding, 2 alighting, 3 on the platform choosing or
- * waiting (they stand there, so the default walk view draws them), and `s` is train × 100 + seat (rules.ts seatCode).
+ * waiting (they stand there, so the default walk view draws them), `s` is train × 100 + seat (rules.ts seatCode), and
+ * `t0` is when they sat in that seat (`worldNow()` ms): riders take seats nobody shows, and in a clash the earlier
+ * claim keeps it (rules.ts freeSeat and yieldSeat).
  *
  * Registered from entry.ts `boot()`, so it lives in the main bundle: it imports only the rail timetable (main bundle
  * already) and the decoder.

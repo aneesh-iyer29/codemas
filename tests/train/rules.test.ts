@@ -19,6 +19,7 @@ import {
   doorIndex,
   dwellLeft,
   exitStopOf,
+  freeSeat,
   nextStopOf,
   offersSkipWait,
   pickRows,
@@ -26,6 +27,8 @@ import {
   rideRows,
   rideStatus,
   rideTime,
+  rideYaw,
+  RIDE_YAW_STEP,
   seatCode,
   skipTarget,
   standingAt,
@@ -33,6 +36,7 @@ import {
   stopWindow,
   tau,
   untilArrival,
+  yieldSeat,
 } from '../../src/features/train/rules.ts'
 
 const L = ringLength()
@@ -242,4 +246,46 @@ test('seat codes round trip, and junk is refused', () => {
   assert.equal(decodeSeat(NaN), null)
   assert.equal(decodeSeat(160), null) // seat 60 doesn't exist
   assert.equal(decodeSeat(900), null) // no train 9
+})
+
+test('a boarding rider takes the first seat nobody shows, from their own start, window seats first', () => {
+  const none = () => false
+  assert.equal(freeSeat(5, none), 5)
+  // two tabs of one local account share a start: the second sees the first's seat taken and sits next to it
+  const taken = new Set<number>([5])
+  assert.equal(freeSeat(5, (s) => taken.has(s)), 6)
+  // the window seats wrap round, then the aisle seats from the same start
+  const windows = new Set(Array.from({ length: 24 }, (_, i) => i))
+  assert.equal(freeSeat(22, (s) => windows.has(s) || s === 46), 47)
+  assert.equal(freeSeat(23, (s) => s < 24 || s === 47), 24)
+  // all 48 taken: share the start
+  assert.equal(freeSeat(9, () => true), 9)
+  // 48 riders boarding one after another, each seeing the ones before: 48 different seats
+  const seats = new Set<number>()
+  for (let i = 0; i < 48; i++) seats.add(freeSeat((i * 7) % 24, (s) => seats.has(s)))
+  assert.equal(seats.size, 48)
+  // the start is rail's assignSeat for me alone (hash mod 24), the same on every client
+  assert.equal(assignSeat(2, 'local-abc', []), assignSeat(0, 'local-abc', []))
+  assert.ok(assignSeat(2, 'local-abc', []) < 24)
+})
+
+test('a seat clash: the earlier claim keeps the seat, and only an exact tie is left to the coin', () => {
+  const never = () => false, always = () => true
+  assert.equal(yieldSeat(2000, 1000, never), true, 'they sat first: I move')
+  assert.equal(yieldSeat(1000, 2000, always), false, 'I sat first: I stay, whatever the coin says')
+  assert.equal(yieldSeat(1500, 1500, never), false)
+  assert.equal(yieldSeat(1500, 1500, always), true)
+})
+
+test("a rider's reported heading moves in 30 degree steps, a few times a minute rather than every second", () => {
+  // the coach turns about 0.04 rad/s round the ring (2.4 rad a minute): the presence sender's 0.01 rad aim rule would
+  // fire on every check, the stepped yaw changes about 5 times a minute (0.08 packets a second against FEATURES' 0.5)
+  let changes = 0, last = rideYaw(0.1)
+  for (let s = 0; s <= 60; s += 0.25) {
+    const y = rideYaw(0.1 + 0.04 * s)
+    if (y !== last) changes++
+    last = y
+  }
+  assert.ok(changes <= 5, `${changes} changes in a minute`)
+  for (const y of [-3, -1, 0, 0.4, 2.9]) assert.ok(Math.abs(rideYaw(y) - y) <= RIDE_YAW_STEP / 2 + 1e-12)
 })
