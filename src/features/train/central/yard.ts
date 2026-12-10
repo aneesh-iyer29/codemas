@@ -63,11 +63,15 @@ function platformBlock(m: Mesh3, s0: number, s1: number, strips: readonly Strip[
   }
 }
 
-function platformSolids(out: Solid[], s0: number, s1: number, d0: number | ((s: number) => number), d1: number, n: number, tag: string) {
+/**
+ * A platform's colliders: n chord boxes and a ramp at each end. Where the inner edge follows the concourse wall (`d0` a
+ * function), the chord boxes stand `clear` m further off it than the wall's nearest point to each chord, less 0.3.
+ */
+function platformSolids(out: Solid[], s0: number, s1: number, d0: number | ((s: number) => number), d1: number, n: number, tag: string, clear = 0) {
   const ds = (s1 - s0) / n
   for (let j = 0; j < n; j++) {
     const a = s0 + ds * j - 0.05, b = s0 + ds * (j + 1) + 0.05
-    const dIn = typeof d0 === 'number' ? d0 : Math.max(d0(a), d0(b)) - 0.3
+    const dIn = typeof d0 === 'number' ? d0 : Math.max(d0(a), d0(b)) - 0.3 + clear
     out.push(trackBox(a, b, dIn, d1, 0, FLOOR, tag))
   }
   for (const [edge, far] of [[s0, s0 - 4], [s1, s1 + 4]] as const) {
@@ -95,11 +99,12 @@ function platforms({ k, solids }: Part) {
     { outer: C.brick },
     segs,
   )
-  platformSolids(solids, a, b, back, D.p1[1], 6, 'p1')
-  // the chord boxes stop short of the straight back wall (by up to 1.3 m mid-chord, so none pokes out of the building):
-  // one strip along the wall covers the floor there
+  // the chord boxes stand clear of the straight back wall, their inner top edges at u 261.9 or more, and one strip 2.6 m
+  // wide along the wall covers the floor there: a player walking along the wall (the capsule reaches u 261.81) meets
+  // no edge level with the floor to wedge on between it and the wall
+  platformSolids(solids, a, b, back, D.p1[1], 6, 'p1', 1.25)
   const [vLo, vHi] = concourseEnds()
-  solids.push(stationBox(B.concourse.u0 - 0.05, B.concourse.u0 + 1.6, 0, FLOOR, vLo, vHi, 'concourse-strip'))
+  solids.push(stationBox(B.concourse.u0 - 0.05, B.concourse.u0 + 2.6, 0, FLOOR, vLo, vHi, 'concourse-strip'))
   const island = (d0: number, d1: number) => [
     { d0, d1: d0 + 0.6, color: () => C.coping },
     { d0: d0 + 0.6, d1: d0 + 0.7, color: () => C.line },
@@ -156,13 +161,13 @@ function shed({ k, clocks }: Part) {
     for (const i of purl) bar(k.bare, T(r0.ext[i][0], r0.ext[i][1], r0.s), T(r1.ext[i][0], r1.ext[i][1], r1.s), 0.14, C.green)
     for (let i = 0; i < RIB_N; i++) k.glass.face([E0[i], E0[i + 1], E1[i + 1], E1[i]], '#ffffff', T(0, 0, (r0.s + r1.s) / 2))
     // snow on the gentler panes near the crown, a little more on some bays than others, and its underside, seen
-    // through the glass from the platforms
+    // through the glass from the platforms (from its own mesh, casting no shadow on the snow 1 cm above it)
     const lo = 6 + ((b * 5) % 3), hi = 13 - ((b * 7) % 3)
     for (let i = lo; i < hi; i++) {
       const lift = (p: Pt, h: number): Pt => [p[0], p[1] + h, p[2]]
       const pane = (h: number) => [lift(E0[i], h), lift(E0[i + 1], h), lift(E1[i + 1], h), lift(E1[i], h)]
       k.snow.face(pane(0.05), C.glassSnow, [E0[i][0], E0[i][1] - 5, E0[i][2]])
-      k.bare.face(pane(0.04), C.glassSnow, [E0[i][0], E0[i][1] + 5, E0[i][2]], 0.8)
+      k.under.face(pane(0.04), C.glassSnow, [E0[i][0], E0[i][1] + 5, E0[i][2]], 0.8)
     }
   }
   // the eaves beam along P2's columns and the wall plate along the hall
@@ -245,6 +250,12 @@ function gallery({ k, solids }: Part) {
     stair(k.bare, su0, su1, s * mezz.v, deck, s * mezz.stairTo, FLOOR, FLOOR, 28)
     const mid = (su0 + su1) / 2
     solids.push(ramp(U(mid, FLOOR, s * mezz.stairTo), U(mid, deck, s * mezz.v), su1 - su0, 0.5, 'mezzanine-stair'))
+    // the masonry under it, solid from the floor to 2.5 m up as far as the flight is 2.6 m over the floor. A jump (1.56 m
+    // and the controller's 0.75 m step) can't reach its top, and past its end the ramp's own slab (0.58 m deep) leaves
+    // less headroom than a player needs (a head grazes 0.11 m under its side at most), so nobody stands inside the steps
+    const baseTop = FLOOR + 2.5
+    const vb = mezz.stairTo - (baseTop + 0.1 - FLOOR) * ((mezz.stairTo - mezz.v) / (deck - FLOOR))
+    solids.push(stationBox(su0, su1, FLOOR, baseTop, s > 0 ? mezz.v : -vb, s > 0 ? vb : -mezz.v, 'mezzanine-stair-base'))
     balustrade(k.bare, U(su1 + 0.08, deck, s * mezz.v), U(su1 + 0.08, FLOOR + 0.18, s * mezz.stairTo))
     solids.push(ramp(U(su1 + 0.08, FLOOR + 1.1, s * mezz.stairTo), U(su1 + 0.08, deck + 1.1, s * mezz.v), 0.15, 1.1, 'mezzanine-stair-rail'))
   }

@@ -14,8 +14,11 @@ import { buildYard } from './yard'
 
 /** `sleigh` is the old station's horse and sleigh as one unit: the horse at the origin facing +Z, the sleigh behind. */
 export type PropKind = 'tree' | 'sleigh' | 'lamp' | 'bench' | 'snowman' | 'cart-mail' | 'cart-cases' | 'newsstand' | 'phone'
-/** A prop at world (x, y, z), turned by yaw (three.js rotation.y; a prop's front is its local +Z) and scaled. */
-export type Placement = { kind: PropKind; pos: Pt; yaw: number; scale?: number }
+/**
+ * A prop at world (x, y, z), turned by yaw (three.js rotation.y; a prop's front is its local +Z) and scaled. Props with
+ * the same `group` share one collider round them all (they must be turned alike).
+ */
+export type Placement = { kind: PropKind; pos: Pt; yaw: number; scale?: number; group?: string }
 
 /**
  * Words on the building, each an 8:1 cell of one text atlas: its text and colour, and its quad's world corners from
@@ -28,11 +31,13 @@ export type Central = {
   bare: THREE.BufferGeometry | null
   glow: THREE.BufferGeometry | null
   glass: THREE.BufferGeometry | null
+  /** the bare look, casting no shadow */
+  under: THREE.BufferGeometry | null
   solids: Solid[]
   clocks: Clock[]
   props: Placement[]
   signs: Sign[]
-  /** triangles in the four meshes */
+  /** triangles in the five meshes */
   tris: number
 }
 
@@ -71,8 +76,9 @@ function placements(): Placement[] {
     const p = onTrack(mid2 - 1.2, v), q = onTrack(D.p2[0], v)
     out.push({ kind: 'bench', pos: p, yaw: toward(p, q) })
   }
-  // along the concourse's back wall, past the foot of the mezzanine stairs (|v| 12–20.4)
-  for (const v of [-28, -23, 23, 28]) {
+  // along the concourse's back wall, past the foot of the mezzanine stairs (|v| 12–20.4): the nearer pair's ends stand
+  // 1.3 m clear of the last step, so nobody coming down meets a bench end
+  for (const v of [-28, -24, 24, 28]) {
     const p = onTrack(-15.2, v), q = onTrack(0, v)
     out.push({ kind: 'bench', pos: p, yaw: toward(p, q) })
   }
@@ -80,7 +86,9 @@ function placements(): Placement[] {
   out.push({ kind: 'cart-mail', pos: onTrack(-10, -26), yaw: face(VDIR[0], VDIR[1]) }, { kind: 'cart-cases', pos: onTrack(-10, 26), yaw: face(-VDIR[0], -VDIR[1]) })
   // the waiting room: the newsstand and two phone boxes at the clockwise end
   out.push({ kind: 'newsstand', pos: U(255.5, 0.95, 24.6), yaw: face(-VDIR[0], -VDIR[1]) })
-  for (const u of [242.6, 244.4]) out.push({ kind: 'phone', pos: U(u, 0.95, 26.2), yaw: face(-VDIR[0], -VDIR[1]) })
+  // the phone boxes share a collider: the 0.8 m slot between them runs only to the 0.5 m gap behind them, against the
+  // end wall, so it closes nothing anyone could stand in, and it keeps Central inside its 110
+  for (const u of [242.6, 244.4]) out.push({ kind: 'phone', pos: U(u, 0.95, 26.2), yaw: face(-VDIR[0], -VDIR[1]), group: 'phones' })
   return out
 }
 
@@ -105,7 +113,7 @@ let built: Central | null = null
 /** Central's geometry, colliders, clocks and prop places (built on the first call). */
 export function buildCentral(): Central {
   if (built) return built
-  const k: Buckets = { snow: new Mesh3(), bare: new Mesh3(), glow: new Mesh3(), glass: new Mesh3() }
+  const k: Buckets = { snow: new Mesh3(), bare: new Mesh3(), glow: new Mesh3(), glass: new Mesh3(), under: new Mesh3() }
   const part: Part = { k, solids: [], clocks: [] }
   buildBuilding(part)
   buildYard(part)
@@ -114,11 +122,12 @@ export function buildCentral(): Central {
     bare: k.bare.geometry(),
     glow: k.glow.geometry(),
     glass: k.glass.geometry(),
+    under: k.under.geometry(),
     solids: part.solids,
     clocks: part.clocks,
     props: placements(),
     signs: signs(),
-    tris: k.snow.tris + k.bare.tris + k.glow.tris + k.glass.tris,
+    tris: k.snow.tris + k.bare.tris + k.glow.tris + k.glass.tris + k.under.tris,
   }
   return built
 }

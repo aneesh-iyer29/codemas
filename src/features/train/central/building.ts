@@ -10,8 +10,11 @@ import { B, BOARD, concourseEnds, FLOOR, station, type Frame, type Pt } from './
 import { at, bar, box, Mesh3, round, strip } from './kit'
 import { cylinder, ramp, stationBox, type Solid } from './solids'
 
-/** The meshes Central draws: lit with snow on top, lit without (inside, under roofs), glowing, and glass. */
-export type Buckets = { snow: Mesh3; bare: Mesh3; glow: Mesh3; glass: Mesh3 }
+/**
+ * The meshes Central draws: lit with snow on top, lit without (inside, under roofs), glowing, glass, and `under`, which
+ * has the bare look but casts no shadow (the underside of the snow on the shed's glass).
+ */
+export type Buckets = { snow: Mesh3; bare: Mesh3; glow: Mesh3; glass: Mesh3; under: Mesh3 }
 /** A clock face for the hands: centre, the face's outward yaw (three.js rotation.y of local +Z) and radius. */
 export type Clock = { pos: Pt; yaw: number; r: number }
 export type Part = { k: Buckets; solids: Solid[]; clocks: Clock[] }
@@ -286,7 +289,10 @@ function archRing(m: Mesh3, uFace: number, uBack: number, cy: number, r: number,
 function archGlass(k: Buckets, u: number, cy: number, r: number, sill: number) {
   const n = 28
   const pts: Pt[] = [S(u, sill, r), ...Array.from({ length: n + 1 }, (_, i) => S(u, cy + Math.sin((Math.PI * i) / n) * r, Math.cos((Math.PI * i) / n) * r)), S(u, sill, -r)]
-  if (sill >= cy - 1e-6) pts.splice(0, 1), pts.pop()
+  if (sill >= cy - 1e-6) {
+    pts.shift()
+    pts.pop()
+  }
   k.glass.face(pts, '#ffffff', S(u + 1, cy, 0))
   for (const s of [-1, 1]) {
     const v = (s * r) / 3
@@ -310,8 +316,10 @@ function hall({ k, solids }: Part) {
   wall(k.bare, station, H.u1 - H.wall, H.u1, FLOOR, H.spring, -vi, vi, [{ b0: -2.6, b1: 2.6, y0: FLOOR, y1: lintel }, door(-10.4, 3.2, 4.6), door(10.4, 3.2, 4.6), { b0: -tw.r, b1: tw.r, y0: tw.sill, y1: H.spring }], COL.stone, '-b +b')
   // its colliders: the stretches between the doors, the end ones running on past the hall to the platforms' ends (the
   // concourse's back walls, yard.ts, drawn there with no colliders of their own), and one box over all three doors from
-  // the middle one's lintel up, so nobody walks off the mezzanine through the wall above them (the side doors' arches
-  // rise to 6.2, but a jumping head reaches only 4.3)
+  // the middle one's lintel up, so nobody walks off the mezzanine through the wall above them. The side doors' arches
+  // rise to 6.2, so the box caps them a metre low: a jump from the floor (head 4.3) stays under it, but a running jump
+  // off a hall bench (its collider is 1.25 m tall) meets it at head 5.2. Opening them to their crowns takes a box over
+  // the middle door and one over all three from 6.2: one collider more than Central's 110 has room for.
   const [vLo, vHi] = concourseEnds()
   solids.push(...wallSolids(H.u1 - H.wall, H.u1, vLo, vHi, [[-2.6, 2.6], [-12, -8.8], [8.8, 12]], 'concourse-wall'))
   solids.push(stationBox(H.u1 - H.wall, H.u1, lintel, H.spring, -12, 12, 'concourse-wall'))

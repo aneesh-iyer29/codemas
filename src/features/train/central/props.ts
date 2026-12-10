@@ -3,7 +3,7 @@
  * kind's look is a scatter `Prop` that the station sector hands over (the station's lamp, bench and snowman, and the old
  * station's tree, horse and sleigh, carts, stall and phone box), placed by its Placement with its smooth normals kept.
  * Under the waiting room's vault or the shed's glass a prop joins the bare mesh, out on the forecourt the snowy one; its
- * glow joins Central's glow mesh, and every kind but the lamps gets a collider.
+ * glow joins Central's glow mesh, and every kind but the lamps gets a collider (props in a group share one).
  */
 import * as THREE from 'three'
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js'
@@ -57,6 +57,37 @@ function collider(how: 'box' | 'cyl' | 'tree', geo: THREE.BufferGeometry, p: Pla
   }
 }
 
+/** One box round boxes turned alike: a group's colliders. */
+function unite(list: readonly Solid[]): Solid {
+  const first = list[0]
+  if (first.kind !== 'box') throw new Error('central props: a group collides as boxes')
+  const yaw = first.rot[1], c = Math.cos(yaw), s = Math.sin(yaw)
+  const lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity]
+  for (const b of list) {
+    if (b.kind !== 'box' || b.rot[0] !== 0 || b.rot[2] !== 0 || Math.abs(b.rot[1] - yaw) > 1e-9) throw new Error('central props: a group collides as boxes turned alike')
+    // the box's centre in the group's frame (the yaw undone)
+    const l = [c * b.pos[0] - s * b.pos[2], b.pos[1], s * b.pos[0] + c * b.pos[2]]
+    for (let i = 0; i < 3; i++) {
+      lo[i] = Math.min(lo[i], l[i] - b.half[i])
+      hi[i] = Math.max(hi[i], l[i] + b.half[i])
+    }
+  }
+  const m = [(lo[0] + hi[0]) / 2, (lo[1] + hi[1]) / 2, (lo[2] + hi[2]) / 2]
+  return { kind: 'box', pos: [c * m[0] + s * m[2], m[1], -s * m[0] + c * m[2]], half: [(hi[0] - lo[0]) / 2, (hi[1] - lo[1]) / 2, (hi[2] - lo[2]) / 2], rot: [0, yaw, 0, 'XYZ'], tag: first.tag }
+}
+
+/** How many colliders `list` makes when every kind has a look: one for each prop that collides, or for its group. */
+export function colliderCount(list: readonly Placement[]): number {
+  const groups = new Set<string>()
+  let n = 0
+  for (const p of list) {
+    if (!COLLIDE[p.kind] || (p.group && groups.has(p.group))) continue
+    if (p.group) groups.add(p.group)
+    n++
+  }
+  return n
+}
+
 const merge = (l: THREE.BufferGeometry[]) => {
   if (!l.length) return null
   const g = mergeGeometries(l, false)
@@ -69,6 +100,7 @@ const merge = (l: THREE.BufferGeometry[]) => {
 export function buildProps(list: readonly Placement[], sources: PropSources) {
   const snow: THREE.BufferGeometry[] = [], bare: THREE.BufferGeometry[] = [], glow: THREE.BufferGeometry[] = []
   const solids: Solid[] = []
+  const groups = new Map<string, Solid[]>()
   const m = new THREE.Matrix4(), q = new THREE.Quaternion(), e = new THREE.Euler(), v = new THREE.Vector3(), sc = new THREE.Vector3()
   for (const p of list) {
     const prop = sources[p.kind]
@@ -78,8 +110,12 @@ export function buildProps(list: readonly Placement[], sources: PropSources) {
     if (prop.solid) (underRoof(p.pos[0], p.pos[2]) ? bare : snow).push(prop.solid.clone().applyMatrix4(m))
     if (prop.glow) glow.push(prop.glow.clone().applyMatrix4(m))
     const how = COLLIDE[p.kind]
-    if (how && prop.solid) solids.push(collider(how, prop.solid, p, s))
+    if (!how || !prop.solid) continue
+    const sd = collider(how, prop.solid, p, s)
+    if (p.group) groups.set(p.group, [...(groups.get(p.group) ?? []), sd])
+    else solids.push(sd)
   }
+  for (const g of groups.values()) solids.push(unite(g))
   return { snow: merge(snow), bare: merge(bare), glow: merge(glow), solids }
 }
 

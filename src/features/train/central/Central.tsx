@@ -1,19 +1,21 @@
 /**
  * Codemas Central as the station sector draws it. It is permanent world, not behind a feature flag (with
- * `?feat=-rail` the station stands quiet but whole). The four merged meshes use the sector's shared prop materials,
- * with the props merged in (props.ts: the sector hands over their looks). The glass is one transparent mesh. The clock
- * hands are one instanced mesh, set on mount and on every minute, so no frame hook. The inscriptions are cells of one
- * text atlas, drawn once. And the colliders.
+ * `?feat=-rail` the station stands quiet but whole). The merged meshes use the sector's shared prop materials, with
+ * the props merged in (props.ts: the sector hands over their looks); the snow's underside on the shed's glass has the
+ * bare look in a mesh of its own that casts no shadow, or it would shade the snow 1 cm above it. The glass is one
+ * transparent mesh. The clock hands are one instanced mesh, set on mount and on every minute, so no frame hook. The
+ * inscriptions are cells of one text atlas, drawn once. And the colliders.
  *
- * Six draws (snow, bare, glow, glass, hands, inscriptions), plus the colliders' body (no draw).
+ * Seven draws (snow, bare, glow, glass, the snow's underside, hands, inscriptions), plus the colliders' body (no draw).
  */
-import { useLayoutEffect, useMemo, useRef } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef } from 'react'
 import * as THREE from 'three'
 import { type ColliderDef, FixedColliders, glowMaterial, propMaterial, propMaterialBare } from '../../../world/sectors/scatter'
 import { TextAtlas } from '../../../lib/textAtlas'
 import { buildCentral } from './index'
 import { buildProps, join, type PropSources } from './props'
 import type { Solid } from './solids'
+import { markCentral } from './standing'
 
 let glassMat: THREE.Material | null = null
 let handMat: THREE.Material | null = null
@@ -125,11 +127,14 @@ export function Central({ looks = NO_LOOKS }: { looks?: PropSources }) {
   const c = buildCentral()
   const d = dress(looks)
   const { glassMat } = mats()
+  // standing: the train feature's World hangs the departure board on the panel
+  useEffect(() => markCentral(), [])
   return (
     <group name="central">
       {d.snow && <mesh name="central" geometry={d.snow} material={propMaterial()} castShadow receiveShadow />}
       {d.bare && <mesh name="central-bare" geometry={d.bare} material={propMaterialBare()} castShadow receiveShadow />}
       {d.glow && <mesh name="central~glow" geometry={d.glow} material={glowMaterial()} />}
+      {c.under && <mesh name="central-under" geometry={c.under} material={propMaterialBare()} receiveShadow />}
       {c.glass && <mesh name="central-glass" geometry={c.glass} material={glassMat} renderOrder={2} />}
       <Hands />
       <Signs />

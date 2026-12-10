@@ -1,5 +1,6 @@
 // Codemas Central's geometry and colliders (src/features/train/central): budgets, the trains' envelope, the stand
-// spots, the treetop sightline (train.md §4.7), the old station POI's hiding spots and the spawn plaza.
+// spots, the treetop sightline (train.md §4.7), the old station POI's hiding spots and the spawn plaza, and walkers with
+// the game's controller along the concourse's back wall and round the mezzanine stairs.
 import '../../src/world/shape.ts'
 import test from 'node:test'
 import assert from 'node:assert/strict'
@@ -9,7 +10,7 @@ import { inside, topAt, type Solid } from '../../src/features/train/central/soli
 import { centralDist, trackCoords, trackPoint } from '../../src/world/rail/route.ts'
 import { STOPS } from '../../src/world/rail/timetable.ts'
 import { insideSpawnPlaza } from '../../src/lib/spawnLock.ts'
-import { CAPSULE_R } from '../../src/activity/standSpot.ts'
+import { CAPSULE_HALF, CAPSULE_R, CENTER_UP } from '../../src/activity/standSpot.ts'
 
 const C = buildCentral()
 const TRACKS = [0, 11.5, 21.2]
@@ -19,7 +20,7 @@ const HALF = 1.45, Y0 = 0.45, Y1 = 4.8
 function positions(g: { attributes: { position: { array: ArrayLike<number> } } } | null): ArrayLike<number> {
   return g ? g.attributes.position.array : []
 }
-const meshes = { snow: positions(C.snow), bare: positions(C.bare), glow: positions(C.glow), glass: positions(C.glass) }
+const meshes = { snow: positions(C.snow), bare: positions(C.bare), glow: positions(C.glow), glass: positions(C.glass), under: positions(C.under) }
 
 test('Central fits its budgets: triangles, colliders, no stray numbers', () => {
   assert.ok(C.tris > 10000, `only ${C.tris} triangles: something didn't build`)
@@ -31,7 +32,7 @@ test('Central fits its budgets: triangles, colliders, no stray numbers', () => {
     for (const n of nums) assert.ok(Number.isFinite(n), `collider ${sd.tag} has a non-finite number`)
     if (sd.kind === 'box') for (const h of sd.half) assert.ok(h > 0, `collider ${sd.tag} has a flat side`)
   }
-  console.log(`central: ${C.tris} triangles (snow ${meshes.snow.length / 9}, bare ${meshes.bare.length / 9}, glow ${meshes.glow.length / 9}, glass ${meshes.glass.length / 9}), ${C.solids.length} colliders, ${C.clocks.length} clock faces, ${C.props.length} props`)
+  console.log(`central: ${C.tris} triangles (snow ${meshes.snow.length / 9}, bare ${meshes.bare.length / 9}, glow ${meshes.glow.length / 9}, glass ${meshes.glass.length / 9}, under ${meshes.under.length / 9}), ${C.solids.length} colliders, ${C.clocks.length} clock faces, ${C.props.length} props`)
 })
 
 test('nothing of Central stands where a train passes on tracks 1, 2 or 3', () => {
@@ -108,7 +109,7 @@ test("the floor strip along the concourse's back wall stays on the concourse: no
   const tc = { s: 0, d: 0 }, p: Pt = [0, 0, 0]
   let n = 0
   for (let v = vLo - 1; v <= vHi + 1; v += 0.05) {
-    for (let u = B.concourse.u0; u <= B.concourse.u0 + 2; u += 0.05) {
+    for (let u = B.concourse.u0; u <= B.concourse.u0 + 2.7; u += 0.05) {
       station(u, 0, v, p)
       if (topAt(strip[0], p[0], p[2]) === -Infinity) continue
       n++
@@ -300,11 +301,11 @@ test('each sign sits just proud of a surface, facing its readers, with nothing i
 })
 
 test('the props stand on their floors, in the open, and merge in by roof with colliders inside the budget', async () => {
-  const { buildProps, COLLIDE, join, underRoof } = await import('../../src/features/train/central/props.ts')
+  const { buildProps, colliderCount, join, underRoof } = await import('../../src/features/train/central/props.ts')
   const { BENCH, LAMP_POST } = await import('../../src/world/sectors/station/props.ts')
   const { SNOWMAN } = await import('../../src/world/sectors/station/more.ts')
-  // the budget counts every prop that collides, whatever looks the sector hands over
-  const wanted = C.props.filter((p) => COLLIDE[p.kind]).length
+  // the budget counts every prop that collides (a group once), whatever looks the sector hands over
+  const wanted = colliderCount(C.props)
   assert.ok(C.solids.length + wanted <= 110, `${C.solids.length} + ${wanted} prop colliders > 110`)
   for (const p of C.props) {
     const [x, y, z] = p.pos
@@ -320,7 +321,7 @@ test('the props stand on their floors, in the open, and merge in by roof with co
   const looks = { bench: BENCH, lamp: LAMP_POST, snowman: SNOWMAN }
   const r = buildProps(C.props, looks)
   const used = C.props.filter((p) => p.kind in looks)
-  assert.equal(r.solids.length, used.filter((p) => COLLIDE[p.kind]).length)
+  assert.equal(r.solids.length, colliderCount(used))
   for (const sd of r.solids) {
     const near = Math.min(...used.map((p) => Math.hypot(p.pos[0] - sd.pos[0], p.pos[2] - sd.pos[2])))
     assert.ok(near < 1, `the ${sd.tag} collider is ${near.toFixed(2)} m from its prop`)
@@ -340,4 +341,184 @@ test('the props stand on their floors, in the open, and merge in by roof with co
   assert.equal(tris(join(C.bare, r.bare)), tris(C.bare) + bare)
   assert.equal(tris(join(C.snow, r.snow)), tris(C.snow) + snow)
   assert.equal(tris(join(C.glow, r.glow)), tris(C.glow) + glow)
+})
+
+test('the two phone boxes share one collider that covers both and stops short of the end wall', async () => {
+  const THREE = await import('three')
+  const { buildProps, colliderCount } = await import('../../src/features/train/central/props.ts')
+  const phones = C.props.filter((p) => p.kind === 'phone')
+  assert.equal(phones.length, 2)
+  assert.equal(colliderCount(phones), 1)
+  // a stand-in for the old station's kiosk: its 1.0 x 2.78 x 1.0 bounds, standing on its origin
+  const look = { solid: new THREE.BoxGeometry(1, 2.78, 1).translate(0, 1.39, 0), glow: null }
+  const r = buildProps(phones, { phone: look })
+  assert.equal(r.solids.length, 1)
+  const box = r.solids[0]
+  for (const p of phones) {
+    for (const [dx, dz] of [[0, 0], [0.45, 0.45], [-0.45, 0.45], [0.45, -0.45], [-0.45, -0.45]]) {
+      for (const h of [0.1, 1.4, 2.7]) {
+        const q = new THREE.Vector3(dx, h, dz).applyAxisAngle(new THREE.Vector3(0, 1, 0), p.yaw)
+        assert.ok(inside(box, [p.pos[0] + q.x, p.pos[1] + q.y, p.pos[2] + q.z]), `a corner of the phone box at ${p.pos.map((n) => n.toFixed(1))} pokes out of the shared collider`)
+      }
+    }
+  }
+  // the box is no bigger than the two kiosks and the slot between them, and clear of the end wall's inner face
+  assert.ok(box.kind === 'box' && Math.abs(box.half[0] - 1.4) < 0.02 && Math.abs(box.half[2] - 0.5) < 0.02, `half extents ${box.kind === 'box' ? box.half.map((n) => n.toFixed(2)) : ''}`)
+  for (let u = 240; u <= 247; u += 0.1) for (let v = B.hall.v - B.hall.wall; v <= B.hall.v; v += 0.1) assert.ok(!inside(box, station(u, 2, v, [0, 0, 0])), `the phones' collider reaches the end wall at u ${u.toFixed(1)}`)
+})
+
+// ---- walkers ---------------------------------------------------------------------------------------------------------
+
+type Walk = { u: number; v: number; feet: number; moved: number; grounded: boolean }
+type Walker = { step: (du: number, dv: number, speed: number, dt: number, jump?: boolean) => Walk; dispose: () => void }
+let walkWorld: Promise<(u: number, v: number, feet: number) => Walker> | null = null
+
+/**
+ * Central's colliders and the colliding props that the station's looks make (benches, snowmen) in a bare Rapier world
+ * over flat ground, and walkers with the game's controller and step (src/world/Player.tsx: capsule, offset 0.05, step
+ * 0.7 / 0.25, snap 0.6, climb 52°, slide 60°, gravity 26, jump 9, frames clamped to 1/15 s, grounded falls reset to
+ * -1, a bumped head stops the rise). The direction (du, dv) is in the station frame.
+ */
+function walkers() {
+  walkWorld ??= (async () => {
+    const THREE = await import('three')
+    const R = (await import('@dimforge/rapier3d-compat')).default
+    await R.init()
+    const { buildProps } = await import('../../src/features/train/central/props.ts')
+    const { BENCH, LAMP_POST } = await import('../../src/world/sectors/station/props.ts')
+    const { SNOWMAN } = await import('../../src/world/sectors/station/more.ts')
+    const world = new R.World({ x: 0, y: -9.81, z: 0 })
+    const fixed = world.createRigidBody(R.RigidBodyDesc.fixed())
+    const q = new THREE.Quaternion(), e = new THREE.Euler()
+    for (const s of [...C.solids, ...buildProps(C.props, { bench: BENCH, lamp: LAMP_POST, snowman: SNOWMAN }).solids]) {
+      let d
+      if (s.kind === 'box') {
+        q.setFromEuler(e.set(s.rot[0], s.rot[1], s.rot[2], s.rot[3]))
+        d = R.ColliderDesc.cuboid(s.half[0], s.half[1], s.half[2]).setRotation({ x: q.x, y: q.y, z: q.z, w: q.w })
+      } else d = R.ColliderDesc.cylinder(s.hh, s.r)
+      world.createCollider(d.setTranslation(s.pos[0], s.pos[1], s.pos[2]), fixed)
+    }
+    world.createCollider(R.ColliderDesc.cuboid(3000, 0.5, 3000).setTranslation(0, -0.5, 0), fixed)
+    world.step()
+    return (u: number, v: number, feet: number): Walker => {
+      const p = station(u, feet + CENTER_UP, v, [0, 0, 0])
+      const body = world.createRigidBody(R.RigidBodyDesc.kinematicPositionBased().setTranslation(p[0], p[1], p[2]))
+      const col = world.createCollider(R.ColliderDesc.capsule(CAPSULE_HALF, CAPSULE_R), body)
+      const ctl = world.createCharacterController(0.05)
+      ctl.enableAutostep(0.7, 0.25, true)
+      ctl.enableSnapToGround(0.6)
+      ctl.setMaxSlopeClimbAngle((52 * Math.PI) / 180)
+      ctl.setMinSlopeSlideAngle((60 * Math.PI) / 180)
+      ctl.setApplyImpulsesToDynamicBodies(false)
+      world.step()
+      let vy = 0
+      const step = (du: number, dv: number, speed: number, dt: number, jump = false): Walk => {
+        dt = Math.min(dt, 1 / 15)
+        const a = station(du, 0, dv, [0, 0, 0]), len = Math.hypot(a[0], a[2])
+        const vx = len > 1e-9 ? (a[0] / len) * speed : 0, vz = len > 1e-9 ? (a[2] / len) * speed : 0
+        const grounded = ctl.computedGrounded()
+        if (grounded && vy < 0) vy = -1
+        if (grounded && jump) vy = 9
+        const vy0 = vy
+        vy -= 26 * dt
+        const t = body.translation()
+        const want = { x: vx * dt, y: ((vy0 + vy) / 2) * dt, z: vz * dt }
+        ctl.computeColliderMovement(col, want)
+        const m = ctl.computedMovement()
+        body.setNextKinematicTranslation({ x: t.x + m.x, y: t.y + m.y, z: t.z + m.z })
+        if (m.y > want.y + 1e-4 && vy > 0) vy = Math.min(vy, m.y / dt)
+        world.step()
+        const n = body.translation(), uv = toUV(n.x, n.z)
+        return { u: uv.u, v: uv.v, feet: n.y - CENTER_UP, moved: Math.hypot(m.x, m.z), grounded: ctl.computedGrounded() }
+      }
+      const dispose = () => {
+        world.removeCharacterController(ctl)
+        world.removeRigidBody(body)
+      }
+      return { step, dispose }
+    }
+  })()
+  return walkWorld
+}
+
+test("walking +v along the concourse's back wall, pushed into it, nobody stops dead before the platform's end", async () => {
+  // the review's case: the p1 chord boxes' inner top edges lay level with the strip within the capsule's reach of the
+  // wall, and a player pushing into the wall wedged between an edge and the wall (walking −v never stalls, so +v)
+  const walk = await walkers()
+  const stops: string[] = []
+  for (const u0 of [261.43, 261.5]) {
+    for (const ang of [0, 1, 2, 3, 4, 5, 7, 10]) {
+      const w = walk(u0, 21.2, FLOOR + 0.02)
+      try {
+        for (let i = 0; i < 6; i++) w.step(0, 0, 0, 1 / 60)
+        const k = Math.tan((ang * Math.PI) / 180)
+        let still = 0, r: Walk | null = null
+        for (let i = 0; i < 120 && (!r || r.v < 31.6); i++) {
+          r = w.step(-k, 1, 9, 1 / 60)
+          still = r.moved < 0.2 * 9 * (1 / 60) ? still + 1 : 0
+          if (still > 24) {
+            stops.push(`from u ${u0} pushing ${ang}°: stopped at u ${r.u.toFixed(2)}, v ${r.v.toFixed(2)}`)
+            break
+          }
+        }
+        if (r && r.v < 31.6 && still <= 24) stops.push(`from u ${u0} pushing ${ang}°: only reached v ${r.v.toFixed(2)} in 2 s`)
+      } finally {
+        w.dispose()
+      }
+    }
+  }
+  assert.deepEqual(stops, [])
+})
+
+test('nobody gets under a mezzanine stair: not from its open side, along the wall into its top, or by a jump', async () => {
+  const walk = await walkers()
+  const run = (u: number, v: number, feet: number, frames: number, input: (i: number) => [number, number, number, boolean?]) => {
+    const w = walk(u, v, feet)
+    try {
+      for (let i = 0; i < 6; i++) w.step(0, 0, 0, 1 / 60)
+      let r: Walk = w.step(0, 0, 0, 1 / 60), lowest = Infinity
+      const seen: Walk[] = []
+      for (let i = 0; i < frames; i++) {
+        const [du, dv, speed, jump] = input(i)
+        r = w.step(du, dv, speed, 1 / 60, jump)
+        seen.push(r)
+        lowest = Math.min(lowest, r.u)
+      }
+      return { r, lowest, seen }
+    } finally {
+      w.dispose()
+    }
+  }
+  const { deck, mezz } = G
+  const su1 = mezz.u0 + 2.2
+  const surface = (v: number) => FLOOR + Math.max(0, Math.min(1, (mezz.stairTo - Math.abs(v)) / (mezz.stairTo - mezz.v))) * (deck - FLOOR)
+  for (const s of [-1, 1]) {
+    // from the concourse at the floor, straight at the flight's open side: stopped at its face (the capsule's top may
+    // graze 0.15 m under the slab past the masonry's end, where the slab is too low to stand under)
+    for (const av of [12.3, 13, 14, 15, 16, 16.5, 17, 18, 19]) {
+      const { lowest } = run(264.6, s * av, FLOOR + 0.02, 90, () => [-1, 0, 9])
+      assert.ok(lowest > su1 + CAPSULE_R - 0.15, `at v ${s * av} a walker got to u ${lowest.toFixed(2)}, under the flight (its side at u ${su1})`)
+    }
+    // along the wall, under the mezzanine, into the flight's top end: stopped at its end face
+    for (const u of [261.45, 262.2, 263.0]) {
+      const { r } = run(u, s * 9.5, FLOOR + 0.02, 90, () => [0, s, 9])
+      assert.ok(Math.abs(r.v) < mezz.v - CAPSULE_R + 0.02, `along the wall at u ${u} a walker got to v ${r.v.toFixed(2)}, past the flight's top end`)
+    }
+    // jumps at the flight from its open side and from under the mezzanine, walking and running: nobody lands on
+    // anything under the flight's walking surface
+    for (const speed of [9, 26]) {
+      for (const [u, v, du, dv] of [[263.8, 12.2, -1, 0], [264.2, 12.6, -1, 0], [264.2, 13.5, -1, 0], [261.45, 10.5, 0, 1], [262.2, 10.5, 0, 1], [263.0, 10.5, 0, 1]] as const) {
+        const { seen } = run(u, s * v, FLOOR + 0.02, 90, (i) => [du, s * dv, speed, i < 3])
+        const under = seen.find((r) => r.grounded && r.u < su1 && Math.abs(r.v) > mezz.v && Math.abs(r.v) < mezz.stairTo && r.feet > FLOOR + 0.3 && r.feet < surface(r.v) - 0.4)
+        assert.ok(!under, `a jump from u ${u}, v ${s * v} at ${speed} m/s lands under the flight at u ${under?.u.toFixed(2)}, v ${under?.v.toFixed(2)}, feet ${under?.feet.toFixed(2)}`)
+      }
+    }
+    // and the flight still walks both ways between the floor and the deck, with no bench end in the way at its foot
+    for (const u of [261.7, 262.2, 262.7]) {
+      const down = run(u, s * 11, deck + 0.02, 150, () => [0, s, 9]).seen.find((r) => Math.abs(r.v) > mezz.stairTo + 0.8)
+      assert.ok(down && Math.abs(down.feet - FLOOR) < 0.1, `down the flight at u ${u}: ${down ? `feet ${down.feet.toFixed(2)} past its foot` : 'never got past its foot'}`)
+    }
+    const up = run(262.2, s * 22, FLOOR + 0.02, 150, () => [0, -s, 9]).seen.find((r) => Math.abs(r.v) < mezz.v - 0.8)
+    assert.ok(up && Math.abs(up.feet - deck) < 0.1, `up the flight: ${up ? `feet ${up.feet.toFixed(2)} on the deck` : 'never reached the deck'}`)
+  }
 })
