@@ -1063,25 +1063,27 @@ export function layout() {
         Object.assign(it, { x: to[0], y: it.y + dy, z: to[1] })
       }
     }
-    // the rest of the corridor
+    // the rest of the corridor goes (kept by family too, for the flames and perches below)
     const gone = new Set<Item>()
+    const goneBy: Record<string, Item[]> = {}
     for (const [fam, list] of Object.entries(items)) {
       if (!boxOf(fam)) continue
-      const kept = list.filter((it) => clearOf(fam, it) || (gone.add(it), false))
+      const kept = list.filter((it) => clearOf(fam, it) || (gone.add(it), (goneBy[fam] ??= []).push(it), false))
       list.splice(0, list.length, ...kept)
     }
     // (a collider goes with its item: the landmarks' own stay with them)
     const solid = shapes.filter((sh) => !gone.has(owner.get(sh)!))
     shapes.splice(0, shapes.length, ...solid)
-    // flames and perches go with the item they belong to (a flame stands on its pillar's or brazier's x, z, a perch
-    // within 1.6 m of its banner or gatepost), and any other in the corridor goes too
-    const goneNear = (x: number, z: number, r: number) => {
-      for (const it of gone) if ((it.x - x) ** 2 + (it.z - z) ** 2 < r * r) return true
+    // flames and perches go with the item they belong to, and only with it: a flame stands on its pillar's or
+    // brazier's x, z, a perch within 1.6 m of its banner or gatepost. Any other in the corridor goes too.
+    const goneNear = (fams: readonly string[], x: number, z: number, r: number) => {
+      for (const fam of fams) for (const it of goneBy[fam] ?? []) if ((it.x - x) ** 2 + (it.z - z) ** 2 < r * r) return true
       return false
     }
-    const lit = cx.flames.filter((f) => !goneNear(f.x, f.z, 0.6) && railClear(f.x, f.z, 0.4))
+    const FLAMES_ON = ['pillar', 'brazier'], PERCHES_ON = ['banner', 'gatepost']
+    const lit = cx.flames.filter((f) => !goneNear(FLAMES_ON, f.x, f.z, 0.6) && railClear(f.x, f.z, 0.4))
     cx.flames.splice(0, cx.flames.length, ...lit)
-    const perched = cx.perches.filter((p) => !goneNear(p.x, p.z, 1.6) && railClear(p.x, p.z, 0.4))
+    const perched = cx.perches.filter((p) => !goneNear(PERCHES_ON, p.x, p.z, 1.6) && railClear(p.x, p.z, 0.4))
     cx.perches.splice(0, cx.perches.length, ...perched)
   }
 
