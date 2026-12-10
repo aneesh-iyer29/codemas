@@ -3,6 +3,7 @@
  * skis" prompts (the lodge's racks, the rental counter, the summit racks) and "Ride the chairlift", how other skiers
  * and chairlift riders look, and the sounds' names. Both activities load as you walk up to the lodge or the summit.
  */
+import { lazy } from 'react'
 import * as THREE from 'three'
 import { CameraGlyph, LiftGlyph, SkiGlyph, featureOn, prefetchActivity, prefetchNear, registerInteractable, registerPresenceView, registerSfx, startActivity, worldSec } from '../../activity'
 import type { ActivityDef, FeatureEntry, Remote, RemotePose } from '../../activity'
@@ -188,4 +189,11 @@ export const entry: FeatureEntry = {
   key: 'ski',
   activities: [skiDef, liftDef],
   boot,
+  // other skiers' skis (one instanced draw), from the first time you come near Pine Peak or the clearing, where the
+  // Glide home lane brings skiers in
+  World: lazy(() => import('./RemoteSkis')),
+  near: [
+    { x: 330, z: 0, r: 300 },
+    { x: 0, z: 0, r: 120 },
+  ],
 }
