@@ -567,9 +567,24 @@ function supabaseBackend(sb: SupabaseClient): Backend {
       return data as Progress
     },
     async serverTime() {
-      const { data, error } = await sb.rpc('server_time')
-      if (error) throw friendlyError(error)
-      return Number(data)
+      // straight to PostgREST, as a signed-out client would call it: supabase-js waits for its session before every
+      // call, and with an expired token (a device clock set ahead, or a laptop opened after a long sleep) it refreshes
+      // first, two round trips that it retries for up to 30 s while offline. That wait would count as the reading's
+      // round trip and skew the clocks built on it (spawnLock.ts, worldTime.ts). server_time is granted to anon.
+      const res = await fetch(`${SUPABASE_URL}/rest/v1/rpc/server_time`, {
+        method: 'POST',
+        headers: {
+          apikey: SUPABASE_ANON_KEY!,
+          Authorization: `Bearer ${SUPABASE_ANON_KEY}`,
+          'Content-Type': 'application/json',
+          'Content-Profile': 'public',
+        },
+        body: '{}',
+      })
+      if (!res.ok) throw new Error(`server_time answered ${res.status}`)
+      const t = Number(await res.json())
+      if (!Number.isFinite(t)) throw new Error('server_time sent no time')
+      return t
     },
     joinWorld(me, onState, onLeave) {
       const gate = rateGate()

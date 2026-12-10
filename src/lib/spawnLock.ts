@@ -11,10 +11,17 @@
  * - Which clock: the server's (`server_time()`), carried forward on the page's monotonic clock, so setting the
  *   computer's clock forward, before or after the page loads, opens nothing.
  *   - It's read at boot, every minute until launch and every ten minutes after, whenever the tab comes back or the
- *     network returns, and again after a sleep, which stops the monotonic clock on most systems. A failed reading is
- *     retried within seconds.
- *   - Once there is a reading, a new one whose round trip took over 2 s is dropped, unless the last one predates a
- *     sleep or a change of the device's clock. Once the server's time has opened the plaza, it stays open.
+ *     network returns, and again after a sleep, which stops the monotonic clock on most systems. The supabase backend
+ *     reads it without the session (backend.ts), so a token refresh never counts as round trip.
+ *   - A failed reading is retried every 3 s while the lock has no good reading (none yet, a slow one, or one from
+ *     before a sleep or a clock change), and after 3, 6, 12 s and so on, up to the cadence, once it has one. A trigger that comes
+ *     while a reading is out is never lost: a fresh reading that fails is followed by the next at once, and one out for
+ *     over 2 s, or any when the network comes back, is overtaken by a new one.
+ *   - A reading is given up after 5 s, so a stuck request can't hold up the next, but its answer still counts if it
+ *     comes. One whose round trip took over 2 s is slow: it's placed at most 1 s into its round trip, so it can never
+ *     put the server's time more than 1 s ahead however long the answer was held, it never replaces a good reading,
+ *     and it isn't a good reading itself (the 3 s retries go on until a quick one replaces it). Once the server's time
+ *     has opened the plaza, it stays open.
  *   - Until the server first answers, the gate stays shut for up to 10 s, then goes by the device's clock.
  *   - Local and demo backends have no server and use the client clock, `now()`, so ?asof previews launch in dev.
  */
@@ -58,13 +65,18 @@ export const WAIT_MS = 10_000
 /** How often the server's clock is read: every minute before launch, every ten after (for the countdowns). */
 const RESAMPLE_MS = 60_000
 const LATE_RESAMPLE_MS = 600_000
-/** A failed reading is retried after 3 s, then 6, 12 and so on, up to the cadence. */
+/** A failed reading is retried after this, again and again while the lock is unsure of the time, else doubling. */
 const RETRY_MS = 3_000
-/** A reading still unanswered after this is given up, so one stuck request can't hold up the next. */
+/**
+ * A reading still unanswered after this is given up waiting for, so one stuck request can't hold up the next. Its
+ * answer still counts if it comes, as a slow reading (SLOW_MS): it can't replace a good reading, but it beats none or
+ * a stale one.
+ */
 const TIMEOUT_MS = 5_000
 /**
- * Once there is a reading, a new one whose round trip took longer than this is dropped, as its midpoint is too loose,
- * unless the last reading predates a sleep or a change of the device's clock.
+ * A reading whose round trip took longer than this is slow: its midpoint is too loose (an answer held for 45 s would
+ * put the server 22 s ahead), so it's placed at most SLOW_MS / 2 into its round trip, never more than 1 s ahead of the
+ * server. It never replaces a good reading, and the lock isn't sure of the time on it (nextReadingIn).
  */
 const SLOW_MS = 2_000
 /** Wall and monotonic time drifting apart by more than this since a reading means a sleep or a moved device clock. */
@@ -73,12 +85,12 @@ const LAUNCH_MS = LAUNCH.getTime()
 
 /**
  * @internal What the lock knows: the server's clock as last read (`server` ms at monotonic `mono` ms and device `wall`
- * ms), if ever, and whether the server's time has opened the plaza for good.
+ * ms, `slow` if its round trip took over SLOW_MS), if ever, and whether the server's time has opened the plaza for good.
  */
 export type LockClock = {
   measuring: boolean
   startedMono: number
-  base: { server: number; mono: number; wall: number } | null
+  base: { server: number; mono: number; wall: number; slow?: boolean } | null
   opened: boolean
 }
 
@@ -101,24 +113,41 @@ export function baseStale(c: LockClock, wall: number, mono: number): boolean {
 /**
  * @internal The base a reading gives, taking the server to have read its clock halfway through the round trip: sent at
  * monotonic `m0` (device `w0`), answered at `m1` (`w1`). Null keeps the old base. A reading the device slept through,
- * or whose clock moved during it, can't be placed. A slow reading never replaces a good base, only a stale one or none.
- * Pure, for tests.
+ * or whose clock moved during it, can't be placed. A slow reading is placed at most SLOW_MS / 2 in: the server read
+ * its clock before `m1`, so the base is never more than 1 s ahead of it, however long the answer was held. It never
+ * replaces a good base, only a stale one, none, or a slow one that it puts further behind. Pure, for tests.
  */
 export function readingBase(c: LockClock, server: number, m0: number, m1: number, w0: number, w1: number): LockClock['base'] {
   if (!Number.isFinite(server)) return null
   if (Math.abs(w1 - w0 - (m1 - m0)) > STALE_MS) return null
-  if (c.base && m1 - m0 > SLOW_MS && !baseStale(c, w1, m1)) return null
-  return { server: server + (m1 - m0) / 2, mono: m1, wall: w1 }
+  const slow = m1 - m0 > SLOW_MS
+  const base = { server: server + Math.min(m1 - m0, SLOW_MS) / 2, mono: m1, wall: w1, slow }
+  if (!slow || !c.base || baseStale(c, w1, m1)) return base
+  // both slow: each is at most 1 s ahead of the server, so the one further ahead is nearer the truth
+  return c.base.slow && base.server - base.mono > c.base.server - c.base.mono ? base : null
 }
 
-/** @internal How long until the next reading: the cadence, or a quick retry after `failures` failures in a row. */
-export function nextReadingIn(failures: number, late: boolean): number {
+/** @internal Whether `c` has a good reading: a quick one, since the last sleep or change of the device's clock. */
+export function baseGood(c: LockClock, wall: number, mono: number): boolean {
+  return !!c.base && !c.base.slow && !baseStale(c, wall, mono)
+}
+
+/**
+ * @internal How long until the next reading: the cadence, or a retry after `failures` failures in a row. While the lock
+ * isn't `sure` of the time (no good reading: none, a slow one, or a stale one) the gate may be shut or open on the wrong
+ * clock, so it retries every RETRY_MS; once sure, the retries double up to the cadence. A slow reading counts as a
+ * failure here.
+ */
+export function nextReadingIn(failures: number, late: boolean, sure = true): number {
   const cadence = late ? LATE_RESAMPLE_MS : RESAMPLE_MS
-  return failures > 0 ? Math.min(RETRY_MS * 2 ** (failures - 1), cadence) : cadence
+  if (failures <= 0) return cadence
+  if (!sure) return RETRY_MS
+  return Math.min(RETRY_MS * 2 ** (failures - 1), cadence)
 }
 
 const clock: LockClock = { measuring: false, startedMono: 0, base: null, opened: false }
 const mono = () => (typeof performance !== 'undefined' ? performance.now() : Date.now())
+const unref = (t: ReturnType<typeof setTimeout>) => (t as unknown as { unref?: () => void }).unref?.()
 let readNow: (() => void) | null = null
 let staleAsked: LockClock['base'] = null
 
@@ -157,22 +186,6 @@ export function serverNow(): number {
   return clock.opened ? Math.max(t, LAUNCH_MS) : t
 }
 
-const within = <T>(p: Promise<T>, ms: number) =>
-  new Promise<T>((resolve, reject) => {
-    const t = setTimeout(() => reject(new Error('server_time timed out')), ms)
-    ;(t as unknown as { unref?: () => void }).unref?.()
-    p.then(
-      (v) => {
-        clearTimeout(t)
-        resolve(v)
-      },
-      (e) => {
-        clearTimeout(t)
-        reject(e)
-      },
-    )
-  })
-
 /**
  * Reads the server's clock for the lock, as the top of this file describes. The supabase backend starts it at boot.
  * Idempotent; does nothing in builds that don't lock.
@@ -181,38 +194,92 @@ export function startSpawnLockClock(serverTime: () => Promise<number>): void {
   if (clock.measuring || !LOCK_SPAWN) return
   clock.measuring = true
   clock.startedMono = mono()
-  let busy = false
   let failures = 0
   let timer: ReturnType<typeof setTimeout> | undefined
-  const sample = async () => {
-    if (busy) return
-    busy = true
+  /** The newest reading still awaited, if any: when it was sent. Older ones given up on may still answer. */
+  let newest: { m0: number; w0: number } | null = null
+  /** A trigger came while a fresh reading was out: if that one fails, read again at once instead of waiting. */
+  let again = false
+
+  const schedule = () => {
     clearTimeout(timer)
+    const m = mono()
+    const sure = baseGood(clock, Date.now(), m)
+    const late = clock.opened || (!!clock.base && clock.base.server + (m - clock.base.mono) >= LAUNCH_MS)
+    timer = setTimeout(sample, nextReadingIn(failures, late, sure))
+    unref(timer)
+  }
+  /** The newest reading has answered, failed or been given up on. */
+  const settle = (ok: boolean) => {
+    newest = null
+    failures = ok ? 0 : failures + 1
+    const retryNow = !ok && again
+    again = false
+    if (retryNow) sample()
+    else schedule()
+  }
+  function sample(overtake = false) {
     const m0 = mono()
     const w0 = Date.now()
-    let ok = false
-    try {
-      const server = await within(serverTime(), TIMEOUT_MS)
+    // a reading sent under 2 s ago (by both clocks, so not across a sleep) is fresh enough: let it finish
+    if (!overtake && newest && Math.max(m0 - newest.m0, w0 - newest.w0) < SLOW_MS) {
+      again = true
+      return
+    }
+    clearTimeout(timer)
+    const me = { m0, w0 }
+    newest = me
+    let done = false
+    // give up waiting after TIMEOUT_MS, but not on the answer: if it comes, finish() still weighs it
+    const giveUp = setTimeout(() => {
+      if (!done && newest === me) settle(false)
+    }, TIMEOUT_MS)
+    unref(giveUp)
+    const finish = (server: number, failed: boolean) => {
+      if (done) return
+      done = true
+      clearTimeout(giveUp)
       const m1 = mono()
       const w1 = Date.now()
-      const base = readingBase(clock, server, m0, m1, w0, w1)
+      const base = failed ? null : readingBase(clock, server, m0, m1, w0, w1)
       if (base) clock.base = base
-      // a dropped reading needs a quick retry only when there's no good base to fall back on
-      ok = !!base || (!!clock.base && !baseStale(clock, w1, m1))
-    } catch {
-      // keep the last reading (or none: the gate waits WAIT_MS, then goes by the device's clock)
+      const good = baseGood(clock, w1, m1)
+      if (newest === me) {
+        // a quick retry unless the lock now has a good base: after an error (keeping the last reading, or none: the
+        // gate waits WAIT_MS, then goes by the device's clock), a dropped answer with nothing good to fall back on, or
+        // a slow answer, which is only a bound
+        settle(!failed && good)
+      } else if (base && !newest) {
+        // given up on, it answered after all and set the clock, but as a slow reading: the quick retries go on until
+        // a quick reading replaces it (it may be far behind, if the answer was held)
+        failures = good ? 0 : Math.max(failures, 1)
+        schedule()
+      }
     }
-    busy = false
-    failures = ok ? 0 : failures + 1
-    const late = clock.opened || (!!clock.base && clock.base.server + (mono() - clock.base.mono) >= LAUNCH_MS)
-    timer = setTimeout(() => void sample(), nextReadingIn(failures, late))
-    ;(timer as unknown as { unref?: () => void }).unref?.()
+    let answer: Promise<number>
+    try {
+      answer = serverTime()
+    } catch (e) {
+      answer = Promise.reject(e)
+    }
+    answer.then(
+      (server) => finish(server, false),
+      () => finish(Number.NaN, true),
+    )
   }
-  readNow = () => void sample()
+  readNow = () => {
+    failures = 0 // what failed before a sleep or a clock change says nothing about now
+    sample()
+  }
   if (typeof document !== 'undefined')
     document.addEventListener('visibilitychange', () => {
-      if (document.visibilityState === 'visible') void sample()
+      if (document.visibilityState === 'visible') sample()
     })
-  if (typeof window !== 'undefined') window.addEventListener('online', () => void sample())
-  void sample()
+  if (typeof window !== 'undefined')
+    window.addEventListener('online', () => {
+      // a reading out now was likely sent offline and may never answer: don't wait for it
+      failures = 0
+      sample(true)
+    })
+  sample()
 }
