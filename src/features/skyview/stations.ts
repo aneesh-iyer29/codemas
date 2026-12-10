@@ -11,7 +11,7 @@ import * as THREE from 'three'
 import { clockPos, faceTreeYaw } from '../../lib/config'
 import { groundHeight } from '../../world/shape'
 import { DECK_R_TREE, DECK_Y, LENS_Y, SPY, T_R1, TX, TZ } from '../../world/sectors/lighthouse/towerPlan'
-import { FLOOR, MAIN } from '../../world/sectors/observatory/poi'
+import { FLOOR, LADDER } from '../../world/sectors/observatory/poi'
 
 /** A POI's frame: its centre (on the ground) and its yaw (local +Z toward the tree). */
 export type PoiFrame = { hour: number; cx: number; cy: number; cz: number; yaw: number; cos: number; sin: number }
@@ -90,9 +90,6 @@ export function onDeck(x: number, y: number, z: number): boolean {
 
 // ---- the observatory ----------------------------------------------------------------------------------------------
 
-/** The observing ladder inside the drum (POI-local): its centre, yaw and platform height (poi.ts places it). */
-export const LADDER_LOCAL = { x: MAIN[0] + 0.25, z: MAIN[2] - 3.9, yaw: 0.15, top: 2.1 }
-
 export type StationId = 'blanket-l' | 'blanket-r' | 'scope'
 export const STATION_IDS: readonly StationId[] = ['blanket-l', 'blanket-r', 'scope']
 
@@ -138,14 +135,15 @@ function blanket(id: 'blanket-l' | 'blanket-r'): StationGeo {
   }
 }
 
-const SCOPE_STAND: [number, number] = [0.4, -11.45]
+/** Where a player leans at the telescope (POI-local): in front of the ladder's foot, facing it. poi.ts places the ladder. */
+const SCOPE_STAND: [number, number] = [LADDER.x + 0.15, LADDER.z + 1.45]
 
 export const STATIONS: Record<StationId, StationGeo> = {
   'blanket-l': blanket('blanket-l'),
   'blanket-r': blanket('blanket-r'),
   scope: {
     id: 'scope',
-    prompt: toWorld(OBSERVATORY, 0.4, FLOOR + 1.2, -11.6),
+    prompt: toWorld(OBSERVATORY, SCOPE_STAND[0], FLOOR + 1.2, SCOPE_STAND[1] - 0.15),
     radius: 1.8,
     // a virtual eye above the dome, so nothing is in the near field (the eyepiece mask hides that it isn't at the ladder)
     eye: toWorld(OBSERVATORY, 0, 30, -9),

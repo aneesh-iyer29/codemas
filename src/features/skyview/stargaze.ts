@@ -79,8 +79,12 @@ const PORTRAIT_YAW = wrap(-PORTRAIT_CENTER.az)
 const BLANKET_LIM: RigLimits = { centre: EAST, yawLimit: 120 * DEG, pitchMin: 15 * DEG, pitchMax: 88 * DEG, zMin: 1, zMax: 2.5, aimTau: 0.07, zoomTau: 0.12 }
 const SCOPE_LIM: RigLimits = { centre: PORTRAIT_YAW, yawLimit: 60 * DEG, pitchMin: 12 * DEG, pitchMax: 88 * DEG, zMin: 1.5, zMax: 8, aimTau: 0.07, zoomTau: 0.12 }
 
-/** Exits that fade at the telescope (and under reduced motion); the rest leave at once. */
-const FADE_EXITS: ReadonlySet<ExitReason> = new Set<ExitReason>(['button', 'escape', 'done', 'unlock', 'menu', 'modal', 'map'])
+/**
+ * Exits that fade at the telescope (and under reduced motion); the rest leave at once. 'menu' and 'modal' stay in play
+ * mode, where the driver holds the view until the veil is opaque. 'map' is not here: the map camera climbs at once and
+ * its labels would sit under the veil, so a fade only darkens the map.
+ */
+const FADE_EXITS: ReadonlySet<ExitReason> = new Set<ExitReason>(['button', 'escape', 'done', 'unlock', 'menu', 'modal'])
 
 type HintId = 'skip' | 'first' | null
 

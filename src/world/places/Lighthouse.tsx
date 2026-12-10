@@ -9,6 +9,7 @@ import { barrowParts, laundryParts, snowmanParts, telescopeParts } from '../sect
 import { barrelParts, benchParts, boatParts, boulder, buoyParts, coilParts, COL, crateParts, gullSit, lanternParts, potParts, sheep, wallSeg } from '../sectors/lighthouse/props'
 import { DOOR_LEAF_COL, RED, WHITE, towerDoorParts, towerExteriorParts, towerInteriorParts } from '../sectors/lighthouse/tower'
 import { DECK_R, DECK_Y, FLOOR_Y, LENS_Y, RAIL_H, SPY, TOP, TOWER_TRIMESH_FLAGS, TX, TZ, T_R0, T_R1, towerCollider } from '../sectors/lighthouse/towerPlan'
+import { worldNow } from '../../lib/worldTime'
 import { Detail, NameSign, Pine, type HidingSpot } from './kit'
 
 /*
@@ -42,7 +43,13 @@ const ANEMO: V3 = [35.6, 0, 1.2]
 const CELLAR: V3 = [-26, 0, -16.5]
 const DORY: V3 = [-15.6, 0, -0.9]
 const FOLD = { x: -24, z: 30, r: 4.6 }
-const GATE_Z = 41
+/**
+ * The arrival gateway, on the spoke path inside Beacon Point halt's ramp foot (train.md §4.4: the ramp comes down at
+ * the platform's spoke end, 4.5–7 m to the path's right, and lands at local z ≈ 34.5). At 31.5 it stands about 15.7 m
+ * from the line, beyond the halt bed's blend, so the gate, its sign and the avenue's shrubs and pines keep out of
+ * r 274–296 and the halt's reserve (train.md §4.8).
+ */
+const GATE_Z = 31.5
 const SNOWMAN: V3 = [7.4, 0, 24.5]
 const POT_TREE: [number, number] = [8.4, 15.6]
 
@@ -67,8 +74,8 @@ export const SPYGLASS_SPOT = { x: SPY.x, y: SPY.y, z: SPY.z, yaw: SPY.yaw }
 /** The great lens, where the beam starts (POI-local). */
 export const LENS = { x: TX, y: LENS_Y, z: TZ }
 const BEAM_SPEED = 0.45
-/** The beam's heading (radians about +Y in the POI's frame) at a wall-clock time: the same for every player. */
-export const beamAngle = (nowMs = Date.now()) => ((nowMs / 1000) * BEAM_SPEED) % (Math.PI * 2)
+/** The beam's heading (radians about +Y in the POI's frame) on the shared world clock: the same for every player. */
+export const beamAngle = (nowMs = worldNow()) => ((nowMs / 1000) * BEAM_SPEED) % (Math.PI * 2)
 
 const memo = <T,>(f: () => T) => {
   let v: T | undefined
@@ -460,8 +467,6 @@ const LAMPS: [number, number, number][] = [
   [-2.9, 19, 0],
   [2.9, 27.5, Math.PI],
   [-2.9, 27.5, 0],
-  [2.9, 36, Math.PI],
-  [-2.9, 36, 0],
 ]
 
 function yardParts(): Part[] {
@@ -579,8 +584,8 @@ function arrivalParts(): Part[] {
 }
 /** Shrubs: [x, z, size]. */
 const SHRUBS: [number, number, number][] = [
-  [-5.4, 17.2, 1.0], [5.8, 21.4, 0.9], [-6.0, 30.6, 1.1], [5.6, 33.2, 0.8], [-9.0, 22.4, 0.8], [11.2, 28.4, 1.0],
-  [13.8, 13.8, 0.8], [-6.2, 40.5, 0.9], [7.2, 38.6, 1.0], [-17.6, 24.5, 0.9], [-30.6, 32.5, 1.0], [16.4, 23.5, 0.8],
+  [-5.4, 17.2, 1.0], [5.8, 21.4, 0.9], [-6.0, 30.6, 1.1], [5.4, 28.8, 0.8], [-9.0, 22.4, 0.8], [11.2, 28.4, 1.0],
+  [13.8, 13.8, 0.8], [-5.8, 25.6, 0.9], [8.8, 31.2, 1.0], [-17.6, 24.5, 0.9], [-30.6, 32.5, 1.0], [16.4, 23.5, 0.8],
 ]
 
 const interior = memo(() => buildProp(towerInteriorParts()))
@@ -741,7 +746,7 @@ const PINES: [number, number, number, number][] = [
   [-21, -9, 0.7, 0.2], [-31, -5, 0.75, 1.4], [-34, 2.5, 0.6, 2.2], [-30.5, 11, 0.55, 0.7], [-22, -31, 0.7, 1.0],
   [-29.5, -25, 0.6, 2.6], [21, -31, 0.65, 1.9], [27, -24.5, 0.55, 0.4], [23, -12.5, 0.6, 1.1], [38.5, -12.5, 0.6, 2.9],
   [37.5, 9.5, 0.5, 0.5], [-24.5, 21.5, 0.6, 1.6], [-31, 18.5, 0.5, 2.0], [26.5, 21.5, 0.55, 0.9], [21.5, 2.0, 0.5, 2.4],
-  [-15, 38, 0.65, 0.6], [21, 36, 0.55, 1.3], [-33, 27, 0.6, 2.7],
+  [-15.5, 33, 0.65, 0.6], [21, 30.5, 0.55, 1.3], [-33, 27, 0.6, 2.7],
 ]
 
 /** Every collider of the POI, for its one fixed body (scatter.tsx's FixedColliders), as collider props. */
@@ -847,7 +852,7 @@ export function Lighthouse() {
       </group>
       <FixedColliders colliders={lighthouseColliders()} />
       <group name="name-sign">
-        <NameSign text="Lighthouse" position={[6.8, 0, GATE_Z + 1.4]} />
+        <NameSign text="Lighthouse" position={[-6.8, 0, GATE_Z + 1.4]} />
       </group>
       <pointLight name="porch-light" position={[tx, ALCOVE_FLOOR + 2.6, ALCOVE_Z + 2.6]} color="#ffcf8a" intensity={12} distance={18} decay={2} />
     </group>

@@ -39,8 +39,8 @@ export const POI_SITE: Site = { x: POI_X, z: POI_Z, r: POI_RING, off: 0 }
 
 /** The meteor crater: floor −depth below the moor inside floorR, rising to +rim at rimR, back to 0 at outR. */
 export const CRATER = { ...site(456, -7), floorR: 7, rimR: 31, outR: 52, depth: 3, rim: 4 }
-/** The twelve-stone circle in its shallow sunken ring. */
-export const CIRCLE = { ...site(262, 8.5), ringR: 13 }
+/** The twelve-stone circle in its shallow sunken ring (25 m in from the ring line's centreline, about 8 m clear of it). */
+export const CIRCLE = { ...site(255, 8.5), ringR: 13 }
 /** The astronomer's tower ruin, on a low knoll. */
 export const TOWER = site(400, 11)
 /** The roped-off meteorite fragment in its own little crater. */

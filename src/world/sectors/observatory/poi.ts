@@ -37,6 +37,8 @@ export const FLOOR = 0.06
 /** the great telescope: tilt from vertical toward +Z (out through the slit), elevation-axis height */
 const TILT = 0.78
 const AXIS_Y = 5.8
+/** the great telescope's aim, for skyview: its tilt from vertical toward +Z (radians) and its elevation axis's height */
+export const TELESCOPE_AIM = { tilt: TILT, axisY: AXIS_Y } as const
 /** the star plaza */
 export const PLAZA: [number, number] = [0, 7]
 const PLAZA_R = 11.9
@@ -57,6 +59,8 @@ const SIGN: V3 = [-4.9, 0, 26.5]
  * centre, so a 0.75 m gift on the maps there clears the chest (front at 0.65, top slab at 0.68) at any turn.
  */
 export const CABINET: [number, number] = [MAIN[0] + 2.3, MAIN[2] - 4.65]
+/** the observing ladder beside the eyepiece: its centre, yaw and platform height (skyview's telescope station is at its foot) */
+export const LADDER = { x: MAIN[0] + 0.25, z: MAIN[2] - 3.9, yaw: 0.15, top: 2.1 } as const
 export const DRAWER: [number, number] = [CABINET[0], CABINET[1] + 1.28]
 /** the height of the maps in the drawer (the drawer's sides and front stop just under it) */
 export const DRAWER_TOP = 0.865
@@ -468,11 +472,11 @@ function build(): ObservatoryBuild {
     col.push({ kind: 'box', x: mx + 3.8, y: 0.45, z: mz + 4.2, hx: 0.75, hy: 0.45, hz: 0.6 })
     // the observing ladder beside the eyepiece (which hangs ~3 m up at the back)
     const lad: L = []
-    for (const sx of [-0.32, 0.32]) lad.push(stick([sx, 0, 0.6], [sx, 2.1, -0.1], 0.04, '#8a6446', CYL6), stick([sx, 0, -0.6], [sx, 2.1, -0.15], 0.04, '#8a6446', CYL6))
+    for (const sx of [-0.32, 0.32]) lad.push(stick([sx, 0, 0.6], [sx, LADDER.top, -0.1], 0.04, '#8a6446', CYL6), stick([sx, 0, -0.6], [sx, LADDER.top, -0.15], 0.04, '#8a6446', CYL6))
     for (let k = 1; k < 6; k++) lad.push(P(BOX, '#6e4e36', [0, k * 0.35, 0.6 - k * 0.117], [0.64, 0.05, 0.16]))
-    lad.push(P(BOX, '#6e4e36', [0, 2.1, -0.12], [0.7, 0.07, 0.45]))
-    inside.push(...place(lad, [mx + 0.25, 0, mz - 3.9], 0.15))
-    col.push({ kind: 'box', x: mx + 0.25, y: 1.0, z: mz - 3.9, hx: 0.4, hy: 1.0, hz: 0.65, ry: 0.15 })
+    lad.push(P(BOX, '#6e4e36', [0, LADDER.top, -0.12], [0.7, 0.07, 0.45]))
+    inside.push(...place(lad, [LADDER.x, 0, LADDER.z], LADDER.yaw))
+    col.push({ kind: 'box', x: LADDER.x, y: 1.0, z: LADDER.z, hx: 0.4, hy: 1.0, hz: 0.65, ry: LADDER.yaw })
     // a little table with a brass orrery, and a stool
     const tb: L = [P(CYL12, '#8a6446', [0, 0.72, 0], [0.42, 0.05, 0.42]), P(CYL8, '#5e4330', [0, 0.36, 0], [0.05, 0.72, 0.05]), P(CYL12, '#5e4330', [0, 0.03, 0], [0.26, 0.06, 0.26])]
     tb.push(P(CYL8, COL.brass, [0, 0.9, 0], [0.025, 0.3, 0.025]), G(SPHERE_LO, '#ffcf6a', [0, 1.06, 0], 0.07, [0, 0, 0], 2.4))
@@ -761,7 +765,7 @@ function build(): ObservatoryBuild {
       }
     }
   }
-  flags([[0, 18.2], [0, 44]], 3.0, 1)
+  flags([[0, 18.2], [0, 34.5]], 3.0, 1)
   {
     const fa = new F(ANNEX.x, ANNEX.z, ANNEX.yaw)
     flags([fa.p(-3.6, 5.0), [px - 9.2, pz - 3.6]], 1.8, 2)
@@ -868,7 +872,7 @@ function build(): ObservatoryBuild {
     if (inDrum(x, z, 1.5)) continue
     lampAt(x, z)
   }
-  for (const z of [23, 36]) for (const s of [-1, 1]) lampAt(s * 2.9, z)
+  for (const s of [-1, 1]) lampAt(s * 2.9, 22.4)
   // benches round the plaza, facing the orrery
   for (const deg of [-100, 100, 80]) {
     const a = (deg * Math.PI) / 180
@@ -901,7 +905,10 @@ function build(): ObservatoryBuild {
   // orrery's sun, a stargazing lawn (right) and a constellation garden round a celestial globe (left)
   // =========================================================================================================
   {
-    const gz = 44.6
+    // the arch stands inside Starwatch Hill halt's ramp foot (train.md §4.4: the ramp lands at z ≈ 37, 4.5–7 m right
+    // of the walk), about 17 m from the line and beyond the halt bed's blend, so nothing here reaches the halt's
+    // reserve or the line's clearances (train.md §4.8)
+    const gz = 33
     for (const sx of [-1, 1]) {
       const x = sx * 3.9
       ext.push(P(BOX, COL.granite[2], [x, 0.2, gz], [1.3, 0.4, 1.3]), P(BOX, COL.granite[0], [x, 2.15, gz], [0.95, 3.5, 0.95]), P(BOX, '#e6dfd2', [x, 3.98, gz], [1.15, 0.2, 1.15]))
@@ -931,8 +938,8 @@ function build(): ObservatoryBuild {
     // the planet walk: the orrery's sun is the Sun; out along the walk, each planet on its own post
     const planets: [number, number, string, number, number][] = [
       // [side, z, colour, radius, extra: 0 none, 1 earth, 2 jupiter, 3 saturn, 4 uranus]
-      [-1, 20, '#a8988a', 0.09, 0], [1, 21.5, '#e0c27a', 0.15, 0], [-1, 27, '#3a7ab8', 0.16, 1], [1, 28.5, '#c0503a', 0.12, 0],
-      [-1, 31, '#d8a878', 0.34, 2], [1, 33, '#e0c890', 0.28, 3], [-1, 39, '#9fd8e0', 0.22, 4], [1, 40.5, '#3a5ab8', 0.21, 0],
+      [-1, 20, '#a8988a', 0.09, 0], [1, 21.3, '#e0c27a', 0.15, 0], [-1, 23.6, '#3a7ab8', 0.16, 1], [1, 24.9, '#c0503a', 0.12, 0],
+      [-1, 27.9, '#d8a878', 0.34, 2], [1, 28.9, '#e0c890', 0.28, 3], [-1, 30.4, '#9fd8e0', 0.22, 4], [1, 31.2, '#3a5ab8', 0.21, 0],
     ]
     for (const [side, z, c, r, extra] of planets) {
       const x = side * 3.8
@@ -952,7 +959,7 @@ function build(): ObservatoryBuild {
       ext.push(...place(telescopeParts(white === 1), [x, 0, z], yaw))
       col.push({ kind: 'cyl', x, y: 0.75, z, r: 0.5, hh: 0.75 })
     }
-    for (const [x, z, yaw] of [[21.5, 37.8, Math.PI], [26.8, 40.6, Math.PI + 0.4]] as [number, number, number][]) {
+    for (const [x, z, yaw] of [[21.5, 36.0, Math.PI], [26.2, 37.0, Math.PI + 0.4]] as [number, number, number][]) {
       ext.push(...place(benchParts(), [x, 0, z], yaw))
       col.push({ kind: 'box', x, y: 0.45, z, hx: 1.0, hy: 0.45, hz: 0.35, ry: yaw })
     }
@@ -960,8 +967,11 @@ function build(): ObservatoryBuild {
     col.push({ kind: 'cyl', x: 18.2, y: 0.6, z: 29.2, r: 0.35, hh: 0.6 })
     lampAt(24.6, 34.6)
     // a tartan blanket with a flask and a star atlas
-    ext.push(P(BOX, '#a8443a', [23.6, 0.02, 42.0], [1.6, 0.03, 1.3], [0, 0.3, 0]), P(BOX, '#2e3466', [23.6, 0.026, 42.0], [1.62, 0.03, 0.12], [0, 0.3, 0]), P(BOX, '#2e3466', [23.6, 0.027, 42.0], [0.12, 0.03, 1.32], [0, 0.3, 0]))
-    ext.push(P(CYL8, '#3a6a4a', [23.1, 0.2, 41.6], [0.07, 0.36, 0.07]), P(BOX, '#1d2a4a', [24.1, 0.06, 42.3], [0.42, 0.05, 0.3], [0, -0.4, 0]))
+    {
+      const [bx, bz] = [25.2, 28.6]
+      ext.push(P(BOX, '#a8443a', [bx, 0.02, bz], [1.6, 0.03, 1.3], [0, 0.3, 0]), P(BOX, '#2e3466', [bx, 0.026, bz], [1.62, 0.03, 0.12], [0, 0.3, 0]), P(BOX, '#2e3466', [bx, 0.027, bz], [0.12, 0.03, 1.32], [0, 0.3, 0]))
+      ext.push(P(CYL8, '#3a6a4a', [bx - 0.5, 0.2, bz - 0.4], [0.07, 0.36, 0.07]), P(BOX, '#1d2a4a', [bx + 0.5, 0.06, bz + 0.3], [0.42, 0.05, 0.3], [0, -0.4, 0]))
+    }
 
     // the constellation garden (left): twelve low stones each set with a star pattern, round a celestial globe
     const [gx, gzc] = [-20, 33]
@@ -1066,8 +1076,8 @@ function build(): ObservatoryBuild {
     [SEXTANT[0] - 2.0, SEXTANT[2] + 1.2, 1.6, 5, 23], [VISITOR[0] - 2.6, VISITOR[2] + 0.8, 1.5, 5, 24], [-18, 18, 2.4, 8, 25], [18.5, -19, 2.4, 8, 26],
     [-30, 10, 2.2, 7, 27], [31, -4, 2.2, 7, 28], [-8, 31, 2.4, 7, 29], [9, 30, 2.4, 7, 30], [-24, -24, 2.2, 6, 31], [23, -24, 2.2, 6, 32],
     // out past the campus wall, to the pad's edge
-    [-38, 4, 2.4, 7, 33], [39, 4, 2.4, 7, 34], [-30, 26, 2.6, 8, 35], [31, 25, 2.6, 8, 36], [-12, 41.5, 2.2, 7, 37], [14, 41, 2.2, 7, 38],
-    [-6.6, 43.2, 1.6, 6, 46], [6.6, 43.4, 1.6, 6, 47], [-7.5, 24.5, 1.6, 5, 48], [8.0, 26.5, 1.7, 6, 49], [-9.5, 37.0, 1.9, 6, 50], [10.5, 36.0, 1.9, 6, 51],
+    [-38, 4, 2.4, 7, 33], [39, 4, 2.4, 7, 34], [-30, 26, 2.6, 8, 35], [31, 25, 2.6, 8, 36], [-13.5, 39.0, 2.2, 7, 37], [12.6, 33.8, 2.2, 7, 38],
+    [-7.5, 24.5, 1.6, 5, 48], [8.0, 26.5, 1.7, 6, 49], [-9.5, 37.0, 1.9, 6, 50],
     [-31, 31, 2.0, 6, 52], [-15.5, 26.5, 1.8, 5, 53], [30, 29.5, 2.0, 6, 54], [16.0, 24.5, 1.6, 5, 55],
     [-35, -21, 2.4, 7, 39], [35, -22, 2.4, 7, 40], [-10, -39, 2.4, 7, 41], [11, -39, 2.4, 7, 42], [0, -41, 2.0, 5, 43], [-41, -9, 2.0, 6, 44], [41, 13, 2.0, 6, 45],
   ]
