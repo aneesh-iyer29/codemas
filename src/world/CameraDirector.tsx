@@ -14,6 +14,16 @@ import { cameraOut, rigState, RETURN_BLEND, takeCameraSnap } from '../activity/c
 const ATTRACT_R = 620
 const ATTRACT_H = 430
 const MAP_HEIGHT = 1350
+/**
+ * The near plane for the far views (the map, the landing orbit), from the camera's height. With near 0.1 a depth step
+ * is about a metre at the map's 1350 m, so the sea ice, ponds, paving and paths a few cm above the snow drew as snow
+ * or flickered with it. Every drawable within 1000 m of the tree sits below 265 m, and the hills and frontier that rise
+ * higher start 1003 m out (measured 9 Dec 2026), so a camera above FAR_FLOOR is at least y − FAR_FLOOR from all of the
+ * first, and one inside r 700 m is over 300 m from all of the second. A tenth of the first, capped at 100 m, keeps the
+ * near plane far inside both: about 13 m on the orbit, 100 m over the map, and 0.1 below 300 m (a blend in starts low).
+ */
+const FAR_FLOOR = 300
+const farNear = (y: number) => THREE.MathUtils.clamp((y - FAR_FLOOR) * 0.1, 0.1, 100)
 // a camera (not a plain Object3D) so lookAt points its -Z at the target, like the real camera
 const tmpObj = new THREE.PerspectiveCamera()
 const tmpQ = new THREE.Quaternion()
@@ -169,7 +179,8 @@ export function CameraDirector() {
       } else {
         cam.fov += (fov - cam.fov) * Math.min(1, dt * 4)
         if (Math.abs(fov - cam.fov) < 1e-3) cam.fov = fov
-        cam.near = near
+        // the far views' near plane follows where the camera is now, so it stays small while a blend in is still low
+        cam.near = key === 'map' || key === 'attract' ? farNear(cam.position.y) : near
       }
       // only the mode's factor eases (into the map, the landing orbit, a rig); the env's density lands as the env blends it
       fogK.current += (fogMode - fogK.current) * Math.min(1, dt * 3)
