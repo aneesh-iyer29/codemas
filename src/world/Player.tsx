@@ -47,6 +47,11 @@ export function Player() {
     w.__codemas = {
       ...w.__codemas,
       teleport: (x: number, y: number, z: number, yaw = player.yaw) => queueTeleport(new THREE.Vector3(x, y - CENTER_UP, z), yaw, null, true),
+      /** Where the body is now: its feet and facing, from the physics body (not the camera). */
+      where: () => {
+        const t = body.current?.translation()
+        return t ? { x: +t.x.toFixed(3), y: +(t.y - CENTER_UP).toFixed(3), z: +t.z.toFixed(3), yaw: +player.yaw.toFixed(4) } : null
+      },
     }
   }, [])
 

@@ -34,8 +34,10 @@ The map is a clock face seen from above, with 12 o'clock to the north (-Z).
 - Tree lights turn on as everyone's solve count grows. The star lights up when Day 12 releases.
 - Snowfall gets heavier each day.
 
-- Before Day 1, the spawn fence can keep everyone in the plaza: set `VITE_LOCK_SPAWN=1` in Vercel when you're
-  ready to lock it (leave it unset while testing). `?lock=1` previews the locked gate locally.
+- Before Day 1 the real site keeps everyone in the spawn plaza: the fence is a 5 m wall, the gate is shut, and it
+  opens by itself at noon ET on Dec 14 by the server's clock (`src/lib/spawnLock.ts`). It's on by default in a
+  production build that isn't the demo. `VITE_LOCK_SPAWN=0` turns it off for a test build, and `?lock` previews it
+  anywhere (with `?asof=` in dev to pick the moment).
 
 Layout constants live in `src/lib/config.ts` (POI names and ids, release times) and `src/world/shape.ts`
 (terrain, tree profile, branch spiral).
