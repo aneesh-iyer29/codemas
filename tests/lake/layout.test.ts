@@ -7,6 +7,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { buildLayout, type Layout } from '../../src/world/sectors/lake/layout.ts'
 import { camps } from '../../src/world/sectors/lake/camps.ts'
+import { featureOn } from '../../src/features/flags.ts'
 
 /** The camps' tip-ups before the camps became fishing camps (git e313ea2^'s layout.ts): x, z and turn, Long Lake first. */
 const TIPUPS: [number, number, number][] = [
@@ -49,4 +50,11 @@ test('with fishing on, each camp hole has its station and solid bucket where its
     assert.deepEqual(on.items[fam], off.items[fam], fam)
   }
   for (const k of ['smoke', 'marks', 'labels', 'tracks'] as const) assert.deepEqual(on[k], off[k], k)
+})
+
+test("the app's call, buildLayout() with no argument, follows the switch: off here, as in production", () => {
+  // the test loader's import.meta.env is empty, as a production build's is while lake isn't in VITE_FEATURES: a default
+  // that ignored the switch would ship the stations and pass every test above
+  assert.equal(featureOn('lake'), false)
+  assert.deepEqual(buildLayout(), off)
 })

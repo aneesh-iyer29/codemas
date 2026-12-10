@@ -314,9 +314,11 @@ function endReveal() {
   run.revealT = 0
   useFishUi.setState({ card: null })
   nextCast(run.sim!, rand)
-  // your first gift ever: two seconds at the tree to watch it land (never under reduced motion, and not when it lands
-  // in a slot kept clear of an unsolved hide, which a full pile's replacement can do: it isn't drawn there)
-  if (firstGift && result && !failed && !prefersReducedMotion() && !currentAvoid().includes(result.gift.slot)) startCut(result.gift.slot)
+  // your first gift ever: two seconds at the tree to watch it land. Never under reduced motion; not when it lands in a
+  // slot kept clear of an unsolved hide, which a full pile's replacement can do (it isn't drawn there); and not when
+  // the tree's answer came after the card and made it golden: the card named it plain, and the cut would show it
+  // golden, with a halo
+  if (firstGift && result && !failed && result.gift.golden === run.golden && !prefersReducedMotion() && !currentAvoid().includes(result.gift.slot)) startCut(result.gift.slot)
   firstGift = false
   // the press that skipped the card doesn't start the next drop
   armed = false
@@ -501,8 +503,9 @@ const mod: ActivityModule<Params> = {
     if (!run.active) return
     // stopped during the first-catch cutaway (Esc, the ×, a lost pointer lock): the camera is at the tree, hundreds of
     // metres from the seat, so leave behind a short veil; the driver holds the cut view until it covers the screen,
-    // then places you and snaps the camera, instead of blending across the world
-    if (cut >= 0 && ctx) void ctx.transition({ out: 250, hold: 150, in: 200 })
+    // then places you and snaps the camera, instead of blending across the world. Not when the map stopped it (M):
+    // nothing holds a view under the map, so the veil would only darken it
+    if (cut >= 0 && ctx && useGame.getState().mode === 'play') void ctx.transition({ out: 250, hold: 150, in: 200 })
     run.active = false
     run.sim = null
     run.reveal = 0
