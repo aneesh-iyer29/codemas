@@ -70,8 +70,8 @@ let tp = 0
 
 /** @internal Queue a body move to these feet, applied at the top of the next tick. The latest queued move wins. */
 export function queueTeleport(feet: THREE.Vector3, yaw: number, pitch: number | null, snap: boolean, bumpTp = true) {
-  // before launch no move lands outside the spawn plaza (spawnLock.ts): whatever asked for it (an activity's teleport
-  // or exit, a held placement), it lands at spawn instead
+  // before launch a move lands only well inside the spawn plaza's fence (standsInsidePlaza, spawnLock.ts): one that
+  // wouldn't, whatever asked for it (an activity's teleport or exit, a held placement), lands at spawn instead
   if (spawnLocked() && !standsInsidePlaza(feet.x, feet.z)) {
     feet = new THREE.Vector3(SPAWN.x, groundHeight(SPAWN.x, SPAWN.z), SPAWN.z)
     yaw = SPAWN.yaw
@@ -104,8 +104,8 @@ export function teleportCount(): number {
 /**
  * Moves the player's feet to `pos` facing `yaw` (queued to the next tick; snaps the camera, bumps presence `tp`).
  * A running activity ends with 'teleport'. With `validate`, the nearest stand spot is used (false if there is none).
- * Before launch, while the spawn plaza is locked (spawnLock.ts), a destination outside it is refused (false): the one
- * asked for, or the stand spot `validate` finds, which can be up to 6 m away.
+ * Before launch, while the spawn plaza is locked (spawnLock.ts), a destination that isn't well inside its fence
+ * (standsInsidePlaza) is refused (false): the one asked for, or the stand spot `validate` finds, up to 6 m away.
  */
 export function teleportPlayer(pos: THREE.Vector3, yaw: number, o: { pitch?: number; validate?: boolean } = {}): boolean {
   const locked = spawnLocked()
