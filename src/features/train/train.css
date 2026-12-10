@@ -1,0 +1,72 @@
+/* The train's card (RideCard.tsx): the destination picker, waiting, and the ride. Liquid Glass, sentence case,
+   tabular figures for times (train.md §7). Lives in the train's own chunk. */
+
+.tr-card {
+  position: relative; display: flex; flex-direction: column;
+  max-height: calc(100dvh - 68px - 168px - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px));
+  padding: 12px 14px 12px; color: var(--text); font: 400 13px/1.4 var(--font);
+  transform-origin: top left; animation: tr-grow 240ms var(--ease-panel) backwards;
+}
+@keyframes tr-grow { from { opacity: 0; transform: scale(0.96); } }
+
+.tr-head { display: flex; align-items: center; gap: 8px; min-height: 30px; }
+.tr-title { flex: 1 1 auto; min-width: 0; margin: 0; font-size: 17px; line-height: 1.25; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tr-icon {
+  flex: none; width: 30px; height: 30px; display: grid; place-items: center; border: 0; border-radius: 50%;
+  background: var(--fill); color: var(--text-2); cursor: pointer;
+  transition: background-color 120ms ease-out, color 120ms ease-out, transform 100ms ease-out;
+}
+.tr-icon:hover { background: var(--fill-2); color: var(--text); }
+.tr-icon:active { transform: scale(0.94); }
+.tr-status { margin: 2px 0 10px; color: var(--text-2); font-variant-numeric: tabular-nums; }
+
+.tr-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.tr-btn { flex: 1 1 auto; min-width: 0; }
+.tr-btn kbd { min-width: 18px; height: 18px; padding: 0 5px; margin-left: 1px; font-size: 10.5px; }
+.btn.primary.tr-btn kbd { background: rgb(255 255 255 / 0.22); color: #fff; box-shadow: inset 0 0 0 0.5px rgb(255 255 255 / 0.35); }
+.tr-btn.is-on { background: var(--accent-soft); color: var(--accent-strong); box-shadow: inset 0 0 0 1px var(--accent-ring); }
+.tr-btn.is-on:hover { background: rgb(10 132 255 / 0.22); }
+
+.tr-toggle {
+  align-self: flex-start; margin: 8px 0 0 -2px; padding: 4px 2px; border: 0; border-radius: 6px; background: none;
+  color: var(--accent-strong); font: 500 13px/1.2 var(--font); cursor: pointer;
+}
+.tr-toggle:hover { text-decoration: underline; text-underline-offset: 2px; }
+
+.tr-stops {
+  flex: 1 1 auto; min-height: 0; margin: 4px -8px 0; padding: 0; list-style: none;
+  overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin;
+}
+.tr-row {
+  display: flex; align-items: center; gap: 6px; width: 100%; min-height: 32px; padding: 4px 10px 4px 6px;
+  border: 0; border-radius: 8px; background: transparent; color: var(--text); font: 400 13px/1.3 var(--font);
+  text-align: left; cursor: pointer;
+}
+.tr-row:hover:not(:disabled), .tr-row:focus-visible { background: var(--accent-strong); color: #fff; outline: none; }
+.tr-row:disabled { cursor: default; color: var(--text-3); }
+.tr-row-check { flex: none; width: 16px; display: grid; place-items: center; color: var(--accent-strong); }
+.tr-row-label { flex: 1 1 auto; min-width: 0; display: grid; }
+.tr-row-name { font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.tr-row-site { font-size: 12px; color: var(--text-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.tr-row-time { flex: none; color: var(--text-2); font-variant-numeric: tabular-nums; }
+.tr-row:hover:not(:disabled) :is(.tr-row-check, .tr-row-site, .tr-row-time),
+.tr-row:focus-visible :is(.tr-row-check, .tr-row-site, .tr-row-time) { color: inherit; }
+.tr-row:disabled .tr-row-time { color: var(--text-3); }
+
+.tr-hint { margin: 10px 0 0; font-size: 12px; line-height: 1.35; color: var(--text-2); }
+
+/* touch: every target at least 44 px, and no key caps */
+.act-shell[data-touch] .tr-row { min-height: 44px; }
+.act-shell[data-touch] .tr-btn { height: 44px; }
+.act-shell[data-touch] .tr-icon { width: 44px; height: 44px; margin: -7px -7px -7px 0; }
+.act-shell[data-touch] .tr-toggle { min-height: 44px; }
+.act-shell[data-touch] .tr-card kbd { display: none; }
+
+@media (prefers-reduced-motion: reduce) { .tr-card { animation: none; } }
+@media (prefers-contrast: more) {
+  .tr-status, .tr-row-site, .tr-row-time, .tr-hint { color: var(--text); }
+}
+@media (forced-colors: active) {
+  .tr-row:hover:not(:disabled), .tr-row:focus-visible { forced-color-adjust: none; background: Highlight; color: HighlightText; }
+  .tr-icon { border: 1px solid ButtonText; }
+}
