@@ -189,11 +189,10 @@ export { featureOn } from '../features/flags'
  * The backend kernel (§2.12), what each feature's `api.ts` builds on: choose `supabaseX(kernel)` or `localX(kernel)` by
  * `kernel.mode` (`'supabase' | 'local'`).
  * - `kernel.rpc<T>(fn, args)` calls a Postgres function in this build's edition (the real event's `live` schema or the
- *   beta's `public`: a migration gives its RPCs and tables to both, as 0003_live_edition.sql says) and rejects with
- *   `Error(code)`: an uppercase code the server raised (once registered with `registerErrorCodes`), `NOT_SIGNED_IN`
- *   for SQLSTATE 42501 (anon calling a function granted to `authenticated` only), `LOCAL_MODE` in local mode, else the
- *   server's message. That includes a unique violation (23505): catch `unique_violation` in your function and raise a
- *   registered code instead.
+ *   beta's `public`; `server_time` and `profile_names` are shared) and rejects with `Error(code)`: an uppercase code
+ *   the server raised (once registered with `registerErrorCodes`), `NOT_SIGNED_IN` for SQLSTATE 42501 (anon calling a
+ *   function granted to `authenticated` only), `LOCAL_MODE` in local mode, else the server's message. That includes a
+ *   unique violation (23505): catch `unique_violation` in your function and raise a registered code instead.
  * - `kernel.userId()` and `kernel.username()`: the signed-in player and their username, or null (also until the first
  *   sign-in check finishes, a moment after load). `kernel.onUser(cb)` hears every change of player: that check
  *   finishing, signing in or out, another account. Per-player state you hold (loaded progress, kv values) belongs to
@@ -202,20 +201,24 @@ export { featureOn } from '../features/flags'
  * - `kernel.kv`: device storage under `codemas:` ({@link LocalKV}); put `kernel.userId()` in per-player keys.
  * - `kernel.demo`: dev builds or `?demo=1`. Fake players, names, seeds and board rows appear only while it is true;
  *   production's local mode invents nobody (in dev, `?demo=0` previews that; add `&bots=0` to hide the presence bots).
- * - `kernel.sb`: the Supabase client (null in local mode), for `postgres_changes` and storage; prefer `rpc`.
+ * - `kernel.sb`: the Supabase client (null in local mode), for `postgres_changes` and storage; prefer `rpc`. Its tables
+ *   are `public`'s, the beta's: during the real event a feature's own data is in `live`.
  * - `kernel.serverTime()`: epoch ms on the server's clock; most code wants `worldNow()`.
  *
  * `registerErrorCodes(['BAD_CATCH'])` adds your migration's codes (matched as whole tokens of the message). The
  * framework's: NOT_SIGNED_IN, NO_PROFILE, NOT_RELEASED, NOT_FOUND, RATE_LIMITED, USERNAME_NOT_ALLOWED, NO_ANSWER_SET,
  * BAD_FEATURE, BAD_PROGRESS, TOO_MANY_IDS (USERNAME_TAKEN is saving a profile under a taken username).
  *
- * Database contract (0002): `current_day()` is never NULL, 0 before Day 1, so guard with
+ * Database contract (0002, 0003): `current_day()` is never NULL, 0 before Day 1, so guard with
  * `if current_day() < 1 then raise exception 'NOT_RELEASED'`; `server_time()` is epoch ms (anon and authenticated).
- * Supabase gives anon and authenticated ALL on every new table, view and sequence in `public`: revoke what no policy
- * uses (an admin view: `with (security_invoker = true)` plus `revoke all on public.<view> from anon, authenticated`;
- * an identity sequence: `revoke all on sequence public.<t>_id_seq from anon, authenticated`). Realtime is private-only:
- * a channel other than `world` (a `postgres_changes` feed) needs its own SELECT policy on `realtime.messages` for its
- * topic in your migration.
+ * Each edition has its own schema: a migration adds a feature's tables and RPCs to `public` (the beta) and `live` (the
+ * real event) alike, the live twin with `search_path = live, pg_temp` (supabase/tests/editions.sql checks the pair).
+ * Supabase gives anon and authenticated ALL on every new table, view and sequence in `public`, and nothing in `live`:
+ * revoke what no policy uses in `public` and grant what the client uses in `live` (an admin view: `with
+ * (security_invoker = true)` plus `revoke all on public.<view> from anon, authenticated`; an identity sequence: `revoke
+ * all on sequence public.<t>_id_seq from anon, authenticated`). Realtime is private-only: a channel other than the
+ * editions' `world` and `live:world` (a `postgres_changes` feed) needs its own SELECT policy on `realtime.messages` for
+ * its topic in your migration, one per edition.
  */
 export { kernel, registerErrorCodes, type Kernel } from '../lib/backend'
 

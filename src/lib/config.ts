@@ -142,13 +142,14 @@ export const REFERENCE_PDF = '/codebusters-reference.pdf'
 export const SHOW_OTHER_PLAYERS = true
 
 /**
- * Presence messages a second the whole project may use (FEATURES.md §2.9, addendum 15). Supabase Pro allows 500 a
- * second as a rolling one-minute average and counts every broadcast once per sender plus once per receiver, so one
- * `world` channel costs about N × Σ(send rates) for N players. Each client slows its own sends to keep its estimate
- * of that total under this number: idle and seated players first, then movers. Unused while SHOW_OTHER_PLAYERS is
- * false; retune it if that comes back on.
+ * Presence messages a second this edition's channel may use (FEATURES.md §2.9, addendum 15). Supabase Pro allows 500 a
+ * second for the whole project as a rolling one-minute average and counts every broadcast once per sender plus once
+ * per receiver, so one channel costs about N × Σ(send rates) for N players. Each client slows its own sends to keep its
+ * estimate of its channel's total under this number: idle and seated players first, then movers. Both editions share
+ * the project but never hear each other's channel, so their shares add up to 350 for the project: the real event gets
+ * 300, the beta's few testers 50 (about three players moving at full rate). Unused while SHOW_OTHER_PLAYERS is false.
  */
-export const PRESENCE_BUDGET = 350
+export const PRESENCE_BUDGET = EDITION === 'live' ? 300 : 50
 
 // Day 1 opens the game: until then the real site keeps everyone inside the spawn plaza (spawnLock.ts).
 export const LAUNCH = releaseAt(1)

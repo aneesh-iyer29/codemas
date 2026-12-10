@@ -22,6 +22,8 @@ const EDITION_DB =
   EDITION === 'live'
     ? { schema: 'live', bucket: 'live-questions', topic: 'live:world' }
     : { schema: 'public', bucket: 'questions', topic: 'world' }
+/** The RPCs both editions share, in `public`: every other one is the edition's own. */
+const SHARED_RPCS = new Set(['server_time', 'profile_names'])
 const query = typeof location !== 'undefined' ? new URLSearchParams(location.search) : null
 /**
  * A demo build: `VITE_DEMO=1`, set on the public site's Vercel project until sign-in opens (delete it at go-live). It
@@ -1018,13 +1020,16 @@ export interface Kernel {
   mode: 'supabase' | 'local'
   /** Dev and demo builds, or `?demo=1`: fake players, names, seeds and board rows. Production's local mode invents nobody. */
   demo: boolean
-  /** The Supabase client (null in local mode), for `postgres_changes` and storage. Prefer `rpc` for calls. */
+  /**
+   * The Supabase client (null in local mode), for `postgres_changes` and storage. Prefer `rpc` for calls: this client's
+   * tables are `public`'s, the beta's, while a feature's own data belongs to the edition (EDITION_DB).
+   */
   sb: SupabaseClient | null
   /**
-   * Calls a Postgres function in this build's edition: `live.` for the real event, `public.` for the beta (EDITION_DB),
-   * so a migration gives a feature's RPCs to both schemas. Rejects with friendlyError codes (`Error('NOT_SIGNED_IN')`,
-   * registered codes; any other error, a unique violation included, keeps its message); in local mode with
-   * `Error('LOCAL_MODE')`.
+   * Calls a Postgres function: the edition's own (`live.` for the real event, `public.` for the beta: EDITION_DB, so a
+   * migration gives a feature's RPCs to both schemas), or one of the SHARED_RPCS, which only `public` has. Rejects with
+   * friendlyError codes (`Error('NOT_SIGNED_IN')`, registered codes; any other error, a unique violation included,
+   * keeps its message); in local mode with `Error('LOCAL_MODE')`.
    */
   rpc<T>(fn: string, args?: Record<string, unknown>): Promise<T>
   /**
@@ -1094,7 +1099,9 @@ export const kernel: Kernel = {
   sb: client,
   async rpc<T>(fn: string, args?: Record<string, unknown>): Promise<T> {
     if (!client) throw new Error('LOCAL_MODE')
-    const { data, error } = await client.schema(EDITION_DB.schema).rpc(fn, args)
+    const { data, error } = SHARED_RPCS.has(fn)
+      ? await client.rpc(fn, args)
+      : await client.schema(EDITION_DB.schema).rpc(fn, args)
     if (error) throw friendlyError(error)
     return data as T
   },
