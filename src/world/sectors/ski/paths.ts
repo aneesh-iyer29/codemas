@@ -87,9 +87,10 @@ export const pathsData = lazy((): Layer & { trails: Trail[] } => {
   }
 
   // --- foot trails (their routes: the biome's TRAILS, which the trees keep clear of), with boot prints, and
-  // boot prints all along the main path (its trodden colour is the ground's own) ---
+  // boot prints all along the main path (its trodden colour is the ground's own), from r 104: inside it the ribbon
+  // lay over the Centre's 3 o'clock walkway and the ring path's red edge ---
   for (const t of TRAILS) trails.push({ pts: t.pts, w: t.w, tint: t.tint, boots: 1 })
-  trails.push({ pts: rlLine([[100, 0], [306, 0]]), w: 3.4, tint: 0, boots: 1 })
+  trails.push({ pts: rlLine([[104, 0], [306, 0]]), w: 3.4, tint: 0, boots: 1 })
 
   // --- shovelled berms along both edges of the path, broken where the trails and the arch meet it ---
   const gaps: [number, number][] = [[104, 112], [113, 120], [165, 173], [175, 182], [195, 203], [236, 244], [300, 999]]
