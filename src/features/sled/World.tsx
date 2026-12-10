@@ -1,8 +1,9 @@
 /**
  * The sled feature's world, mounted near the mill and along the run: the red sled lying by the front gate where a
  * ride starts (its prompt is in entry.ts), a red sled under every other rider (one instanced draw, on their avatars'
- * roots, tilted to the run's slope from their `act.s`: every rider Players draws, out to 160 m), and the house's
- * front door (SledDoor.tsx). None casts a shadow (the feature's one added caster is the course's near firs).
+ * roots, tilted to the run's slope from their `act.s`: every rider Players draws, out to 160 m), the memory rider
+ * (memoryRider.ts, drawn by riderArt.ts: one draw while it rides) and the house's front door (SledDoor.tsx). None casts
+ * a shadow (the feature's one added caster is the course's near firs). One frame loop: the remote sleds and the rider.
  */
 import { useEffect, useMemo } from 'react'
 import * as THREE from 'three'
@@ -12,6 +13,8 @@ import { poiToWorld, poiYaw, SLED_SPOT } from '../../world/sectors/mill/anchors'
 import { gradeAt, RUN_LEN } from '../../world/sectors/mill/run'
 import { DECK_TOP, SEAT_BACK, sledGeometry, sledMaterial } from './sledProp'
 import SledDoor from './SledDoor'
+import { rider, startRider, stepRider } from './memoryRider'
+import { riderFrame, riderMesh } from './riderArt'
 
 /**
  * Sleds drawn under other riders: those within FAR m of the camera whose avatars are shown (their anchors visible),
@@ -27,6 +30,9 @@ const _e = new THREE.Euler(0, 0, 0, 'YXZ')
 const ONE = new THREE.Vector3(1, 1, 1)
 
 // the nearest riders this frame, nearest first: squared distance, then x, y, z, yaw and s for each
+/** dev: the memory rider held where it is (`__codemas.sled.rider({ hold: true })`), for pictures */
+let held = false
+
 const nearKey = new Float64Array(MAX)
 const nearDat = new Float64Array(MAX * 5)
 let nearN = 0
@@ -62,9 +68,30 @@ export default function SledWorld() {
     return m
   }, [])
   useEffect(() => () => remote.dispose(), [remote])
+  const ghost = useMemo(() => riderMesh(), [])
+  useEffect(() => {
+    if (!import.meta.env.DEV) return
+    // dev: `__codemas.sled.rider({ go: true })` sets one off from the top now; `s` sets it off and takes it down the run
+    // to s at once, `r` (0–1) picks its cap, `hold` stops it where it is (or lets it go on). Returns where it is.
+    const w = window as unknown as { __codemas?: Record<string, unknown> }
+    const dev = (w.__codemas ??= {})
+    dev.sled = {
+      ...((dev.sled ?? {}) as Record<string, unknown>),
+      rider: (o: { go?: boolean; s?: number; r?: number; hold?: boolean } = {}) => {
+        if (o.hold !== undefined) held = o.hold
+        if (o.go || o.s !== undefined) {
+          const r = o.r ?? Math.random()
+          startRider(() => r)
+          if (o.s !== undefined) while (rider.phase === 'ride' && !rider.leaving && rider.s < o.s) stepRider(1 / 60, true, true)
+        }
+        return { ...rider }
+      },
+    }
+  }, [])
 
-  useFeatureFrame((state) => {
+  useFeatureFrame((state, dt) => {
     const cam = state.camera.position
+    riderFrame(ghost, cam, held ? 0 : dt)
     nearN = 0
     forEachRemote((id, pose, r) => {
       const act = r.state.act
@@ -97,6 +124,7 @@ export default function SledWorld() {
     <group name="sled-world">
       <mesh name="sled-red" geometry={sledGeometry()} material={sledMaterial()} position={[spot.x, spot.y, spot.z]} rotation={[0, spot.yaw, 0]} receiveShadow />
       <primitive object={remote} />
+      <primitive object={ghost} />
       <SledDoor />
     </group>
   )
