@@ -11,9 +11,10 @@ import { useFrame } from '@react-three/fiber'
 import { Text } from '@react-three/drei'
 import * as THREE from 'three'
 import { Detail, FONT_BODY, FONT_DISPLAY, type HidingSpot } from './kit'
+import { registerSpotReach } from '../../activity/prompts'
 import { type ColliderDef, FixedColliders, glowMaterial, propMaterial, propMaterialBare } from '../sectors/scatter'
 import type { Built } from '../sectors/mill/asm'
-import { buildPoi, type PShape } from '../sectors/mill/poi'
+import { buildPoi, INTERIOR, inInterior, type PShape } from '../sectors/mill/poi'
 import { HOUSE, HOUSE_SPOTS } from '../sectors/mill/house'
 import { decalMaterial, glassMaterial, iceMaterial, puffGeometry, smokeMaterial, twinkleMaterial, twinkleTime, updateSmoke } from '../sectors/mill/mats'
 
@@ -25,6 +26,14 @@ export const SPOTS: HidingSpot[] = [
   { id: 'sacks', label: 'Under the Christmas tree, behind the sack of presents', ...at(HOUSE_SPOTS.sacks) },
   { id: 'cart', label: 'In the toy cart on the window seat', ...at(HOUSE_SPOTS.cart) },
 ]
+
+/**
+ * No reaching a gift through the walls (build-sled.md item 7, sled.md §3.9): the house's three spots answer only to a
+ * player standing in the room (feet inside the walls' inner faces, under the ceiling). The doorway is the only way in,
+ * and its door is the sled's. Every other spot id (none today) stays reachable.
+ */
+const HOUSE_SPOT_IDS = new Set(SPOTS.map((s) => s.id))
+registerSpotReach('mill', (spotId, local) => !HOUSE_SPOT_IDS.has(spotId) || (inInterior(local.x, local.z) && local.y > -0.5 && local.y < INTERIOR.ceilY))
 
 // 2 chimneys x 6 puffs here + 4 x 7 in the sector = 40 transparent puffs for the whole part (budget: <= 40)
 const PUFFS = 6

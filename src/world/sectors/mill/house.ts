@@ -1,8 +1,8 @@
 /**
  * The house at the bottom of the hill (the POI's centrepiece, from the ending of Lois Lowry's *The Giver*): a warm red
  * cottage deep in snow, every window glowing amber, strings of coloured lights along its eaves, gables, porch and
- * fence, a wreath over the door, a sled leaning on the porch rail, smoke from the chimney; and through the open
- * doorway one cosy room: a fire in the hearth, the decorated tree behind the big front window, an armchair, a table
+ * fence, a wreath over the door, smoke from the chimney; and through the doorway (its red door, the sled feature's,
+ * opens once you have ridden down the hill) one cosy room: a fire in the hearth, the decorated tree behind the big front window, an armchair, a table
  * with a lamp, a rug, shelves, a window seat with a toy cart, a spinning wheel by the fire. In front, a picket-fenced
  * yard with a lit fir, a snowman, a lantern-hung arbour over the gate.
  *
@@ -28,8 +28,8 @@ const SPAN = HW + OV
 /** The porch: deck depth in front of the wall, roof heights at the wall and at its front edge. */
 const PORCH = { d: 2.25, y0: 3.45, y1: 2.95 }
 
-/** Openings in the front wall (house-local): the doorway (1.6 × 2.5 m above the floor, its leaves folded back
- *  inside) and the two front windows, open to the room behind faint glass. */
+/** Openings in the front wall (house-local): the doorway (1.6 × 2.5 m above the floor; its two leaves are the sled
+ *  feature's SledDoor) and the two front windows, open to the room behind faint glass. */
 const DOOR = { x0: -0.8, x1: 0.8, y1: 2.62 }
 const WIN_L = { x0: -3.75, x1: -1.45, y0: 0.9, y1: 2.4 }
 const WIN_R = { x0: 1.3, x1: 3.7, y0: 0.85, y1: 2.5 }
@@ -385,8 +385,9 @@ export function buildHouse(ext: Asm, inside: Asm, bulbs: Bulbs, cs: PShape[]) {
   // ---- the front: door frame and threshold, the wreath, a garland round the door, window boxes, the porch
   {
     const zf = HD + 0.02
-    for (const s of [-1, 1]) ext.cbox(0.16, DOOR.y1, 0.36, WHITE, { pos: [s * (DOOR.x1 + 0.08), DOOR.y1 / 2, HD - 0.1] })
-    ext.cbox(DOOR.x1 * 2 + 0.5, 0.2, 0.36, WHITE, { pos: [0, DOOR.y1 + 0.1, HD - 0.1] })
+    // (the jambs and lintel stand 1 cm proud of the wall's cut edges, so their faces never fight the clapboard's)
+    for (const s of [-1, 1]) ext.cbox(0.17, DOOR.y1, 0.36, WHITE, { pos: [s * (DOOR.x1 + 0.075), DOOR.y1 / 2, HD - 0.1] })
+    ext.cbox(DOOR.x1 * 2 + 0.5, 0.21, 0.36, WHITE, { pos: [0, DOOR.y1 + 0.095, HD - 0.1] })
     ext.box(DOOR.x1 * 2 + 0.3, F + 0.02, 0.6, '#9a9083', { pos: [0, 0, HD - 0.05] })
     ext.at([0, DOOR.y1 + 0.38, zf + 0.12], 0, () => wreath(ext, 0.24))
     // garland swagged round the doorway, bulbs in it
@@ -462,9 +463,7 @@ export function buildHouse(ext: Asm, inside: Asm, bulbs: Bulbs, cs: PShape[]) {
       ext.cyl(0.24, 0.2, 0.3, 10, '#8a6440', { bare: true })
       for (let k = 0; k < 6; k++) ext.ball(0.13, 0.17, 0.13, '#6b4a2e', { pos: [cos(k) * 0.1, 0.34, sin(k) * 0.1], w: 5, h: 4, bare: true })
     })
-    // the sled stood on its tail against the porch rail, right of the steps, nose up
-    ext.at([2.75, 0.63, postZ + 0.22], [-0.35, 0, 0], () => ext.at([0, 0, 0], [0, PI / 2, PI / 2], () => sled(ext, 1.3, false)))
-    cs.push({ kind: 'box', x: ox + 2.75, y: 0.6, z: oz + postZ + 0.3, hx: 0.35, hy: 0.6, hz: 0.2 })
+    // (no sled on the porch: the one red sled lies by the front gate, the sled feature's, where a ride starts)
   }
   // ---- the side and back windows (glowing panes), green shutters on the sides
   for (const s of [-1, 1]) for (const z of s < 0 ? [-3.9, 1.4] : [-2.9, 0]) litWindow(ext, inside, 'x', s, s * (IX + T / 2), z, 1.1, 2.3, 1.0, GREEN)
@@ -521,17 +520,10 @@ export function buildHouse(ext: Asm, inside: Asm, bulbs: Bulbs, cs: PShape[]) {
   }
   holedWall(a, -IX, IX, 1.02, 1.09, IZ - 0.05, IZ - inn, front, '#5a4130')
   a.box(2 * IX, 0.07, 0.05, '#5a4130', { pos: [0, 1.02, -IZ + 0.04] })
-  // the doorway inside: a painted frame, the two door leaves folded back against the jambs, a mat, coat pegs
+  // the doorway inside: a painted frame, a mat, coat pegs. The door's two red leaves and their colliders are the sled
+  // feature's (src/features/sled/SledDoor.tsx): shut until you have ridden down the hill, then swung in.
   for (const s of [-1, 1]) a.cbox(0.12, DOOR.y1 - F, 0.06, '#5a3a2a', { pos: [s * (DOOR.x1 + 0.06), (DOOR.y1 + F) / 2, IZ - 0.04] })
   a.cbox(DOOR.x1 * 2 + 0.24, 0.14, 0.06, '#5a3a2a', { pos: [0, DOOR.y1 + 0.07, IZ - 0.04] })
-  for (const s of [-1, 1])
-    a.at([s * (DOOR.x1 - 0.04), F, IZ - 0.42], 0, () => {
-      a.box(0.06, DOOR.y1 - F - 0.04, 0.8, '#2f5a46', {})
-      for (const y of [0.35, 1.25]) a.cbox(0.08, 0.6, 0.62, '#36664f', { pos: [0, y + 0.3, 0] })
-      a.cbox(0.08, 0.5, 0.5, '#cfe0ea', { pos: [0, 2.0, 0], glow: true, intensity: 0.9 })
-      a.ball(0.06, 0.06, 0.06, '#c9a54a', { pos: [-s * 0.05, 1.05, -0.3], w: 5, h: 4 })
-    })
-  for (const s of [-1, 1]) cs.push({ kind: 'box', x: ox + s * (DOOR.x1 - 0.04), y: 1.3, z: oz + IZ - 0.42, hx: 0.04, hy: 1.2, hz: 0.4 })
   a.box(1.3, 0.015, 0.8, boardsFn('#8a3a2c', 0.08, 'x', 0.8), { pos: [0, F, IZ - 0.65] })
   a.cbox(0.4, 0.07, 0.05, '#5a4130', { pos: [-1.15, 1.75, IZ - 0.05] })
   a.beam([-1.05, 1.72, IZ - 0.12], [-1.03, 0.95, IZ - 0.14], [0.16, 0.04], '#b8312b')
@@ -944,10 +936,10 @@ export function buildYard(yard: Asm, bulbs: Bulbs, cs: PShape[]) {
     decorateFir(yard, bulbs, [x, -0.05, z], h, r, skirt, { turns: 5, n: 78, baubles: 22, size: 0.16, seed: 0.4, intensity: 3.3 })
     cs.push({ kind: 'cyl', x, y: 1.5, z, r: 0.4, hh: 1.5 })
   }
-  // the snowman, a sled left by the side gate, potted firs by the porch steps, holly at the porch's corners
+  // the snowman, potted firs by the porch steps, holly at the porch's corners (the side gate is kept clear: the sled
+  // run's glide comes in through it)
   yard.at([SNOWMAN.x, -0.05, SNOWMAN.z], SNOWMAN.yaw, () => snowman(yard))
   cs.push({ kind: 'cyl', x: SNOWMAN.x, y: 1.0, z: SNOWMAN.z, r: 0.55, hh: 1.0 })
-  yard.at([7.3, 0, 7.4], 2.4, () => sled(yard, 1.3, true))
   for (const s of [-1, 1]) {
     const px = s * 1.75, pz = HOUSE.z + HD + PORCH.d + 0.45
     yard.at([px, 0, pz], 0, () => {

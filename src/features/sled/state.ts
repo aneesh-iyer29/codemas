@@ -85,6 +85,34 @@ const DOOR_FORCE: 'open' | 'shut' | null = (() => {
   return v === 'open' || v === 'shut' ? v : null
 })()
 
+/**
+ * Is the house door open for this player today (sled.md §3.9 "Open rule" and "No hard locks")? Open once they have
+ * reached the bottom, or when the ride's chunk failed to load three times in a row today. `?sledDoor=open|shut`
+ * overrides in dev.
+ */
+export function doorOpenToday(): boolean {
+  if (DOOR_FORCE) return DOOR_FORCE === 'open'
+  return loadDay().arrived || failOpenToday()
+}
+
+/** This device's failed loads of the ride today, in a row (a load that works clears it). */
+const failKey = (day: number): string => `sled:loadfail:${day}`
+const FAILS_TO_OPEN = 3
+
+/** Counts the ride's chunk loading or failing; the third failure in a row opens the door for the day, logged. */
+export function noteLoad(ok: boolean): void {
+  const key = failKey(today())
+  const n = kernel.kv.read<number>(key, 0)
+  if (ok) {
+    if (n) kernel.kv.write(key, undefined)
+    return
+  }
+  kernel.kv.write(key, n + 1)
+  if (n + 1 === FAILS_TO_OPEN) console.error(`[codemas] sled: the ride failed to load ${FAILS_TO_OPEN} times in a row, so the house door opens for today`)
+}
+
+export const failOpenToday = (): boolean => kernel.kv.read<number>(failKey(today()), 0) >= FAILS_TO_OPEN
+
 /** Hears changes to today's record (this tab and others), the player changing, and the day turning over. */
 export function onDayRecord(cb: () => void): () => void {
   let key = dayKey(today())
