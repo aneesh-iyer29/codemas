@@ -1,7 +1,7 @@
 /**
  * What skyview's stations need the two POIs to keep (skyview.md §4.2, §9.1, §10): the lamp-room gift spot at least
  * 4 m from the spyglass, the blanket reserve on the star plaza free of props and colliders, and the telescope station
- * at the foot of poi.ts's observing ladder, wherever that is.
+ * clear of the observatory's colliders, at the foot of its observing ladder as poi.ts builds it.
  */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
@@ -42,14 +42,37 @@ test('the blanket reserve (plaza angles ±30–50°, R 6.8–9.6) holds no colli
   }
 })
 
-test("the telescope station stands just in front of the ladder's foot", () => {
-  // the ladder's rails meet the floor 0.6 m in front of its centre (poi.ts), turned by its yaw
-  const foot = [LADDER.x + Math.sin(LADDER.yaw) * 0.6, LADDER.z + Math.cos(LADDER.yaw) * 0.6]
+test('the telescope station stands clear of every collider, just in front of the ladder as poi.ts builds it', () => {
+  // checked against the built observatory, not LADDER, so a ladder moved in the build alone, or a station that ends up
+  // in the pier or the furniture, fails here
+  const b = buildObservatory()
+  type Shape = (typeof b.colliders)[number]
   const f = OBSERVATORY
-  const root = STATIONS.scope.root
-  const dx = root.x - f.cx, dz = root.z - f.cz
-  const local = [dx * f.cos - dz * f.sin, dx * f.sin + dz * f.cos]
-  const d = Math.hypot(local[0] - foot[0], local[1] - foot[1])
+  const toLocal = (p: { x: number; z: number }) => {
+    const dx = p.x - f.cx, dz = p.z - f.cz
+    return [dx * f.cos - dz * f.sin, dx * f.sin + dz * f.cos]
+  }
+  // how far a POI-local point is from a collider's footprint (0 inside it; a box turns about Y by ry)
+  const gap = (c: Shape, x: number, z: number) => {
+    if (c.kind !== 'box') return Math.max(Math.hypot(x - c.x, z - c.z) - c.r, 0)
+    const ry = c.ry ?? 0, dx = x - c.x, dz = z - c.z
+    const lx = dx * Math.cos(ry) - dz * Math.sin(ry), lz = dx * Math.sin(ry) + dz * Math.cos(ry)
+    return Math.hypot(Math.max(Math.abs(lx) - c.hx, 0), Math.max(Math.abs(lz) - c.hz, 0))
+  }
+  const [rx, rz] = toLocal(STATIONS.scope.root)
+  const [ex, ez] = toLocal(STATIONS.scope.exitFeet)
+  for (const c of b.colliders) {
+    const at = `a ${c.kind} collider at (${c.x.toFixed(2)}, ${c.z.toFixed(2)})`
+    assert.ok(gap(c, rx, rz) >= 0.3, `${at} crowds where the player stands`)
+    assert.ok(gap(c, ex, ez) >= 0.3, `${at} crowds where the player steps off`)
+  }
+  // the ladder as built: the station's nearest collider, a turned box of a ladder's size
+  const lad = b.colliders.reduce((m, c) => (gap(c, rx, rz) < gap(m, rx, rz) ? c : m))
+  assert.ok(lad.kind === 'box' && Math.abs(lad.hy * 2 - LADDER.top) < 0.5 && lad.hx < 0.6 && lad.hz < 0.9, 'the nearest collider is the ladder')
+  // its rails meet the floor 0.6 m in front of its centre, turned by its yaw
+  const ry = lad.ry ?? 0
+  const foot = [lad.x + Math.sin(ry) * 0.6, lad.z + Math.cos(ry) * 0.6]
+  const d = Math.hypot(rx - foot[0], rz - foot[1])
   assert.ok(d > 0.5 && d < 1.2, `${d.toFixed(2)} m from the ladder's foot`)
-  assert.ok(local[1] > foot[1], 'in front of it (toward the door), not under the ladder')
+  assert.ok((rx - foot[0]) * Math.sin(ry) + (rz - foot[1]) * Math.cos(ry) > 0, 'in front of it (toward the door), not under the ladder')
 })
