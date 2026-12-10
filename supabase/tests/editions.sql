@@ -4,24 +4,84 @@
 -- It changes nothing (everything runs in one transaction that rolls back) and stops at the first failed check.
 begin;
 
--- Every live RPC is its public twin line for line: only "live." / "public." and the search_path may differ.
+-- Twins: every public function but the shared ones has a live twin and nothing else is in live; each twin is its
+-- public original line for line once "public." and "live." are dropped. Dropping them hides a schema swap, so live
+-- bodies may name only the shared helpers in public, and no public body may name live at all.
 do $$
 declare
+  shared constant text[] := array['server_time', 'profile_names',                     -- RPCs both editions call
+                                  'normalize_handle', 'enforce_clean_username',       -- the username check
+                                  'codemas_score', 'json_bytes', 'beta_puzzles_locked'];
   f text;
   pub text;
   liv text;
+  bad text;
   norm constant text := '\m(public|live)\.';
 begin
-  foreach f in array array['submit_answer', 'find_question', 'my_finds', 'get_question', 'can_read_question_file',
-                           'my_solves', 'leaderboard', 'global_progress', 'current_day', 'save_activity', 'load_activity']
-  loop
+  select string_agg(coalesce(p.proname, l.proname), ', ') into bad
+  from (select proname from pg_proc where pronamespace = 'public'::regnamespace and prokind = 'f' and proname <> all (shared)
+          and not exists (select 1 from pg_depend d where d.classid = 'pg_proc'::regclass and d.objid = pg_proc.oid and d.deptype = 'e')) p
+  full join (select proname from pg_proc where pronamespace = 'live'::regnamespace) l using (proname)
+  where p.proname is null or l.proname is null;
+  if bad is not null then raise exception 'functions without a twin in the other edition: %', bad; end if;
+
+  for f in select proname from pg_proc where pronamespace = 'live'::regnamespace order by 1 loop
     select regexp_replace(regexp_replace(pg_get_functiondef(p.oid), norm, '', 'g'), 'search_path TO ''public''', 'search_path TO ''E''')
       into pub from pg_proc p where p.pronamespace = 'public'::regnamespace and p.proname = f;
     select regexp_replace(regexp_replace(pg_get_functiondef(p.oid), norm, '', 'g'), 'search_path TO ''live''', 'search_path TO ''E''')
       into liv from pg_proc p where p.pronamespace = 'live'::regnamespace and p.proname = f;
-    if pub is null or liv is null then raise exception 'missing twin for %', f; end if;
     if pub <> liv then raise exception E'live.% differs from public.%:\n--- public\n%\n--- live\n%', f, f, pub, liv; end if;
   end loop;
+
+  select string_agg(distinct p.proname || ' -> public.' || m[1], ', ') into bad
+  from pg_proc p, regexp_matches(p.prosrc, '\mpublic\.([A-Za-z_]+)', 'g') m
+  where p.pronamespace = 'live'::regnamespace and m[1] not in ('profiles', 'codemas_score', 'json_bytes');
+  if bad is not null then raise exception 'live functions reach into public beyond the shared helpers: %', bad; end if;
+
+  -- (beta_puzzles_locked names live only in its message, which says where real puzzles go)
+  select string_agg(p.proname, ', ') into bad
+  from pg_proc p
+  where p.pronamespace = 'public'::regnamespace and p.proname <> 'beta_puzzles_locked' and p.prosrc ~ '\mlive\.';
+  if bad is not null then raise exception 'public functions name live: %', bad; end if;
+end $$;
+
+-- Table twins: each live table has its public original's columns and row policies, schema names aside. Constraints
+-- may be stricter in live (the calendar check, on delete restrict), so they aren't compared.
+do $$
+declare bad text;
+begin
+  with cols as (
+    select n.nspname as s, c.relname as t, a.attname as col,
+           format_type(a.atttypid, a.atttypmod) || case when a.attnotnull then ' not null' else '' end
+             || coalesce(' default ' || regexp_replace(pg_get_expr(d.adbin, d.adrelid), '\m(public|live)\.', '', 'g'), '')
+             || case when a.attidentity <> '' then ' identity ' || a.attidentity::text else '' end as def
+    from pg_attribute a
+    join pg_class c on c.oid = a.attrelid
+    join pg_namespace n on n.oid = c.relnamespace
+    left join pg_attrdef d on d.adrelid = a.attrelid and d.adnum = a.attnum
+    where n.nspname in ('public', 'live') and c.relkind = 'r' and a.attnum > 0 and not a.attisdropped
+      and c.relname in (select relname from pg_class where relnamespace = 'live'::regnamespace and relkind = 'r')
+  )
+  select string_agg(distinct coalesce(p.t, l.t) || '.' || coalesce(p.col, l.col), ', ') into bad
+  from (select * from cols where s = 'public') p
+  full join (select * from cols where s = 'live') l on l.t = p.t and l.col = p.col
+  where p.def is distinct from l.def;
+  if bad is not null then raise exception 'live and public columns differ: %', bad; end if;
+
+  with pol as (
+    select schemaname as s, tablename as t, policyname as name,
+           concat_ws(' | ', cmd, permissive, roles::text,
+                     regexp_replace(coalesce(qual, ''), '\m(public|live)\.', '', 'g'),
+                     regexp_replace(coalesce(with_check, ''), '\m(public|live)\.', '', 'g')) as def
+    from pg_policies
+    where schemaname in ('public', 'live')
+      and tablename in (select relname from pg_class where relnamespace = 'live'::regnamespace and relkind = 'r')
+  )
+  select string_agg(coalesce(p.t, l.t) || ' "' || coalesce(p.name, l.name) || '"', ', ') into bad
+  from (select * from pol where s = 'public') p
+  full join (select * from pol where s = 'live') l on l.t = p.t and l.name = p.name
+  where p.def is distinct from l.def;
+  if bad is not null then raise exception 'live and public row policies differ: %', bad; end if;
 end $$;
 
 -- live holds exactly these objects, and every live function pins search_path = live, pg_temp.
@@ -30,9 +90,6 @@ begin
   if (select array_agg(relname::text order by relname) from pg_class where relnamespace = 'live'::regnamespace and relkind in ('r', 'v', 'm', 'p', 'f'))
      <> array['activity_progress', 'answers', 'attempts', 'finds', 'questions', 'solves', 'visits'] then
     raise exception 'unexpected relations in live';
-  end if;
-  if (select count(*) from pg_proc where pronamespace = 'live'::regnamespace) <> 11 then
-    raise exception 'unexpected functions in live';
   end if;
   if exists (select 1 from pg_proc where pronamespace = 'live'::regnamespace
              and (not prosecdef or proconfig is distinct from array['search_path=live, pg_temp'])) then
@@ -137,21 +194,50 @@ begin
   exception when raise_exception then
     if sqlerrm not like 'BETA_PUZZLE_LOCKED%' then raise; end if;
   end;
+  begin
+    truncate public.answers;
+    raise exception 'beta answers truncated while locked';
+  exception when raise_exception then
+    if sqlerrm not like 'BETA_PUZZLE_LOCKED%' then raise; end if;
+  end;
+  begin
+    truncate public.questions cascade;
+    raise exception 'beta questions truncated while locked';
+  exception when raise_exception then
+    if sqlerrm not like 'BETA_PUZZLE_LOCKED%' then raise; end if;
+  end;
   perform set_config('codemas.edit_beta', 'on', true);
   update public.questions set title = title where day = 1;
   perform set_config('codemas.edit_beta', '', true);
 end $$;
 
--- Realtime: each edition's channel admits players with a profile, and only its own topic.
+-- A real day that players have found or solved can't be deleted out from under them.
+do $$
+declare uid uuid := (select id from public.profiles limit 1);
+begin
+  if uid is null then raise notice 'no profile: delete check skipped'; return; end if;
+  insert into live.finds (user_id, day) values (uid, 7) on conflict do nothing;
+  begin
+    delete from live.questions where day = 7;
+    raise exception 'a found live day was deleted';
+  exception when foreign_key_violation then null;
+  end;
+  delete from live.finds where user_id = uid and day = 7;
+  delete from live.questions where day = 7;  -- nobody's progress: fine (rolled back below)
+end $$;
+
+-- Realtime: each edition's channel admits players with a profile, and only its own topic. Sending goes by the INSERT
+-- policies; receiving, and joining, which Realtime checks the same way, by the SELECT ones.
 do $$
 declare
   uid uuid := (select id from public.profiles limit 1);
   t text;
   ok boolean;
+  n int;
 begin
   if uid is null then raise notice 'no profile: realtime checks skipped'; return; end if;
+  perform set_config('request.jwt.claims', json_build_object('sub', uid, 'role', 'authenticated')::text, true);
   foreach t in array array['world', 'live:world', 'beta:world'] loop
-    perform set_config('request.jwt.claims', json_build_object('sub', uid, 'role', 'authenticated')::text, true);
     perform set_config('realtime.topic', t, true);
     set local role authenticated;
     begin
@@ -161,6 +247,27 @@ begin
     end;
     reset role;
     if ok <> (t in ('world', 'live:world')) then raise exception 'realtime send on % allowed: %', t, ok; end if;
+  end loop;
+  foreach t in array array['world', 'live:world', 'beta:world'] loop
+    perform set_config('realtime.topic', t, true);
+    set local role authenticated;
+    select count(*) into n from realtime.messages where event = 'probe';
+    reset role;
+    if (n > 0) <> (t in ('world', 'live:world')) then raise exception 'realtime receive on % allowed: %', t, n > 0; end if;
+  end loop;
+  -- signed in without a profile: neither edition
+  perform set_config('request.jwt.claims', json_build_object('sub', gen_random_uuid(), 'role', 'authenticated')::text, true);
+  foreach t in array array['world', 'live:world'] loop
+    perform set_config('realtime.topic', t, true);
+    set local role authenticated;
+    begin
+      insert into realtime.messages (topic, extension, payload, event, private) values (t, 'broadcast', '{}', 'probe', true);
+      ok := true;
+    exception when insufficient_privilege then ok := false;
+    end;
+    select count(*) into n from realtime.messages where event = 'probe';
+    reset role;
+    if ok or n > 0 then raise exception 'realtime % open to an account without a profile', t; end if;
   end loop;
 end $$;
 
