@@ -625,8 +625,10 @@ export function Spawn() {
       <Fence />
       <Lamp x={SPAWN.x - 5} z={SPAWN.z - 30} />
       <Lamp x={SPAWN.x + 5} z={SPAWN.z - 30} />
-      <Lamp x={SPAWN.x - 7.5} z={SPAWN.z - 44} />
-      <Lamp x={SPAWN.x + 7.5} z={SPAWN.z - 44} />
+      {/* the outer pair stands 1.1 m clear of the locked wall, so a player walks past it rather than wedging in a gap
+          narrower than the capsule */}
+      <Lamp x={SPAWN.x - 7.5} z={SPAWN.z - 43.5} />
+      <Lamp x={SPAWN.x + 7.5} z={SPAWN.z - 43.5} />
       <Campfire x={SPAWN.x - 9} z={SPAWN.z + 5} />
     </group>
   )
