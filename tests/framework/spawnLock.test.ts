@@ -4,7 +4,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { LAUNCH, SPAWN } from '../../src/lib/config.ts'
-import { insideSpawnPlaza, lockedAt, lockFlag, SPAWN_PLAZA, WAIT_MS, type LockClock } from '../../src/lib/spawnLock.ts'
+import { insideSpawnPlaza, lockedAt, lockFlag, SPAWN_PLAZA, standsInsidePlaza, WAIT_MS, type LockClock } from '../../src/lib/spawnLock.ts'
 
 const L = LAUNCH.getTime()
 const DAY = 86_400_000
@@ -59,9 +59,26 @@ test('before the server answers the gate stays shut for WAIT_MS, then goes by th
 })
 
 test('the plaza is the circle Spawn.tsx fences: 34 m around a point 12 m in front of spawn', () => {
-  assert.deepEqual(SPAWN_PLAZA, { x: SPAWN.x, z: SPAWN.z - 12, r: 34 })
+  assert.deepEqual(SPAWN_PLAZA, { x: SPAWN.x, z: SPAWN.z - 12, r: 34, inner: 32.5 })
   assert.equal(insideSpawnPlaza(SPAWN.x, SPAWN.z), true)
   assert.equal(insideSpawnPlaza(SPAWN_PLAZA.x + 33.9, SPAWN_PLAZA.z), true)
   assert.equal(insideSpawnPlaza(SPAWN_PLAZA.x, SPAWN_PLAZA.z - 34.5), false)
   assert.equal(insideSpawnPlaza(SPAWN_PLAZA.x, SPAWN_PLAZA.z - 34.5, 1), true)
+})
+
+test('a locked-plaza move lands only where a body fits inside the shut gate and the wall', () => {
+  // Spawn.tsx's locked fence: a ring of 0.3 m half-thick walls on chords of the 34 m circle (about 3.2 m each), and the
+  // gate's 0.3 m half-thick cuboid across the 10 m gap toward the tree. The player's capsule is 0.38 m in radius.
+  const CAPSULE = 0.38
+  const GATE_HALF = 5
+  const gateInner = Math.sqrt(34 ** 2 - GATE_HALF ** 2) - 0.3
+  const n = Math.round(((Math.PI * 2 - (2 * GATE_HALF) / 34) * 34) / 3.2)
+  const wallInner = 34 * Math.cos((Math.PI * 2 - (2 * GATE_HALF) / 34) / n / 2) - 0.3
+  assert.ok(SPAWN_PLAZA.inner + CAPSULE < gateInner, `inner ${SPAWN_PLAZA.inner} m clears the gate's face at ${gateInner.toFixed(2)} m`)
+  assert.ok(SPAWN_PLAZA.inner + CAPSULE < wallInner, `inner ${SPAWN_PLAZA.inner} m clears the wall's face at ${wallInner.toFixed(2)} m`)
+  assert.equal(standsInsidePlaza(SPAWN.x, SPAWN.z), true)
+  assert.equal(standsInsidePlaza(SPAWN_PLAZA.x, SPAWN_PLAZA.z - 32.4), true)
+  // just inside the fence's circle but in the shut gate, and just outside it: neither is a place to land
+  assert.equal(standsInsidePlaza(SPAWN_PLAZA.x, SPAWN_PLAZA.z - 33.6), false)
+  assert.equal(standsInsidePlaza(SPAWN_PLAZA.x - 24.3, SPAWN_PLAZA.z - 24.3), false)
 })

@@ -5,7 +5,9 @@
  */
 import * as THREE from 'three'
 import { create } from 'zustand'
-import { insideSpawnPlaza, spawnLocked } from '../lib/spawnLock'
+import { SPAWN } from '../lib/config'
+import { spawnLocked, standsInsidePlaza } from '../lib/spawnLock'
+import { groundHeight } from '../world/shape'
 import { compileAsDrawn, prefersReducedMotion, warmObject } from './hooks'
 import { findStandSpot } from './standSpot'
 import { activeId, endActivity } from './store'
@@ -68,6 +70,13 @@ let tp = 0
 
 /** @internal Queue a body move to these feet, applied at the top of the next tick. The latest queued move wins. */
 export function queueTeleport(feet: THREE.Vector3, yaw: number, pitch: number | null, snap: boolean, bumpTp = true) {
+  // before launch no move lands outside the spawn plaza (spawnLock.ts): whatever asked for it (an activity's teleport
+  // or exit, a held placement), it lands at spawn instead
+  if (spawnLocked() && !standsInsidePlaza(feet.x, feet.z)) {
+    feet = new THREE.Vector3(SPAWN.x, groundHeight(SPAWN.x, SPAWN.z), SPAWN.z)
+    yaw = SPAWN.yaw
+    pitch = null
+  }
   queued = { feet: feet.clone(), yaw, pitch, snap, bumpTp }
 }
 /** @internal driver */
@@ -95,14 +104,16 @@ export function teleportCount(): number {
 /**
  * Moves the player's feet to `pos` facing `yaw` (queued to the next tick; snaps the camera, bumps presence `tp`).
  * A running activity ends with 'teleport'. With `validate`, the nearest stand spot is used (false if there is none).
- * Before launch, while the spawn plaza is locked (spawnLock.ts), destinations outside it are refused (false).
+ * Before launch, while the spawn plaza is locked (spawnLock.ts), a destination outside it is refused (false): the one
+ * asked for, or the stand spot `validate` finds, which can be up to 6 m away.
  */
 export function teleportPlayer(pos: THREE.Vector3, yaw: number, o: { pitch?: number; validate?: boolean } = {}): boolean {
-  if (spawnLocked() && !insideSpawnPlaza(pos.x, pos.z)) return false
+  const locked = spawnLocked()
+  if (locked && !standsInsidePlaza(pos.x, pos.z)) return false
   let feet = pos
   if (o.validate) {
     const s = findStandSpot(pos, { facing: yaw })
-    if (!s) return false
+    if (!s || (locked && !standsInsidePlaza(s.x, s.z))) return false
     feet = s
   }
   if (activeId()) endActivity('teleport')

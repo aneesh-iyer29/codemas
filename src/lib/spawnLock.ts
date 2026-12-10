@@ -1,12 +1,13 @@
 /**
  * The pre-launch spawn lock: until Day 1 opens (LAUNCH), the real site keeps every visitor inside the fenced spawn
- * plaza. Spawn.tsx turns the fence into a 5 m wall and shuts the gate, teleports out are refused (transitions.ts), and
- * the player's tick brings back anyone who gets out anyway (Player.tsx). Visitors can still look around, read the
- * boards and open the map.
+ * plaza. Spawn.tsx turns the fence into a 5 m wall and shuts the gate, no move lands outside it (transitions.ts:
+ * teleports out are refused, and an activity's exit goes to spawn instead), and the player's tick brings back anyone
+ * who gets out anyway (Player.tsx). Visitors can still look around, read the boards and open the map.
  *
  * - Which builds: a production build that isn't the demo, so the real site, and the beta, whose shifted Day 1 has
- *   long passed. VITE_LOCK_SPAWN=0 turns it off for a test build and =1 forces it on. ?lock previews it in any build;
- *   nothing in the URL turns it off.
+ *   long passed. VITE_LOCK_SPAWN=0 turns it off for a test build and =1 forces it on. ?lock turns it on in any build
+ *   and nothing in the URL turns it off. A dev server previews it with ?lock&demo=0, or ?lock&asof=<a time before
+ *   launch>: the dev demo's clock is pinned past launch.
  * - Which clock: the server's (`server_time()`, measured at boot and every minute until it says launch has come),
  *   carried forward on the page's monotonic clock, so setting the computer's clock forward, before or after the page
  *   loads, opens nothing. Until the server first answers the gate stays shut for up to 10 s, then goes by the device's
@@ -15,11 +16,17 @@
 import { now } from './clock'
 import { LAUNCH, SPAWN } from './config'
 
-/** The fenced plaza around spawn: Spawn.tsx builds its fence on this circle, with the gate on the side toward the tree. */
-export const SPAWN_PLAZA = { x: SPAWN.x, z: SPAWN.z - 12, r: 34 }
+/**
+ * The fenced plaza around spawn: Spawn.tsx builds its fence on this circle (`r`), with the gate on the side toward the
+ * tree. While it's locked a body stays within `inner`: the shut gate's inner face is 33.3 m out, the wall's 33.7 m.
+ */
+export const SPAWN_PLAZA = { x: SPAWN.x, z: SPAWN.z - 12, r: 34, inner: 32.5 }
 
 /** Whether (x, z) is inside the plaza's fence, or within `pad` metres outside it. */
 export const insideSpawnPlaza = (x: number, z: number, pad = 0) => Math.hypot(x - SPAWN_PLAZA.x, z - SPAWN_PLAZA.z) <= SPAWN_PLAZA.r + pad
+
+/** Whether a body can stand at (x, z) inside the locked plaza, clear of the wall and the shut gate. */
+export const standsInsidePlaza = (x: number, z: number) => Math.hypot(x - SPAWN_PLAZA.x, z - SPAWN_PLAZA.z) <= SPAWN_PLAZA.inner
 
 type Env = { PROD?: boolean; VITE_DEMO?: string; VITE_LOCK_SPAWN?: string }
 
