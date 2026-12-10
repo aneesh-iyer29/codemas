@@ -4,6 +4,10 @@
 -- It changes nothing (everything runs in one transaction that rolls back) and stops at the first failed check.
 begin;
 
+-- A player to act as where a check needs one, so a fresh database runs every check (rolled back with the rest).
+insert into auth.users (id, aud, role) values ('00000000-0000-4000-8000-0000000ed171', 'authenticated', 'authenticated');
+insert into public.profiles (id, full_name, username) values ('00000000-0000-4000-8000-0000000ed171', 'Editions Check', 'editions_check');
+
 -- Twins: every public function but the shared ones has a live twin and nothing else is in live; each twin is its
 -- public original line for line once "public." and "live." are dropped. Dropping them hides a schema swap, so live
 -- bodies may name only the shared helpers in public, and no public body may name live at all.
@@ -85,7 +89,7 @@ begin
 end $$;
 
 -- Policies stay in their edition, by what pg_depend records each policy naming (schema and all, however it prints).
--- A live policy (on a live table, or naming anything in live, 'live-questions' or 'live:world') names nothing in
+-- A live policy (on a live table, naming anything in live, or a 'live:' channel or 'live-' bucket) names nothing in
 -- public but profiles; a beta policy (on a beta table, or naming 'questions' or 'world') names nothing in live. Each
 -- bucket's PDF policy calls its own edition's check, and no storage policy leaves out the bucket.
 do $$
@@ -107,7 +111,7 @@ begin
     select p.label, p.expr,
            p.polrelid = 'storage.objects'::regclass as storage,
            exists (select 1 from refs r where r.oid = p.oid and r.ref_schema = 'live') as names_live,
-           p.tbl_schema = 'live' or p.expr ~ '''live-questions''|''live:world'''
+           p.tbl_schema = 'live' or p.expr ~ '''live[:-]'
              or exists (select 1 from refs r where r.oid = p.oid and r.ref_schema = 'live') as live,
            p.tbl_schema = 'public' or p.expr ~ '''questions''|''world''' as beta,
            (select array_agg(r.ref) from refs r where r.oid = p.oid and r.ref_schema = 'public') as public_refs,
@@ -140,13 +144,25 @@ begin
   end if;
 end $$;
 
--- live holds exactly these objects, and every live function pins search_path = live, pg_temp.
+-- Relations come in twins of the same name and kind (table, view, sequence...): each in live has one in public, and
+-- each in public has one in live but the shared tables (profiles, banned_terms) and what they own. Every live
+-- function pins search_path = live, pg_temp.
 do $$
+declare bad text;
 begin
-  if (select array_agg(relname::text order by relname) from pg_class where relnamespace = 'live'::regnamespace and relkind in ('r', 'v', 'm', 'p', 'f'))
-     <> array['activity_progress', 'answers', 'attempts', 'finds', 'questions', 'solves', 'visits'] then
-    raise exception 'unexpected relations in live';
-  end if;
+  with rel as (
+    select c.relnamespace::regnamespace::text as s, c.relname, c.relkind from pg_class c
+    where c.relnamespace in ('public'::regnamespace, 'live'::regnamespace) and c.relkind in ('r', 'v', 'm', 'p', 'f', 'S')
+      and not (c.relnamespace = 'public'::regnamespace
+               and (c.relname in ('profiles', 'banned_terms')
+                    or exists (select 1 from pg_depend d where d.classid = 'pg_class'::regclass and d.objid = c.oid
+                               and d.refclassid = 'pg_class'::regclass and d.deptype in ('a', 'i')
+                               and d.refobjid in ('public.profiles'::regclass, 'public.banned_terms'::regclass))))
+  )
+  select string_agg(a.s || '.' || a.relname, ', ') into bad
+  from rel a
+  where not exists (select 1 from rel b where b.s <> a.s and b.relname = a.relname and b.relkind = a.relkind);
+  if bad is not null then raise exception 'relations without a twin in the other edition: %', bad; end if;
   if exists (select 1 from pg_proc where pronamespace = 'live'::regnamespace
              and (not prosecdef or proconfig is distinct from array['search_path=live, pg_temp'])) then
     raise exception 'a live function is not security definer with search_path = live, pg_temp';
@@ -156,52 +172,113 @@ begin
   end if;
 end $$;
 
--- Privileges: what the client uses and nothing else.
+-- Privileges: each live table, sequence, column and function grants anon and authenticated exactly what its public
+-- twin does (MAINTAIN aside, which the API can't use). So a grant the beta gets by default can't be missing in live
+-- on Dec 14, and live never grants more. The first tables are stricter in live on purpose: `tighter` lists those
+-- grants, which live must not have. A new table's migration revokes what the beta doesn't use, then grants live the
+-- same. The real puzzles' own columns are also checked outright.
 do $$
 declare
-  r record;
-  want text;
-  got text;
+  tighter constant text[] := array['attempts:anon:SELECT', 'attempts:authenticated:SELECT', 'finds:anon:SELECT',
+                                   'solves:anon:SELECT', 'visits:anon:SELECT'];
+  bad text;
 begin
-  for r in
-    select c.relname::text as t, rl as role,
-           string_agg(pr, ',' order by pr) filter (where has_table_privilege(rl, c.oid, pr)) as privs
-    from pg_class c, unnest(array['anon', 'authenticated']) rl,
-         unnest(array['SELECT', 'INSERT', 'UPDATE', 'DELETE', 'TRUNCATE', 'REFERENCES', 'TRIGGER', 'MAINTAIN']) pr
-    where c.relnamespace = 'live'::regnamespace and c.relkind in ('r', 'S')
-    group by 1, 2
-  loop
-    want := case
-      when r.role = 'authenticated' and r.t in ('solves', 'finds') then 'SELECT'
-      when r.role = 'authenticated' and r.t = 'visits' then 'SELECT'
-      else null end;
-    if r.privs is distinct from want then
-      raise exception 'live.% grants % to %, expected %', r.t, coalesce(r.privs, 'nothing'), r.role, coalesce(want, 'nothing');
-    end if;
-  end loop;
-  -- column grants: the question's public half only, and a visit's two columns
-  for r in select rl as role, col, has_column_privilege(rl, 'live.questions', col, 'SELECT') as ok
-           from unnest(array['anon', 'authenticated']) rl, unnest(array['day', 'title', 'clue', 'hide', 'release_at', 'prompt', 'pdf_path']) col
-  loop
-    if r.ok <> (r.col not in ('prompt', 'pdf_path')) then raise exception 'live.questions.% select for %: %', r.col, r.role, r.ok; end if;
-  end loop;
-  if not has_column_privilege('authenticated', 'live.visits', 'poi', 'INSERT') or has_column_privilege('authenticated', 'live.visits', 'first_at', 'INSERT')
-     or has_column_privilege('anon', 'live.visits', 'poi', 'INSERT') then
-    raise exception 'live.visits insert grants are off';
+  with pairs as (
+    select l.oid as loid, p.oid as poid, l.relname, l.relkind
+    from pg_class l join pg_class p on p.relnamespace = 'public'::regnamespace and p.relname = l.relname and p.relkind = l.relkind
+    where l.relnamespace = 'live'::regnamespace and l.relkind in ('r', 'v', 'm', 'S')
+  ), privs as (
+    select relname, r, pr, relname || ':' || r || ':' || pr as k,
+           case when relkind = 'S' then has_sequence_privilege(r, poid, pr) else has_table_privilege(r, poid, pr) end as pub,
+           case when relkind = 'S' then has_sequence_privilege(r, loid, pr) else has_table_privilege(r, loid, pr) end as liv
+    from pairs, unnest(array['anon', 'authenticated']) r,
+         unnest(array['SELECT', 'INSERT', 'UPDATE', 'DELETE', 'TRUNCATE', 'REFERENCES', 'TRIGGER', 'USAGE']) pr
+    where (relkind = 'S' and pr in ('SELECT', 'UPDATE', 'USAGE')) or (relkind <> 'S' and pr <> 'USAGE')
+    union all
+    select relname || '.' || a.attname, r, pr, relname || ':' || r || ':' || pr,
+           has_column_privilege(r, poid, a.attname, pr), has_column_privilege(r, loid, a.attname, pr)
+    from pairs join pg_attribute a on a.attrelid = loid and a.attnum > 0 and not a.attisdropped,
+         unnest(array['anon', 'authenticated']) r, unnest(array['SELECT', 'INSERT', 'UPDATE', 'REFERENCES']) pr
+    where relkind <> 'S'
+  )
+  select string_agg(format('live.%s %s %s (beta %s, live %s)', relname, pr, r, pub, liv), ', ') into bad
+  from privs where case when k = any (tighter) then liv else pub is distinct from liv end;
+  if bad is not null then raise exception 'live grants differ from the beta''s: %', bad; end if;
+
+  select string_agg(format('live.%s for %s (beta %s, live %s)', l.proname, r,
+                           has_function_privilege(r, p.oid, 'EXECUTE'), has_function_privilege(r, l.oid, 'EXECUTE')), ', ') into bad
+  from pg_proc l join pg_proc p on p.pronamespace = 'public'::regnamespace and p.proname = l.proname
+         and regexp_replace(pg_get_function_identity_arguments(p.oid), '\m(public|live)\.', '', 'g')
+           = regexp_replace(pg_get_function_identity_arguments(l.oid), '\m(public|live)\.', '', 'g'),
+       unnest(array['anon', 'authenticated']) r
+  where l.pronamespace = 'live'::regnamespace
+    and has_function_privilege(r, p.oid, 'EXECUTE') <> has_function_privilege(r, l.oid, 'EXECUTE');
+  if bad is not null then raise exception 'live execute grants differ from the beta''s: %', bad; end if;
+
+  -- the real puzzles: no answer, prompt or PDF name is readable, whatever the beta does
+  if exists (select 1 from unnest(array['anon', 'authenticated']) r, unnest(array['prompt', 'pdf_path']) col
+             where has_column_privilege(r, 'live.questions', col, 'SELECT'))
+     or exists (select 1 from unnest(array['anon', 'authenticated']) r,
+                unnest(array['SELECT', 'INSERT', 'UPDATE', 'DELETE', 'TRUNCATE', 'REFERENCES', 'TRIGGER']) pr
+                where has_table_privilege(r, 'live.answers', pr) or has_table_privilege(r, 'live.questions', pr)) then
+    raise exception 'live.questions or live.answers grants more than the question''s public half';
   end if;
-  for r in
-    select p.proname::text as f,
-           has_function_privilege('anon', p.oid, 'EXECUTE') as anon_x,
-           has_function_privilege('authenticated', p.oid, 'EXECUTE') as auth_x
-    from pg_proc p where p.pronamespace = 'live'::regnamespace
-  loop
-    got := r.anon_x::text || '/' || r.auth_x::text;
-    want := case when r.f in ('leaderboard', 'global_progress') then 'true/true' else 'false/true' end;
-    if got <> want then raise exception 'live.% execute (anon/authenticated) is %, expected %', r.f, got, want; end if;
-  end loop;
   if has_function_privilege('authenticated', 'public.beta_puzzles_locked()', 'EXECUTE') then
     raise exception 'beta_puzzles_locked is executable by authenticated';
   end if;
+end $$;
+
+-- Realtime publication and triggers follow the twins too: a live table is published exactly where its beta twin is,
+-- carries the beta twin's triggers (but the beta lock), and a trigger on a shared table that runs a beta function
+-- has a partner running the live twin (lake's profile-follow trigger, say).
+do $$
+declare bad text;
+begin
+  select string_agg('live.' || l.relname, ', ') into bad
+  from pg_class l join pg_class p on p.relnamespace = 'public'::regnamespace and p.relname = l.relname and p.relkind = 'r'
+  where l.relnamespace = 'live'::regnamespace and l.relkind = 'r'
+    and (select string_agg(pb.pubname::text, ',' order by pb.pubname) from pg_publication_rel x join pg_publication pb on pb.oid = x.prpubid where x.prrelid = p.oid)
+        is distinct from
+        (select string_agg(pb.pubname::text, ',' order by pb.pubname) from pg_publication_rel x join pg_publication pb on pb.oid = x.prpubid where x.prrelid = l.oid);
+  if bad is not null then raise exception 'published differently from the beta twin: %', bad; end if;
+
+  select string_agg(t.tgrelid::regclass::text || ' ' || t.tgname, ', ') into bad
+  from pg_trigger t join pg_class p on p.oid = t.tgrelid
+  where not t.tgisinternal and p.relnamespace = 'public'::regnamespace and t.tgname not like 'beta_puzzles_locked%'
+    and exists (select 1 from pg_class l where l.relnamespace = 'live'::regnamespace and l.relname = p.relname and l.relkind = 'r')
+    and not exists (select 1 from pg_trigger t2 join pg_class l on l.oid = t2.tgrelid
+                    where not t2.tgisinternal and l.relnamespace = 'live'::regnamespace and l.relname = p.relname and t2.tgname = t.tgname);
+  if bad is not null then raise exception 'beta triggers missing on the live twin: %', bad; end if;
+
+  select string_agg(t.tgrelid::regclass::text || ' ' || t.tgname, ', ') into bad
+  from pg_trigger t join pg_proc f on f.oid = t.tgfoid
+  where not t.tgisinternal and t.tgrelid in ('public.profiles'::regclass, 'public.banned_terms'::regclass)
+    and f.pronamespace = 'public'::regnamespace
+    and exists (select 1 from pg_proc lf where lf.pronamespace = 'live'::regnamespace and lf.proname = f.proname)
+    and not exists (select 1 from pg_trigger t2 join pg_proc f2 on f2.oid = t2.tgfoid
+                    where not t2.tgisinternal and t2.tgrelid = t.tgrelid and f2.pronamespace = 'live'::regnamespace and f2.proname = f.proname);
+  if bad is not null then raise exception 'shared-table triggers run only the beta''s function: %', bad; end if;
+
+  -- Realtime: each policy is for one topic, `realtime.topic() = 'name'`, and a beta topic's policy has a live twin
+  -- for 'live:name' that is the same but for the name, and the other way round.
+  with rt as (
+    select policyname, cmd, permissive, roles::text as roles, coalesce(qual, '') || ' | ' || coalesce(with_check, '') as expr,
+           (regexp_match(coalesce(qual, '') || coalesce(with_check, ''), 'realtime\.topic\(\)(?: AS topic\))? = ''([^'']+)''::text'))[1] as topic
+    from pg_policies where schemaname = 'realtime' and tablename = 'messages'
+  ), pairs as (
+    select a.policyname, a.topic,
+           exists (select 1 from rt b
+                   where b.cmd = a.cmd and b.permissive = a.permissive and b.roles = a.roles
+                     and case when a.topic like 'live:%'
+                              then b.topic = substr(a.topic, 6)
+                                   and replace(a.expr, '''' || a.topic || '''::text', '''' || b.topic || '''::text') = b.expr
+                              else b.topic = 'live:' || a.topic
+                                   and replace(a.expr, '''' || a.topic || '''::text', '''' || b.topic || '''::text') = b.expr end) as twinned
+    from rt a
+  )
+  select string_agg(format('"%s"%s', policyname, case when topic is null then ' (names no single topic)' else '' end), ', ') into bad
+  from pairs where topic is null or not twinned;
+  if bad is not null then raise exception 'realtime policies without a twin for the other edition''s topic: %', bad; end if;
 end $$;
 
 -- The real calendar: twelve days at noon New York time, Dec 14 to 25 2026, and none can move earlier.
@@ -232,6 +309,9 @@ end $$;
 -- The beta's puzzles refuse every change unless the session unlocks them.
 do $$
 begin
+  perform set_config('codemas.edit_beta', 'on', true);
+  insert into public.answers (day, answer) values (1, 'X') on conflict (day) do nothing;  -- something to delete
+  perform set_config('codemas.edit_beta', '', true);
   begin
     update public.questions set title = title where day = 1;
     raise exception 'beta question changed while locked';
@@ -269,9 +349,8 @@ end $$;
 
 -- A real day that players have found or solved can't be deleted out from under them.
 do $$
-declare uid uuid := (select id from public.profiles limit 1);
+declare uid constant uuid := '00000000-0000-4000-8000-0000000ed171';
 begin
-  if uid is null then raise notice 'no profile: delete check skipped'; return; end if;
   insert into live.finds (user_id, day) values (uid, 7) on conflict do nothing;
   begin
     delete from live.questions where day = 7;
@@ -286,12 +365,11 @@ end $$;
 -- policies; receiving, and joining, which Realtime checks the same way, by the SELECT ones.
 do $$
 declare
-  uid uuid := (select id from public.profiles limit 1);
+  uid constant uuid := '00000000-0000-4000-8000-0000000ed171';
   t text;
   ok boolean;
   n int;
 begin
-  if uid is null then raise notice 'no profile: realtime checks skipped'; return; end if;
   perform set_config('request.jwt.claims', json_build_object('sub', uid, 'role', 'authenticated')::text, true);
   foreach t in array array['world', 'live:world', 'beta:world'] loop
     perform set_config('realtime.topic', t, true);

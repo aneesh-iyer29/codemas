@@ -107,9 +107,12 @@ sign-in comes back to the site URL, not the page it started from, and only a Sup
 wrong. At go-live it points at the public site.
 
 `supabase/tests/editions.sql` checks that the editions stay apart and alike: every beta RPC has a live twin that matches
-it line for line and reaches nothing in `public` but the shared helpers, every live table has its twin's columns and row
-policies, and the grants, the calendar, the beta lock and each edition's Realtime channel are as described here. Run it
-with `psql` against a local stack that has every migration.
+it line for line and reaches nothing in `public` but the shared helpers, every table, view and sequence has a twin with
+the same columns, row policies and grants (the first tables' player reads are tighter in live), published and
+triggered alike, every Realtime topic `x` has a `live:x` twin, and the calendar, the beta lock and each edition's
+channel are as described here. It works its expectations out from the beta, so a feature's migration, which adds its
+tables and functions to both schemas (see `src/activity/index.ts`), passes once its live twins match. Run it with
+`psql` against a local stack after `supabase db reset`.
 
 ### How a day plays
 
