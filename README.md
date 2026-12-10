@@ -38,7 +38,8 @@ The map is a clock face seen from above, with 12 o'clock to the north (-Z).
   opens by itself at noon ET on Dec 14 by the server's clock (`src/lib/spawnLock.ts`). It's on by default in a
   production build that isn't the demo. `VITE_LOCK_SPAWN=0` turns it off for a test build. On a dev server,
   `?lock&demo=0` previews it, and `?lock&asof=2026-12-14T16:58:00Z` shows the gate opening (the dev demo's clock is
-  pinned past launch, so `?lock` alone shows it open).
+  pinned past launch, so `?lock` alone shows it open). Whoever gets out anyway gains nothing on the leaderboard: the
+  server refuses a POI visit before the edition's Day 1 (`0009_visits_after_launch.sql`).
 
 Layout constants live in `src/lib/config.ts` (POI names and ids, release times) and `src/world/shape.ts`
 (terrain, tree profile, branch spiral).
