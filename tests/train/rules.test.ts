@@ -282,7 +282,7 @@ test('a seat clash: the earlier claim keeps the seat, and only an exact tie is l
   assert.equal(yieldSeat(1501.6, 1501.2, never), true, '1502 against 1501: they sat first')
 })
 
-test('a seat clash through the presence wire: both riders see the same two claims, so exactly one moves', async () => {
+test('a seat clash through the presence wire: both riders compare the same two whole-ms claims, the earlier keeps the seat, and a tie goes to each side\'s own coin', async () => {
   const { encodeState, decodeState } = await import('../../src/lib/backend.ts')
   /** A rider's claim as the activity takes it (whole ms, TrainActivity's claimNow) and as the other rider receives it. */
   const sit = (id: string, worldMs: number) => {
@@ -295,7 +295,8 @@ test('a seat clash through the presence wire: both riders see the same two claim
     return { claim, seen: got.act.t0 as number }
   }
   // both board on the same opening, Supabase's fractional clock putting them in the same whole ms: a tie each side
-  // sees alike, so the coins decide (here A's says move, B's says stay) and exactly one moves
+  // sees alike, so each side's own coin decides. Here A's says move and B's says stay, so one moves; coins that agree
+  // move both or neither, and each side draws again at its next check, so it settles within a few
   let A = sit('a', 1765400000123.6), B = sit('b', 1765400000123.7)
   assert.equal(yieldSeat(A.claim, B.seen, () => true), true)
   assert.equal(yieldSeat(B.claim, A.seen, () => false), false)
