@@ -4,11 +4,13 @@
  * by its xz extent, a decal by every vertex in its buffer), nothing the sector's layout places stands within 6 m of
  * the centreline or in a halt's reserve, and the pass takes out only what stood there. The one explained hit is the
  * brook's ice, which runs on under the rail's arch at θ 55.1 (train.md §4.5: the brook's bed is kept). What's left of
- * a cut boundary keeps its colliders to its drawn ends, and no gate or stub is left standing alone. build-sled.md
+ * a cut boundary keeps its colliders to its drawn ends and no further, nothing removed stays solid, and no gate or stub
+ * is left standing alone. Away from the corridor the layout's random fill is as it was before the pass. build-sled.md
  * item 4 and verification 7; train.md §4.3 and §4.8.
  */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
+import { createHash } from 'node:crypto'
 import * as THREE from 'three'
 import { BUILD, familyBoxes } from '../../src/world/sectors/mill/families'
 import { buildLayout, FAMILIES, meshH, type CShape, type Family, type Layout } from '../../src/world/sectors/mill/layout'
@@ -221,6 +223,98 @@ test("what's left of a cut boundary keeps its colliders to its drawn ends", () =
     }
   }
   assert.ok(n > 50, `${n} segments checked`)
+})
+
+/** How far colliders go on past each drawn tip of a boundary segment (m, to 2 cm), 0.6 m up its axis. */
+function pastTips(f: Family, it: Item, cov: (x: number, y: number, z: number) => boolean): [number, number] {
+  o.position.set(it.x, it.y, it.z)
+  o.rotation.set(it.rx ?? 0, it.ry ?? 0, it.rz ?? 0)
+  const s = it.s ?? 1, sx = it.sx ?? s
+  o.scale.set(sx, it.sy ?? s, it.sz ?? s)
+  o.updateMatrix()
+  const p = new THREE.Vector3()
+  return ([[boxes[f]!.min.x, -1], [boxes[f]!.max.x, 1]] as const).map(([tip, dir]) => {
+    let past = 0
+    for (let k = 1; k <= 200; k++) {
+      p.set(tip + (dir * k * 0.02) / sx, 0.6, 0).applyMatrix4(o.matrix)
+      if (!cov(p.x, p.y, p.z)) break
+      past = k * 0.02
+    }
+    return past
+  }) as [number, number]
+}
+/** Is world (x, z) on a drawn boundary piece of the layout (within `grow` m of its box, seen from above)? `skip`: one
+ *  piece (its key) to leave out. Only pieces within 60 m of the line. */
+function drawnPieces(L: Layout): (x: number, z: number, grow: number, skip?: string) => boolean {
+  const list = BOUNDS.flatMap((f) =>
+    L.items[f]
+      .filter((it) => Math.abs(dOf(it.x, it.z)) < 60)
+      .map((it) => {
+        worldBox(it, boxes[f]!)
+        const s = it.s ?? 1
+        return { k: key(it), inv: o.matrix.clone().invert(), b: boxes[f]!, sx: it.sx ?? s, sz: it.sz ?? s }
+      }),
+  )
+  const v = new THREE.Vector3()
+  return (x, z, grow, skip) =>
+    list.some((q) => {
+      if (q.k === skip) return false
+      v.set(x, 0, z).applyMatrix4(q.inv)
+      return v.x >= q.b.min.x - grow / q.sx && v.x <= q.b.max.x + grow / q.sx && v.z >= q.b.min.z - grow / q.sz && v.z <= q.b.max.z + grow / q.sz
+    })
+}
+
+test('and no further: colliders stop within 0.25 m of a cut tip, and nothing of a removed piece stays solid', () => {
+  // (no test saw a removed stub's box left standing, kept boxes run on 1–2 m past their ends, or no cutting at all)
+  const covR = covering(railed.shapes), onR = drawnPieces(railed), onP = drawnPieces(plain)
+  const p = new THREE.Vector3()
+  let cut = 0
+  for (const f of ['hedge', 'hedgeFar', 'wall', 'fence'] as const) {
+    const was = new Set(plain.items[f].map(key))
+    for (const it of railed.items[f]) {
+      if (!was.has(key(it)) || Math.abs(dOf(it.x, it.z)) > 45) continue
+      const past = pastTips(f, it, covR)
+      const sx = it.sx ?? it.s ?? 1
+      ;([[boxes[f]!.min.x, -1], [boxes[f]!.max.x, 1]] as const).forEach(([tip, dir], q) => {
+        // a cut end: a piece went on from it without the pass, and none does now
+        worldBox(it, boxes[f]!)
+        p.set(tip + (dir * 0.3) / sx, 0.6, 0).applyMatrix4(o.matrix)
+        if (onR(p.x, p.z, 0, key(it)) || !onP(p.x, p.z, 0, key(it))) return
+        cut++
+        assert.ok(past[q] <= 0.25, `${f} at θ ${theta(it.x, it.z).toFixed(2)} d ${dOf(it.x, it.z).toFixed(2)}: a collider runs ${past[q].toFixed(2)} m past its cut end`)
+      })
+    }
+  }
+  assert.ok(cut >= 6, `${cut} cut ends`)
+  // every piece the pass took out, along its axis, wherever it is more than 0.3 m from what's still drawn
+  let removed = 0, samples = 0
+  for (const f of BOUNDS) {
+    const now = new Set(railed.items[f].map(key))
+    for (const it of plain.items[f]) {
+      if (now.has(key(it))) continue
+      removed++
+      worldBox(it, boxes[f]!)
+      const m = o.matrix.clone(), sx = it.sx ?? it.s ?? 1
+      for (let lx = boxes[f]!.min.x; lx <= boxes[f]!.max.x + 1e-9; lx += 0.1 / sx) {
+        p.set(lx, 0.6, 0).applyMatrix4(m)
+        if (onR(p.x, p.z, 0.3)) continue
+        samples++
+        assert.ok(!covR(p.x, p.y, p.z), `a collider stands where a ${f} was taken out, at θ ${theta(p.x, p.z).toFixed(2)} d ${dOf(p.x, p.z).toFixed(2)}`)
+      }
+    }
+  }
+  assert.ok(removed >= 20 && samples >= 500, `${removed} pieces taken out, ${samples} points along them`)
+})
+
+test('the plain layout\'s random fill is as it was before the corridor: every tuft and stone (4193dc8)', () => {
+  // the sector's tufts and stones come from one random fill (rng(51)) that reads the occupancy laid before it: when
+  // the paddock's far fence moved off the line, its occupancy went too, and tufts and stones 75–240 m away moved
+  // (corridor-fixes, fix 3; no other test saw it). A fingerprint of that fill (family, x, z, yaw and scale to the
+  // centimetre, sorted) as it was at 4193dc8, before the corridor: a change meant to move them takes a new one.
+  const cm = (v: number | undefined) => Math.round((v ?? 0) * 100)
+  const lines = (['tuft', 'stones'] as const).flatMap((f) => plain.items[f].map((it) => `${f} ${cm(it.x)} ${cm(it.z)} ${cm(it.ry)} ${cm(it.s)}`))
+  assert.ok(lines.length > 500, `${lines.length} items`)
+  assert.equal(createHash('sha1').update(lines.sort().join('\n')).digest('hex').slice(0, 12), '285ed597c586')
 })
 
 test("the brook's ice runs on under the rail's arch, on the brook's own ground", () => {

@@ -1437,12 +1437,12 @@ export function buildLayout(boxes?: Partial<Record<Family, THREE.Box3 | null>>):
   // 13. The railway's corridor (train.md §4.3 and §4.8, corridor.ts): nothing of the sector's within 6 m of the ring's
   // centreline or in the Elsewhere halt's reserve, measured as `__codemas.rail.conflicts(6)` measures. Like the run's
   // pass it comes after every random draw, with the occupancy left taken, so nothing else in the sector moves. The
-  // field oak at θ 47.3 and the orchard's hives move off the line; where it cuts the field boundaries at θ 49–52 each
-  // cut end becomes a field gate; everything else in the corridor goes (the orchard's two outer rows of trees, the
-  // bales, tufts, furrows and reeds, the boundaries' stretches) with the colliders it owns, and the boundaries' boxes
-  // are cut to match. (The walk's ruts leave the corridor out as they're built. The brook's ice runs on under the
-  // rail's arch at θ 55.1, an explained hit: train.md §4.5 keeps the brook's bed, and with the train off there's no
-  // bridge to stop it at.)
+  // field oak at θ 47.3 and the orchard's hives move off the line; where it cuts the field boundaries at θ 49–52 a cut
+  // end becomes a field gate only where two or more kept segments go on beyond it (today none does); everything else
+  // in the corridor goes (the orchard's two outer rows of trees, the bales, tufts, furrows and reeds, the boundaries'
+  // stretches) with the colliders it owns, and the boundaries' boxes are cut to match what's drawn. (The walk's ruts
+  // leave the corridor out as they're built. The brook's ice runs on under the rail's arch at θ 55.1, an explained
+  // hit: train.md §4.5 keeps the brook's bed, and with the train off there's no bridge to stop it at.)
 
   if (boxes) {
     const thetaOf = (x: number, z: number) => {

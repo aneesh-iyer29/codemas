@@ -6,10 +6,10 @@
  * POI-local frame (as Pois.tsx places the POI): origin at the pad centre on its ground, +Z toward the tree, +X to the
  * right when facing the tree; in the sector frame x = v, z = 330 − u. The house (house.ts) stands at (0, 0.5), 9 × 11 m,
  * its front wall and doorway at z 6.0, its porch deck 0.12 m up out to z 8.27; the picket-fenced yard is in front
- * (x ±9, z 3–17.5) with the front gate at z 17.5 and a side gate in the east fence at z 8.0–10.2. The run ends
- * behind the house at (7, −40), with the granary (x 2.8–13.2, z −20.2 to −11.8) between, so the glide goes round the
- * granary's east side and in through the side gate (the fallback the brief allows: the finisher's house has no back
- * gate on the hill side).
+ * (x ±9, z 3–17.5) with the front gate at z 17.5 and a side gate in the east fence at z 7.5–10.7 (3.2 m between its
+ * posts, house.ts YARD side0/side1). The run ends behind the house at (7, −40), with the granary (x 2.8–13.2, z −20.2
+ * to −11.8) between, so the glide goes round the granary's east side and in through the side gate (the fallback the
+ * brief allows: the finisher's house has no back gate on the hill side).
  *
  * Headings here are POI-local directions (fx, fz); `poiYaw` turns one into a player yaw.
  */
