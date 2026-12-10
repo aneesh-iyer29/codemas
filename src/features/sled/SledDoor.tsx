@@ -3,8 +3,8 @@
  * strap hinges and brass knobs, in the doorway at the house's DOOR anchor; one instanced draw, no shadow. Shut, with a
  * fixed collider across the doorway, until this player has ridden down the hill today; then both leaves swing in 100°
  * over 1.2 s on the framework's panel ease, just as the ride hands back to walking on the porch, and each open leaf
- * has its own collider. The latch rule is door.ts's. Mounted by the sled's World, so with the sled feature switched
- * off the doorway is simply open.
+ * has its own collider once they are past 60°. The latch and its step are door.ts's. Mounted by the sled's World, so
+ * with the sled feature switched off the doorway is simply open.
  */
 import { useEffect, useMemo, useState } from 'react'
 import * as THREE from 'three'
@@ -15,7 +15,7 @@ import { player } from '../../lib/runtime'
 import { groundHeight } from '../../world/shape'
 import { DOOR, poiToWorld, worldToPoi } from '../../world/sectors/mill/anchors'
 import { box, paint, sledMaterial } from './sledProp'
-import { door, nextShut, OPEN_ANGLE, panelEase, SWING_S } from './door'
+import { door, doorState, nextShut, OPEN_ANGLE, stepDoor } from './door'
 import { doorOpenToday } from './state'
 
 // The doorway (house.ts), POI-local: 1.6 m between the jambs at x ±0.8, the front wall from z 5.7 to 6.0, the floor
@@ -26,8 +26,6 @@ const WALL_IN = DOOR.z - 0.3
 const W = 0.79, H = 2.48, T = 0.06
 const HINGE_X = 0.795, HINGE_Z = WALL_IN + 0.05
 const LEAF_Y = DOOR.y + 0.005
-/** After the latch opens, the leaves wait for the ride's white veil to lift before they swing. */
-const OPEN_WAIT = 0.35
 
 const PLANKS = ['#7e1c1a', '#731917', '#84211d', '#781b19']
 const BATTEN = '#661513'
@@ -109,11 +107,8 @@ export default function SledDoor() {
     })
     return { shut, open }
   }, [F])
-  const S = useMemo(() => {
-    const shut = latch(false, true)
-    return { shut, ang: shut ? 0 : OPEN_ANGLE, from: 0, to: 0, t: -1, wait: 0, acc: 0, dirty: true }
-  }, [])
-  const [shut, setShut] = useState(S.shut)
+  const S = useMemo(() => doorState(latch(false, true)), [])
+  const [blocked, setBlocked] = useState(S.blocked)
 
   useEffect(() => {
     door.mounted = true
@@ -127,28 +122,8 @@ export default function SledDoor() {
 
   useFeatureFrame((_, dt) => {
     // the latch, four times a second; a ride holds it as it was, so the leaves swing as walking resumes on the porch
-    S.acc += dt
-    if (S.acc >= 0.25 && activeId() !== 'sled') {
-      S.acc = 0
-      const next = latch(S.shut)
-      if (next !== S.shut) {
-        S.shut = door.shut = next
-        setShut(next)
-        S.from = S.ang
-        S.to = next ? 0 : OPEN_ANGLE
-        S.t = 0
-        S.wait = next ? 0 : OPEN_WAIT
-      }
-    }
-    if (S.t >= 0) {
-      if (S.wait > 0) S.wait -= dt
-      else {
-        S.t = Math.min(1, S.t + dt / SWING_S)
-        S.ang = S.from + (S.to - S.from) * panelEase(S.t)
-        if (S.t >= 1) S.t = -1
-        S.dirty = true
-      }
-    }
+    if (stepDoor(S, dt, activeId() === 'sled', latch, performance.now() < door.veilUntil)) setBlocked(S.blocked)
+    door.shut = S.shut
     if (!S.dirty) return
     S.dirty = false
     for (let i = 0; i < 2; i++) {
@@ -165,7 +140,7 @@ export default function SledDoor() {
     <group name="sled-door">
       <primitive object={mesh} />
       <RigidBody type="fixed" colliders={false}>
-        {shut ? (
+        {blocked ? (
           <CuboidCollider key="shut" args={cols.shut.args} position={cols.shut.pos} rotation={[0, cols.shut.yaw, 0]} />
         ) : (
           cols.open.map((c, i) => <CuboidCollider key={`open-${i}`} args={c.args} position={c.pos} rotation={[0, c.yaw, 0]} />)

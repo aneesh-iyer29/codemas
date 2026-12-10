@@ -13,12 +13,20 @@ export const KNOCK = { x: DOOR.x, z: DOOR.z + 1.1, y: 1.0, radius: 2.2 }
 /** Each leaf's open angle (sled.md §3.8: the leaves swing inward 100° over 1.2 s). */
 export const OPEN_ANGLE = (100 * Math.PI) / 180
 export const SWING_S = 1.2
+/** Opening behind the ride's white veil, the leaves wait this long (s) for it to lift before they swing. */
+export const OPEN_WAIT = 0.35
+/**
+ * Opening, the doorway's shut collider stays up until the drawn leaves pass this angle, where their free edges clear
+ * a walking capsule (0.76 m across) in the doorway: about 0.2 s into the swing.
+ */
+export const CLEAR_ANGLE = (60 * Math.PI) / 180
 
 /**
- * `shut`: the latch (both leaves closed and the doorway's collider on). `mounted`: the world's door exists (the knock
- * needs it). `force`: dev `__codemas.sled.door(open)`, over the day record (null follows the record).
+ * `shut`: the latch (the door is closed for this player). `mounted`: the world's door exists (the knock needs it).
+ * `force`: dev `__codemas.sled.door(open)`, over the day record (null follows the record). `veilUntil`: until when
+ * (performance.now() ms) the ride's white veil is up after it left by the × or Esc, so an opening waits for it to lift.
  */
-export const door = { shut: false, mounted: false, force: null as boolean | null }
+export const door = { shut: false, mounted: false, force: null as boolean | null, veilUntil: 0 }
 
 /** Is POI-local (x, z) in the doorway or just by it (the wall's slab there, grown by a capsule's radius and a margin)? */
 export function inDoorway(lx: number, lz: number): boolean {
@@ -34,10 +42,69 @@ export function inDoorway(lx: number, lz: number): boolean {
  * doorway itself; otherwise anyone arriving next to it would find it open. `lx, lz`: the player's feet, POI-local.
  */
 export function nextShut(shut: boolean, open: boolean, lx: number, lz: number, first = false): boolean {
-  if (open) return false
+  // never hold anyone in: someone in the room or the doorway's depth (placed there by a teleport, say) gets the door
+  // open whatever the record. The margin stops short of a player outside pressed against the shut door (0.38 m out).
+  if (open || inInterior(lx, lz, -0.5)) return false
+  if (first) return !inDoorway(lx, lz)
   if (shut) return true
-  if (inInterior(lx, lz, -0.5)) return false
-  return first ? !inDoorway(lx, lz) : Math.hypot(lx - DOOR.x, lz - DOOR.z) > 4
+  return Math.hypot(lx - DOOR.x, lz - DOOR.z) > 4
+}
+
+/**
+ * The door from frame to frame: the latch (`shut`); the doorway's collider (`blocked`: the shut collider across the
+ * doorway, otherwise each leaf's own at its open pose); the leaves' drawn angle (`ang`, 0 shut) and their swing (`t`
+ * −1 when still, `wait` before it starts); the latch's clock (`acc`); `dirty`: the leaves moved.
+ */
+export type DoorState = { shut: boolean; blocked: boolean; ang: number; from: number; to: number; t: number; wait: number; acc: number; dirty: boolean }
+
+export function doorState(shut: boolean): DoorState {
+  return { shut, blocked: shut, ang: shut ? 0 : OPEN_ANGLE, from: 0, to: 0, t: -1, wait: 0, acc: 0, dirty: true }
+}
+
+/**
+ * One frame of the door. `latch(shut)` gives the latch's next value: it is asked four times a second, never while
+ * `riding` (a ride holds the door as it was, so it opens as walking resumes on the porch). Opening, the leaves swing at
+ * once, or after OPEN_WAIT while the ride's veil is up (`veiled`), and the shut collider stays until they pass
+ * CLEAR_ANGLE, so nobody walks through a door still drawn shut. Closing, the shut collider is back at once (the latch
+ * only shuts with the player out of the room and 4 m away) while the leaves swing to. Returns whether `blocked`
+ * changed (the colliders to remount).
+ */
+export function stepDoor(S: DoorState, dt: number, riding: boolean, latch: (shut: boolean) => boolean, veiled: boolean): boolean {
+  const was = S.blocked
+  S.acc += dt
+  if (S.acc >= 0.25 && !riding) {
+    S.acc = 0
+    const next = latch(S.shut)
+    if (next !== S.shut) {
+      S.shut = next
+      S.from = S.ang
+      S.to = next ? 0 : OPEN_ANGLE
+      S.t = 0
+      S.wait = !next && veiled ? OPEN_WAIT : 0
+      if (next) S.blocked = true
+    }
+  }
+  if (S.t >= 0) {
+    if (S.wait > 0) S.wait = Math.max(0, S.wait - dt)
+    else {
+      S.t = Math.min(1, S.t + dt / SWING_S)
+      S.ang = S.from + (S.to - S.from) * panelEase(S.t)
+      if (S.t >= 1) S.t = -1
+      S.dirty = true
+    }
+  }
+  if (!S.shut && S.blocked && S.ang >= CLEAR_ANGLE) S.blocked = false
+  return S.blocked !== was
+}
+
+/**
+ * The toast as the ride hands back on the porch (sled.md §3.8): the door is open (`body`, the finish's line), unless
+ * noon passed on the way down and the new day's door is shut (`open` false). `down`: the finish's short line
+ * ("Down in 0:52.8.").
+ */
+export function arrivalToast(open: boolean, body: string, down: string): { title: string; body: string; tone: 'green' | 'plain' } {
+  if (open) return { title: 'The door is open', body, tone: 'green' }
+  return { title: 'A new day began on your way down', body: `Ride the red sled again to open the door for today. ${down}`, tone: 'plain' }
 }
 
 /** cubic-bezier(x1, y1, x2, y2) as an ease of x in [0, 1] (Newton steps, then bisection if they stray). */

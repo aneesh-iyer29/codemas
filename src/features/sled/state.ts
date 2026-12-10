@@ -95,6 +95,15 @@ export function doorOpenToday(): boolean {
   return loadDay().arrived || failOpenToday()
 }
 
+/**
+ * After a run that reached the bottom on day `arrivedOn`: is the door open now? Yes while that day lasts (its record
+ * may still be on its way to the store); after noon only if the new day's record opens it.
+ */
+export function doorOpenSince(arrivedOn: number): boolean {
+  if (DOOR_FORCE) return DOOR_FORCE === 'open'
+  return today() === arrivedOn || doorOpenToday()
+}
+
 /** This device's failed loads of the ride today, in a row (a load that works clears it). */
 const failKey = (day: number): string => `sled:loadfail:${day}`
 const FAILS_TO_OPEN = 3
