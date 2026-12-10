@@ -64,12 +64,16 @@ export async function runTransition(spec: TransitionSpec): Promise<void> {
 }
 
 // ---- queued teleports -------------------------------------------------------------------------------------------
-export type QueuedTeleport = { feet: THREE.Vector3; yaw: number; pitch: number | null; snap: boolean; bumpTp: boolean }
+/** `owner`: the token of the run whose `ctx.teleport` queued the move, or 0 for the framework's own moves. */
+export type QueuedTeleport = { feet: THREE.Vector3; yaw: number; pitch: number | null; snap: boolean; bumpTp: boolean; owner: number }
 let queued: QueuedTeleport | null = null
 let tp = 0
 
-/** @internal Queue a body move to these feet, applied at the top of the next tick. The latest queued move wins. */
-export function queueTeleport(feet: THREE.Vector3, yaw: number, pitch: number | null, snap: boolean, bumpTp = true) {
+/**
+ * @internal Queue a body move to these feet, applied at the top of the next tick. The latest queued move wins.
+ * `owner` is the run's token for a move its `ctx.teleport` asked for (dropped if that run exits before it lands).
+ */
+export function queueTeleport(feet: THREE.Vector3, yaw: number, pitch: number | null, snap: boolean, bumpTp = true, owner = 0) {
   // before launch a move lands only well inside the spawn plaza's fence (standsInsidePlaza, spawnLock.ts): one that
   // wouldn't, whatever asked for it (an activity's teleport or exit, a held placement), lands at spawn instead
   if (spawnLocked() && !standsInsidePlaza(feet.x, feet.z)) {
@@ -77,7 +81,7 @@ export function queueTeleport(feet: THREE.Vector3, yaw: number, pitch: number | 
     yaw = SPAWN.yaw
     pitch = null
   }
-  queued = { feet: feet.clone(), yaw, pitch, snap, bumpTp }
+  queued = { feet: feet.clone(), yaw, pitch, snap, bumpTp, owner }
 }
 /** @internal driver */
 export function takeTeleport(): QueuedTeleport | null {
@@ -95,6 +99,15 @@ export function teleportLanded(q: QueuedTeleport) {
 /** @internal driver: whether a teleport is already queued (an exit's own move then yields to it). */
 export function teleportQueued(): boolean {
   return queued !== null
+}
+/**
+ * @internal driver, as a run exits: drops a move that run's `ctx.teleport` queued and that hasn't landed (a fade's
+ * midpoint in the same frame gap as the exit, say), so the exit's own placement wins. Returns whether one was dropped.
+ */
+export function dropTeleportOf(owner: number): boolean {
+  if (owner === 0 || queued?.owner !== owner) return false
+  queued = null
+  return true
 }
 /** Increments on every teleport, so remotes snap instead of lerping (presence `tp`). */
 export function teleportCount(): number {

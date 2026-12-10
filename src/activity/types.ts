@@ -150,7 +150,11 @@ export interface ActivityCtx<P = unknown> {
   /** Default 'done'. */
   end(reason?: ExitReason): void
   transition(spec: TransitionSpec): Promise<void>
-  /** Queued to the top of the next tick (§2.8); snaps the camera, bumps presence tp. Takes the FEET position. */
+  /**
+   * Queued to the top of the next tick (§2.8); snaps the camera, bumps presence tp. Takes the FEET position.
+   * Ignored once this run's exit is queued, and a move still queued when the run exits is dropped: the exit places
+   * the player (exitPose, a held fade). A move exit() itself asks for still wins.
+   */
   teleport(pos: THREE.Vector3, yaw: number, pitch?: number): void
 }
 

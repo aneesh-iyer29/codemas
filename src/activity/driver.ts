@@ -27,7 +27,7 @@ import {
   type QueuedEnter,
   type Running,
 } from './store'
-import { queueTeleport, runTransition, takeTeleport, teleportLanded, teleportQueued, veilClosing, veilOpaque, type QueuedTeleport } from './transitions'
+import { dropTeleportOf, queueTeleport, runTransition, takeTeleport, teleportLanded, teleportQueued, veilClosing, veilOpaque, type QueuedTeleport } from './transitions'
 import type { ActPresence, ActivityCtx, ActivityDef, ActivityInput, CameraOut, ExitReason, MotorFrame, PoseOut } from './types'
 import { worldNow } from '../lib/worldTime'
 
@@ -167,8 +167,9 @@ function makeCtx(def: ActivityDef, params: unknown, since: number, token: number
       if (mine()) endActivity(reason)
     },
     transition: (spec) => runTransition(spec),
+    // refused once this run's exit is queued: the exit places the player (exitPose, a held fade), never a late move
     teleport: (pos, yaw, pitch) => {
-      if (mine()) queueTeleport(pos, yaw, pitch ?? null, true)
+      if (mine() && !lifecycle.exitQueued()) queueTeleport(pos, yaw, pitch ?? null, true, true, token)
     },
   }
 }
@@ -281,6 +282,9 @@ function nearestPlaza(p: THREE.Vector3): THREE.Vector3 | null {
 }
 
 function applyExit(r: Running, reason: ExitReason) {
+  // a move this run queued that hasn't landed (a fade's midpoint in the same frame gap as the exit) goes: the exit's
+  // own placement wins over it. Moves exit() queues now, and the framework's own (teleportPlayer), still win.
+  dropTeleportOf(r.token)
   safe(() => r.mod.exit(reason), 'exit')
   const ep = safe(() => r.mod.exitPose?.() ?? null, 'exitPose') ?? null
   lifecycle.setRunning(null)
