@@ -7,6 +7,13 @@
  *
  * POI-local frame (as Pois.tsx places it): origin at the pad centre, ground y = 0, +Z toward the tree, +X to the
  * right when facing the tree. In the sector's frame that is x = v, z = 330 − u.
+ *
+ * The railway's corridor crosses the pad's front (train.md §4.3 and §4.8): its centreline runs at z ≈ 45–48, the
+ * Elsewhere halt stands on the outer side from x ≈ 4 to 40 (its reserve reaches z ≈ 34), and its bed lifts the ground
+ * by up to 0.6 m from z ≈ 31 on. So everything here stands where the bed leaves the ground alone (z ≤ 30 on the
+ * halt's side, z ≤ 35 on the left) and 6 m from the centreline. Only the lane goes on, laid on the lifted ground and
+ * eased into the snow 6 m short of the crossing, as the sector's walk does on the other side
+ * (`__codemas.rail.conflicts(6)`, `heightDelta(14)`).
  */
 import * as THREE from 'three'
 import { Asm, type Built, type ColorFn, type V3 } from './asm'
@@ -15,6 +22,10 @@ import * as LM from './landmarks'
 import { POND, pondEdge } from '../biomes/mill'
 import { buildHouse, buildYard, Bulbs, glassGeometry, HEARTH_LIGHT, HOUSE, HOUSE_CHIMNEY, YARD } from './house'
 import type { Prop } from '../scatter'
+import { groundHeight } from '../../shape'
+import { poiToWorld } from './anchors'
+import { corridorGap, pointsClear } from './corridor'
+import { groundMeshH } from './ground'
 
 /** The house's anchors for the sled run (sled.md §9), POI-local: kept in a pure module so the sled's chunk can take them. */
 export { BACK_GATE, DOOR, GLIDE, INTERIOR, PORCH, SLED_SPOT, inInterior } from './anchors'
@@ -564,11 +575,13 @@ const SHED: Frame = { x: -22, z: 13, yaw: PI / 2 }
 const DOVECOTE = { x: -16.8, z: 4.6 }
 const STALL: Frame = { x: -18.6, z: 22.6, yaw: 1.3 }
 const COOP: Frame = { x: -14, z: 28.5, yaw: 0.45 }
-const PADDOCK = { x0: 23, x1: 35, z0: 25, z1: 37, gate0: 29.4, gate1: 32.4 }
-/** The frozen duck pond in the pad's front half. */
-const DUCKPOND = { x: 14.2, z: 36.6, rx: 5.0, rz: 3.3 }
+/** The donkey's paddock, behind the halt: its line-side rail at z 30, where the rail's bed has not yet lifted the
+ *  ground (the oak stands just behind its back rail). */
+const PADDOCK = { x0: 23, x1: 35, z0: 21, z1: 30, gate0: 24.3, gate1: 27.3 }
+/** The frozen duck pond in the pad's front half, between the lane and the paddock. */
+const DUCKPOND = { x: 14.8, z: 24.4, rx: 4.2, rz: 2.8 }
 /** The donkey: its feet, and the yaw of its +X (the way it faces). */
-export const DONKEY: Frame = { x: 28.4, z: 31.4, yaw: -2.8 }
+export const DONKEY: Frame = { x: 28.6, z: 25.2, yaw: -2.8 }
 /** The donkey's poll (the head's pivot), in the donkey's own frame. */
 const POLL: V3 = [0.86, 1.68, 0]
 
@@ -720,7 +733,8 @@ function flourStall(a: Asm) {
   })
 }
 
-/** A post-and-rail run from (ax, az) to (bx, bz): posts every ~2 m, two rails, one collider. */
+/** A post-and-rail run from (ax, az) to (bx, bz): posts every ~2 m, two rails, its collider in pieces of at most
+ *  4 m (the rail survey measures a box by the length of its xz half extents, and the paddock stands by the halt). */
 function railRun(a: Asm, cs: PShape[], ax: number, az: number, bx: number, bz: number) {
   const L = hypot(bx - ax, bz - az), yaw = atan2(bx - ax, bz - az)
   const n = max(1, Math.round(L / 2))
@@ -729,7 +743,11 @@ function railRun(a: Asm, cs: PShape[], ax: number, az: number, bx: number, bz: n
     a.box(0.15, 1.3, 0.15, '#5b4331', { pos: [ax + (bx - ax) * t, -0.1, az + (bz - az) * t], rot: yaw + a.r(-0.1, 0.1), jitter: 0.08 })
   }
   for (const y of [0.5, 1.0]) a.beam([ax, y, az], [bx, y + a.r(-0.04, 0.04), bz], [0.08, 0.14], '#7a5b3e')
-  cs.push({ kind: 'box', x: (ax + bx) / 2, y: 0.6, z: (az + bz) / 2, hx: 0.12, hy: 0.6, hz: L / 2, ry: yaw })
+  const m = ceil(L / 4)
+  for (let k = 0; k < m; k++) {
+    const t = (k + 0.5) / m
+    cs.push({ kind: 'box', x: ax + (bx - ax) * t, y: 0.6, z: az + (bz - az) * t, hx: 0.12, hy: 0.6, hz: L / m / 2, ry: yaw })
+  }
 }
 
 /** The mill's donkey (frame at its feet, facing +X): grey-brown coat, pale muzzle and belly, a dark stripe down its
@@ -1010,10 +1028,10 @@ export function buildPoi(): PoiBuilt {
       for (const z of [0.05, gl - 0.05]) farm.box(0.09, 1.3, 0.09, '#c9bfae', { pos: [0, 0, z] })
       farm.beam([0, 0.3, 0.12], [0, 1.18, gl - 0.15], 0.07, '#c9bfae')
     })
-    putProp(farm, P.feeder(631), [32.6, 0, 34.6], 0.2)
-    colBox(cs, { x: 32.6, z: 34.6, yaw: 0.2 }, 0, 0.7, 0, 1.25, 0.7, 0.65)
-    putProp(farm, P.trough(632), [26.2, 0, 35.6], -0.1)
-    colBox(cs, { x: 26.2, z: 35.6, yaw: -0.1 }, 0, 0.35, 0, 1.15, 0.35, 0.45)
+    putProp(farm, P.feeder(631), [32.6, 0, 27.6], 0.2)
+    colBox(cs, { x: 32.6, z: 27.6, yaw: 0.2 }, 0, 0.7, 0, 1.25, 0.7, 0.65)
+    putProp(farm, P.trough(632), [26.2, 0, 28.6], -0.1)
+    colBox(cs, { x: 26.2, z: 28.6, yaw: -0.1 }, 0, 0.35, 0, 1.15, 0.35, 0.45)
     const body = new Asm(633)
     donkeyBody(body)
     farm.at([DONKEY.x, 0, DONKEY.z], DONKEY.yaw, () => farm.raw(body.prop().solid!, { bare: true }))
@@ -1055,8 +1073,9 @@ export function buildPoi(): PoiBuilt {
     })
     cs.push({ kind: 'cyl', x: px + 1.6, y: 0.6, z: pz - 0.6, r: 0.5, hh: 0.6 })
   }
-  for (const [x, z, yaw] of [[6.5, 41.4, 0.4], [-9.2, 40.6, 2.1]] as V3[]) {
-    putProp(trees, P.apple(670 + floor(x)), [x, -0.15, z], yaw, 1.1)
+  // an apple tree by the front of the pad, left of the lane (the halt stands on the right)
+  for (const [x, z, yaw] of [[-10.6, 34.6, 2.1]] as V3[]) {
+    putProp(trees, P.apple(660), [x, -0.15, z], yaw, 1.1)
     cs.push({ kind: 'cyl', x, y: 1.0, z, r: 0.3, hh: 1.0 })
   }
   const hoistAsm = new Asm(635)
@@ -1065,9 +1084,10 @@ export function buildPoi(): PoiBuilt {
   donkeyHead(donkeyHeadAsm)
   const [pollX, pollZ] = toPoi(DONKEY, POLL[0], 0)
 
-  // --- lamps along the track in and round the yard, the sign at the pad's edge
+  // --- lamps along the track in and round the yard (none nearer the line: the halt has its own), the sign at the
+  // pad's edge
   const lamps: [number, number, number][] = [
-    [-3.3, 40, 0], [3.3, 34, PI], [-3.3, 27, 0], [3.3, 21.5, PI],
+    [-3.3, 27, 0], [3.3, 21.5, PI],
     [-12.9, 17.5, 0], [-9.8, 3.5, PI], [-8.4, -2.4, -PI / 2], [-25.5, -2.6, -PI / 2],
     [12.5, 18.6, PI], [12.9, 1.2, PI], [13.9, -6.4, PI / 2],
   ]
@@ -1076,7 +1096,7 @@ export function buildPoi(): PoiBuilt {
     putProp(works, lampProp, [x, 0, z], yaw)
     cs.push({ kind: 'cyl', x, y: 1.5, z, r: 0.16, hh: 1.5 })
   }
-  const sign = { pos: [-5.0, 0, 33.5] as V3, yaw: 0.25 }
+  const sign = { pos: [-5.0, 0, 31.5] as V3, yaw: 0.25 }
   works.at(sign.pos, sign.yaw, () => {
     for (const s of [-1, 1]) works.cyl(0.1, 0.12, 2.6, 6, '#4a3628', { pos: [s * 1.9, -0.1, 0] })
     works.cbox(4.3, 0.95, 0.14, '#6e5236', { pos: [0, 2.1, 0] })
@@ -1085,7 +1105,7 @@ export function buildPoi(): PoiBuilt {
   cs.push({ kind: 'box', x: sign.pos[0], y: 1.3, z: sign.pos[2], hx: 2.2, hy: 1.3, hz: 0.15, ry: sign.yaw })
 
   // --- trees: firs behind, willows on the quay and the tailrace, an oak by the paddock, apples, birches
-  const firs: [number, number, number][] = [[-37, -9, 10], [-38.5, -17, 12], [-31, -22, 9], [21.6, -27.5, 11], [24.5, -19, 13], [31, -9, 10], [30, -27, 9.5], [-36.5, 21, 10], [-20, 38.5, 10.5], [39, 14, 11], [38.5, 3, 9.5]]
+  const firs: [number, number, number][] = [[-37, -9, 10], [-38.5, -17, 12], [-31, -22, 9], [21.6, -27.5, 11], [24.5, -19, 13], [31, -9, 10], [30, -27, 9.5], [-36.5, 21, 10], [-19.5, 35, 10.5], [39, 14, 11], [38.5, 3, 9.5]]
   for (const [x, z, h] of firs) {
     trees.at([x, -0.1, z], x * 0.3, () => fir(trees, h))
     cs.push({ kind: 'cyl', x, y: 1.5, z, r: 0.35, hh: 1.5 })
@@ -1141,11 +1161,19 @@ export function buildPoi(): PoiBuilt {
 }
 
 /** The trodden lane from the pad's edge to the yard gate, branching round the fence to the mill door and the granary
- *  dock; the swept flagstone path from the gate to the porch; the cobbled apron before the mill door (a ground decal). */
+ *  dock; the swept flagstone path from the gate to the porch; the cobbled apron before the mill door (a ground decal).
+ *  The lanes lie on the rendered ground, which the rail's bed lifts toward the line. The front lane stops 6 m short of
+ *  the railway's crossing (h2), its last 4 m eased into the snow, as the sector's walk does on the far side. */
 function trackDecal() {
   const pos: number[] = [], col: number[] = [], idx: number[] = []
   const c = new THREE.Color()
   const snow = new THREE.Color('#f3f1ec')
+  // POI-local to world, for the ground mesh's height and the corridor (Pois.tsx sets the group on the pad's ground)
+  const wp = { x: 0, z: 0 }
+  poiToWorld(0, 0, wp)
+  const padY = groundHeight(wp.x, wp.z)
+  const S = [-1, -0.4, 0.4, 1]
+  const xz: number[] = []
   const strip = (pts: [number, number][], w0: number, w1: number, tone: string) => {
     const dense: [number, number][] = []
     for (let i = 0; i < pts.length - 1; i++) {
@@ -1153,7 +1181,7 @@ function trackDecal() {
       for (let k = 0; k < n; k++) dense.push([pts[i][0] + ((pts[i + 1][0] - pts[i][0]) * k) / n, pts[i][1] + ((pts[i + 1][1] - pts[i][1]) * k) / n])
     }
     dense.push(pts[pts.length - 1])
-    const base0 = pos.length / 3
+    let prev = -1
     dense.forEach((p, i) => {
       const a = dense[max(0, i - 1)], b = dense[min(dense.length - 1, i + 1)]
       let hx = b[0] - a[0], hz = b[1] - a[1]
@@ -1162,19 +1190,32 @@ function trackDecal() {
       hz /= l
       const t = i / (dense.length - 1)
       const w = w0 + (w1 - w0) * t
-      for (const s of [-1, -0.4, 0.4, 1]) {
-        pos.push(p[0] - hz * w * s, 0.03, p[1] + hx * w * s)
+      // a cross-section with any point in the corridor is left out (the survey reads every vertex, drawn or not)
+      xz.length = 0
+      for (const s of S) {
+        poiToWorld(p[0] - hz * w * s, p[1] + hx * w * s, wp)
+        xz.push(wp.x, wp.z)
+      }
+      if (!pointsClear(xz)) {
+        prev = -1
+        return
+      }
+      const fade = min(1, max(0, (corridorGap(xz) - 0.1) / 4))
+      const row = pos.length / 3
+      S.forEach((s, k) => {
+        pos.push(p[0] - hz * w * s, groundMeshH(xz[2 * k], xz[2 * k + 1]) - padY + 0.03, p[1] + hx * w * s)
         const edge = abs(s) > 0.9 ? 1 : 0
         c.set(tone).lerp(snow, edge ? 0.35 : 0.06 * (1 + sin(i * 1.3 + s * 2)))
+        if (fade < 1) c.lerp(snow, 1 - fade)
         col.push(c.r, c.g, c.b)
-      }
-      if (i > 0) {
-        const b0 = base0 + i * 4, a0 = b0 - 4
-        for (let k = 0; k < 3; k++) idx.push(a0 + k, a0 + k + 1, b0 + k, a0 + k + 1, b0 + k + 1, b0 + k)
-      }
+      })
+      if (prev >= 0) for (let k = 0; k < 3; k++) idx.push(prev + k, prev + k + 1, row + k, prev + k + 1, row + k + 1, row + k)
+      prev = row
     })
   }
-  strip([[0, 44.4], [0.3, 30], [0, 18.4]], 2.3, 2.1, '#b8aa96')
+  // the front lane bends 0.5 m left and narrows to 1.95 m a side toward the line, so its right edge keeps out of the
+  // Elsewhere halt's reserve (which starts 2 m before the platform's spoke end, at x ≈ 2.05 here)
+  strip([[-0.5, 40], [0.3, 30], [0, 18.4]], 1.95, 2.1, '#b8aa96')
   strip([[-0.6, 25.5], [-6.5, 21.4], [-11.0, 15.5], [-11.6, 6], [-11.2, 1.0], [-10.5, -2.2]], 1.5, 1.7, '#c2b6a4')
   strip([[0.6, 25.5], [6.5, 21.4], [10.8, 15], [11.2, 4], [10.0, -3.5], [8.6, -9.2]], 1.5, 1.6, '#c2b6a4')
   let seed = 7741
