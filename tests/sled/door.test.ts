@@ -1,17 +1,18 @@
 /**
  * The house door's rules (src/features/sled/door.ts, state.ts): the latch never closes on anyone and never holds
  * anyone in, the swing's ease and its step (nobody walks through a door still drawn shut), the knock prompt's distance
- * from the hiding spots behind the wall, the arrival toast across noon, and "no hard locks" (three failed loads of
- * the ride open the door for the day). build-sled.md verification 6 and item 18; sled.md §3.8 and §3.9.
+ * from the hiding spots behind the wall, the arrival toast across noon (it says what the door on the porch does), and
+ * "no hard locks" (three failed loads of the ride open the door for the day). build-sled.md verification 6 and item
+ * 18; sled.md §3.8 and §3.9.
  */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { arrivalToast, CLEAR_ANGLE, doorState, KNOCK, nextShut, OPEN_ANGLE, OPEN_WAIT, panelEase, stepDoor, SWING_S } from '../../src/features/sled/door'
+import { arrivalToast, CLEAR_ANGLE, door, doorState, KNOCK, nextShut, OPEN_ANGLE, OPEN_WAIT, openOnPorch, panelEase, stepDoor, SWING_S } from '../../src/features/sled/door'
 import { changeDay, doorOpenSince, doorOpenToday, failOpenToday, noteLoad, today } from '../../src/features/sled/state'
 import { setNow } from '../../src/lib/clock'
 import { releaseAt } from '../../src/lib/config'
 import { HOUSE, HOUSE_SPOTS } from '../../src/world/sectors/mill/house'
-import { DOOR } from '../../src/world/sectors/mill/anchors'
+import { DOOR, PORCH } from '../../src/world/sectors/mill/anchors'
 
 test('the latch opens at once, wherever the player is', () => {
   for (const [x, z] of [[0, 6.4], [0, 0], [6, 21.5], [0, 30]]) assert.equal(nextShut(true, true, x, z), false)
@@ -172,6 +173,22 @@ test('the latch is asked four times a second', () => {
   assert.ok(asked >= 3 && asked <= 4, `${asked}`)
 })
 
+test('a latch that turns mid-swing turns the leaves from where they are drawn, either way', () => {
+  for (const startShut of [true, false]) {
+    const S = doorState(startShut)
+    S.acc = 9
+    run(S, 0.12, () => !startShut)
+    const mid = S.ang
+    assert.ok(mid > 0.15 && mid < OPEN_ANGLE - 0.15, `part way: ${mid.toFixed(2)} rad`)
+    S.acc = 9
+    const trace = run(S, 0.3, () => startShut)
+    // the first frame back moves a frame's swing at most, toward where the latch now sends the leaves
+    const step = trace[0].ang - mid
+    assert.ok(Math.abs(step) < 0.1 && Math.sign(step) === (startShut ? -1 : 1), `${mid.toFixed(3)} → ${trace[0].ang.toFixed(3)} rad`)
+    for (let i = 1; i < trace.length; i++) assert.ok(Math.abs(trace[i].ang - trace[i - 1].ang) < 0.1, `a jump at ${trace[i].t.toFixed(3)} s`)
+  }
+})
+
 // ---- the arrival toast across noon --------------------------------------------------------------------------------
 
 test("a finish in the last seconds before noon: the new day's door is shut, and the toast says so", async () => {
@@ -193,5 +210,47 @@ test("a finish in the last seconds before noon: the new day's door is shut, and 
     assert.equal(t.body, 'Ride the red sled again to open the door for today. Down in 0:52.8.')
   } finally {
     setNow(new Date())
+  }
+})
+
+test('a finish counts at once: the door is open for the run that reached the bottom before its record lands', async () => {
+  const n = 6
+  try {
+    setNow(new Date(releaseAt(n).getTime() + 3_600_000))
+    const arrivedOn = today()
+    assert.equal(doorOpenToday(), false)
+    changeDay((d) => void (d.arrived = true))
+    // the record is written a microtask later (src/lib/kv.ts queues every update)
+    assert.equal(doorOpenToday(), false)
+    assert.equal(doorOpenSince(arrivedOn), true)
+    await new Promise((r) => setTimeout(r, 20))
+    assert.equal(doorOpenToday(), true)
+  } finally {
+    setNow(new Date())
+  }
+})
+
+test('across noon the toast says what the door on the porch does: open if the ride held it open, else as the record says', () => {
+  const was = { ...door }
+  try {
+    // the porch, where every finished ride hands back, is inside the 4 m the latch never shuts within
+    assert.ok(Math.hypot(PORCH.x - DOOR.x, PORCH.z - DOOR.z) < 4)
+    door.force = null
+    door.mounted = true
+    // they had arrived earlier that day, so the door stood open through the ride; noon passed on the way down
+    door.shut = false
+    assert.equal(openOnPorch(false), true, 'held open: still open with them 1.3 m out')
+    assert.equal(arrivalToast(openOnPorch(false), 'Down in 0:52.8.', 'Down in 0:52.8.').title, 'The door is open')
+    // the door was shut for the ride
+    door.shut = true
+    assert.equal(openOnPorch(false), false, "shut, and the new day's record has no arrival")
+    assert.equal(openOnPorch(true), true, 'shut, and the record says open: it opens')
+    // no door in the world: the record alone
+    door.mounted = false
+    door.shut = false
+    assert.equal(openOnPorch(false), false)
+    assert.equal(openOnPorch(true), true)
+  } finally {
+    Object.assign(door, was)
   }
 })

@@ -2,7 +2,7 @@
  * The house's front door as this player sees it (sled.md §3.9), shared by the door in the world (SledDoor.tsx, which
  * runs the latch) and the knock prompt registered at boot (entry.ts). Pure: no three, no React.
  */
-import { DOOR, inInterior } from '../../world/sectors/mill/anchors'
+import { DOOR, inInterior, PORCH } from '../../world/sectors/mill/anchors'
 
 /**
  * The knock prompt, POI-local: on the porch 1.1 m out from the doorway, 1 m up. That keeps it more than its radius
@@ -48,6 +48,17 @@ export function nextShut(shut: boolean, open: boolean, lx: number, lz: number, f
   if (first) return !inDoorway(lx, lz)
   if (shut) return true
   return Math.hypot(lx - DOOR.x, lz - DOOR.z) > 4
+}
+
+/**
+ * Is the door open as the ride hands back on the porch (the toast's word)? What the latch makes of it there, 1.3 m out
+ * from the doorway (`nextShut` at PORCH, from the latch the ride held): open when it is open for the player (`open`:
+ * the record, or dev's override), and also when the ride held it open, since the latch never shuts within 4 m. So a
+ * rider who arrived earlier in the day and glides onto the porch after noon is told it's open, as it is, though the new
+ * day's record has no arrival. With no door in the world (`door.mounted` false) it follows `open`.
+ */
+export function openOnPorch(open: boolean): boolean {
+  return door.mounted ? !nextShut(door.shut, open, PORCH.x, PORCH.z) : open
 }
 
 /**
