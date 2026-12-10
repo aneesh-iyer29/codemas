@@ -939,7 +939,7 @@ function build(): ObservatoryBuild {
     const planets: [number, number, string, number, number][] = [
       // [side, z, colour, radius, extra: 0 none, 1 earth, 2 jupiter, 3 saturn, 4 uranus]
       [-1, 20, '#a8988a', 0.09, 0], [1, 21.3, '#e0c27a', 0.15, 0], [-1, 23.6, '#3a7ab8', 0.16, 1], [1, 24.9, '#c0503a', 0.12, 0],
-      [1, 26.6, '#d8a878', 0.34, 2], [1, 28.1, '#e0c890', 0.28, 3], [1, 29.6, '#9fd8e0', 0.22, 4], [1, 31.0, '#3a5ab8', 0.21, 0],
+      [1, 26.6, '#d8a878', 0.34, 2], [1, 28.1, '#e0c890', 0.28, 3], [1, 29.6, '#9fd8e0', 0.22, 4], [1, 31.1, '#3a5ab8', 0.21, 0],
     ]
     for (const [side, z, c, r, extra] of planets) {
       const x = side * 3.8
@@ -954,12 +954,14 @@ function build(): ObservatoryBuild {
       col.push({ kind: 'cyl', x, y: 0.65, z, r: 0.28, hh: 0.65 })
     }
 
-    // the stargazing lawn (right): telescopes aimed over the observatory, reclining benches, a lectern, a lamp
-    for (const [x, z, yaw, white] of [[17.5, 33.5, Math.PI + 0.3, 1], [22.5, 30.0, Math.PI - 0.25, 0], [29.5, 36.5, Math.PI + 0.55, 1]] as [number, number, number, number][]) {
+    // the stargazing lawn (right): telescopes aimed over the observatory, reclining benches, a lectern, a lamp. All of
+    // it stands where Starwatch Hill halt's bed leaves the ground as it was (its blend starts lifting it at about z 35),
+    // and the far bench and telescope stand farther out than the low juniper at (26, 33), clear of it
+    for (const [x, z, yaw, white] of [[17.5, 33.5, Math.PI + 0.3, 1], [22.5, 30.0, Math.PI - 0.25, 0], [32.4, 32.6, Math.PI + 0.55, 1]] as [number, number, number, number][]) {
       ext.push(...place(telescopeParts(white === 1), [x, 0, z], yaw))
       col.push({ kind: 'cyl', x, y: 0.75, z, r: 0.5, hh: 0.75 })
     }
-    for (const [x, z, yaw] of [[21.5, 36.0, Math.PI], [26.2, 37.0, Math.PI + 0.4]] as [number, number, number][]) {
+    for (const [x, z, yaw] of [[21.5, 33.8, Math.PI], [29.3, 34.1, Math.PI + 0.4]] as [number, number, number][]) {
       ext.push(...place(benchParts(), [x, 0, z], yaw))
       col.push({ kind: 'box', x, y: 0.45, z, hx: 1.0, hy: 0.45, hz: 0.35, ry: yaw })
     }
