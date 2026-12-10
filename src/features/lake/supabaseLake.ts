@@ -11,6 +11,9 @@
  *   signed in reads it once, and again when the tab comes back after a minute or more hidden.
  * - DAILY_LIMIT is remembered for the player it refused, for the rest of that New York day on the server's clock, so
  *   their further catches don't each ask the server. Another account (signed in from another tab, say) asks afresh.
+ * - Names and ribbons: the server follows a profile save at most once every 10 s (0008). FOLLOW_DELAY_MS after this
+ *   page sees the player's own name or coat change (after the last change of a burst), and once on its first read for
+ *   each signed-in player, `lake_follow_me` catches up whatever that skipped, a tab closed inside the window included.
  */
 import type { RealtimeChannel } from '@supabase/supabase-js'
 import { registerErrorCodes, worldNow, type Kernel } from '../../activity'
@@ -26,6 +29,17 @@ const RETRY_MIN = 2000
 const RETRY_MAX = 32_000
 /** Without live changes, the pile is read again when the tab comes back after being hidden this long. */
 const STALE_MS = 60_000
+
+/**
+ * How long after the signed-in player's own name or coat changes (after the last change of a burst) the page asks
+ * `lake_follow_me` to catch up: just past the profile follow's 10 s throttle (0008), so that the call gets through.
+ */
+export const FOLLOW_DELAY_MS = 11_000
+
+/** The signed-in player as the page knows them: their id, username and coat (null while unknown). */
+export type OwnLook = { id: string | null; username: string | null; coat: string | null }
+/** Calls `cb` with the player's look now, then at each change of it; returns the unsubscribe. */
+export type WatchLook = (cb: (look: OwnLook) => void) => () => void
 
 /** A player's key on the shared pile. */
 export const nameKey = (username: string): string => `name:${username.toLowerCase()}`
@@ -66,7 +80,8 @@ type Change = { eventType?: string; new?: unknown; old?: unknown }
 /** catch_gift's answer: the gifts as rows without user_id. */
 type Answer = { gift?: unknown; replaced?: unknown; count?: unknown } | null
 
-export function supabaseLake(k: Kernel): LakeApi {
+/** `watchLook` is the player's look (api.ts passes the store's): without it, only the first read asks lake_follow_me. */
+export function supabaseLake(k: Kernel, watchLook?: WatchLook): LakeApi {
   const db = k.db
   const sb = k.sb
   if (!db || !sb) throw new Error('LOCAL_MODE')
@@ -87,6 +102,12 @@ export function supabaseLake(k: Kernel): LakeApi {
   let lastRead = 0
   /** Whom catch_gift refused with DAILY_LIMIT, and on which New York day: that player's catches that day stop here. */
   let limited: { user: string; day: string } | null = null
+  /** Players this page has asked lake_follow_me about, on its first read for them. */
+  const followedOnRead = new Set<string>()
+  /** The player's look as last seen, and the call waiting on a change of it. */
+  let look: OwnLook | null = null
+  let followTimer: ReturnType<typeof setTimeout> | null = null
+  let offLook: (() => void) | null = null
 
   const sourceOf = (g: LakeGift | null): PileChange['source'] => (g && mine.delete(g.slot) ? 'me' : 'remote')
 
@@ -116,10 +137,51 @@ export function supabaseLake(k: Kernel): LakeApi {
     }
   }
 
+  /** Asks the server to bring the player's gifts up to their name and ribbon (lake_follow_me). Nothing waits on it. */
+  function followMe() {
+    if (!k.userId()) return
+    k.rpc('lake_follow_me').catch((e) => console.warn('[lake] lake_follow_me failed', e))
+  }
+
+  /** After a read: the first one for this player on this page asks lake_follow_me, for a follow that was skipped. */
+  function followOnFirstRead() {
+    const user = k.userId()
+    if (!user || followedOnRead.has(user)) return
+    followedOnRead.add(user)
+    followMe()
+  }
+
+  function clearFollow() {
+    if (followTimer) clearTimeout(followTimer)
+    followTimer = null
+  }
+
+  /**
+   * The player's look, now and at each change. A change of their own name or coat (not their profile arriving) asks
+   * lake_follow_me FOLLOW_DELAY_MS after the last change of a burst. Another player, or none, drops the wait: the new
+   * player's own first read asks for them.
+   */
+  function onLook(next: OwnLook) {
+    const prev = look
+    look = next
+    if (!prev || prev.id !== next.id) {
+      clearFollow()
+      return
+    }
+    if (!next.id || prev.username === null || next.username === null) return
+    if (prev.username === next.username && prev.coat === next.coat) return
+    clearFollow()
+    followTimer = setTimeout(() => {
+      followTimer = null
+      followMe()
+    }, FOLLOW_DELAY_MS)
+  }
+
   async function resync() {
     const start = ++tick
     try {
       fold(await read(), start, true)
+      followOnFirstRead()
     } catch (e) {
       // the next join, change of player or return to the tab reads again
       console.warn('[lake] pile read failed', e)
@@ -191,6 +253,7 @@ export function supabaseLake(k: Kernel): LakeApi {
       void resync()
     })
     if (typeof document !== 'undefined') document.addEventListener('visibilitychange', onVisibility)
+    offLook = watchLook ? watchLook(onLook) : null
     open()
   }
 
@@ -201,6 +264,10 @@ export function supabaseLake(k: Kernel): LakeApi {
     offUser?.()
     offUser = null
     if (typeof document !== 'undefined') document.removeEventListener('visibilitychange', onVisibility)
+    offLook?.()
+    offLook = null
+    look = null
+    clearFollow()
   }
 
   return {
@@ -212,6 +279,7 @@ export function supabaseLake(k: Kernel): LakeApi {
     async load() {
       const start = ++tick
       fold(await read(), start, false)
+      followOnFirstRead()
       return known.slice()
     },
     async catchGift(c): Promise<CatchResult> {

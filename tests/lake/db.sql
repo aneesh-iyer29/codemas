@@ -72,6 +72,8 @@ do $t$
 begin
   perform pg_temp.fails($q$select public.catch_gift(0, 0, 'poi-1', '{}')$q$, '42501');
   perform pg_temp.fails($q$select live.catch_gift(0, 0, 'poi-1', '{}')$q$, '42501');
+  perform pg_temp.fails($q$select public.lake_follow_me()$q$, '42501');
+  perform pg_temp.fails($q$select live.lake_follow_me()$q$, '42501');
   perform slot, username, coat, wrap, golden, hole, caught_at from public.lake_gifts;
   perform slot, username, coat, wrap, golden, hole, caught_at from live.lake_gifts;
   perform pg_temp.fails($q$select user_id from public.lake_gifts$q$, '42501');
@@ -83,14 +85,19 @@ reset role;
 
 set local role authenticated;
 
--- 2. A session with no user, and an account with no profile.
+-- 2. A session with no user, and an account with no profile. lake_follow_me refuses only the first: the second has
+-- nothing to catch up.
 do $t$
 begin
   perform pg_temp.act(null);
   perform pg_temp.fails($q$select public.catch_gift(0, 0, 'poi-1', '{}')$q$, 'NOT_SIGNED_IN');
+  perform pg_temp.fails($q$select public.lake_follow_me()$q$, 'NOT_SIGNED_IN');
+  perform pg_temp.fails($q$select live.lake_follow_me()$q$, 'NOT_SIGNED_IN');
   if current_setting('lake.p3') <> '' then
     perform pg_temp.act('p3');
     perform pg_temp.fails($q$select public.catch_gift(0, 0, 'poi-1', '{}')$q$, 'NO_PROFILE');
+    perform public.lake_follow_me();
+    perform live.lake_follow_me();
   else
     raise notice 'skipped NO_PROFILE: the stack has no account without a profile';
   end if;
@@ -496,8 +503,85 @@ begin
        <> has_function_privilege('service_role', 'live.catch_gift(int, int, text, smallint[])', 'EXECUTE')
      or has_function_privilege('service_role', 'public.lake_follow_profile()', 'EXECUTE')
        <> has_function_privilege('service_role', 'live.lake_follow_profile()', 'EXECUTE')
+     or has_function_privilege('service_role', 'public.lake_follow_me()', 'EXECUTE')
+       <> has_function_privilege('service_role', 'live.lake_follow_me()', 'EXECUTE')
      or not has_table_privilege('service_role', 'live.lake_gifts', 'SELECT') then
     raise exception 'FAIL: service_role''s rights on the lake functions differ between the editions';
+  end if;
+end $t$;
+
+-- 13. lake_follow_me, the client's catch-up. Two saves within 10 s leave the gifts on the first. The call inside the
+-- window is skipped as well; after it, the gifts out of date come up to date in each edition, and no others are
+-- written. With nothing out of date it writes nothing, not even the throttle's time. (Anon can't call it: test 1. Its
+-- one refusal is NOT_SIGNED_IN: test 2.)
+do $t$
+declare
+  t1 constant uuid := current_setting('lake.t1');
+  t2 constant uuid := current_setting('lake.t2');
+  c_fresh text;
+  c_other text;
+begin
+  delete from public.lake_gifts;
+  delete from live.lake_gifts;
+  insert into public.lake_gifts (slot, user_id, username, coat, wrap, hole)
+  values (0, t1, 'tester1', '#123456', 0, 'poi-1'), (1, t2, 'tester2', '#654321', 0, 'poi-1');
+  insert into live.lake_gifts (slot, user_id, username, coat, wrap, hole) values (0, t1, 'tester1', '#123456', 0, 'poi-1');
+  update public.lake_stats set followed_at = null where user_id = t1;
+  delete from live.lake_stats where user_id = t1;
+
+  -- two saves within 10 s: the first is followed, the second isn't
+  update public.profiles set username = 'tester1a', avatar = avatar || '{"coat": "#AAAAAA"}' where id = t1;
+  update public.profiles set username = 'tester1b', avatar = avatar || '{"coat": "#BBBBBB"}' where id = t1;
+  if (select username || coat from public.lake_gifts where slot = 0) <> 'tester1a#aaaaaa'
+     or (select username || coat from live.lake_gifts where slot = 0) <> 'tester1a#aaaaaa' then
+    raise exception 'FAIL: two saves within 10 s weren''t followed once';
+  end if;
+  -- a gift already in the second save's name and ribbon, as a catch now would make it
+  insert into public.lake_gifts (slot, user_id, username, coat, wrap, hole) values (2, t1, 'tester1b', '#bbbbbb', 0, 'poi-1');
+  select ctid::text into c_fresh from public.lake_gifts where slot = 2;
+  select ctid::text into c_other from public.lake_gifts where slot = 1;
+
+  -- the call inside the window: skipped, in each edition
+  perform pg_temp.act('t1');
+  perform public.lake_follow_me();
+  perform live.lake_follow_me();
+  if (select username || coat from public.lake_gifts where slot = 0) <> 'tester1a#aaaaaa'
+     or (select username || coat from live.lake_gifts where slot = 0) <> 'tester1a#aaaaaa' then
+    raise exception 'FAIL: lake_follow_me inside the 10 s window rewrote the gifts';
+  end if;
+
+  -- after it: the gifts out of date take the second save's name and ribbon, in each edition, and only those
+  update public.lake_stats set followed_at = now() - interval '11 seconds' where user_id = t1;
+  update live.lake_stats set followed_at = now() - interval '11 seconds' where user_id = t1;
+  perform public.lake_follow_me();
+  perform live.lake_follow_me();
+  if (select username || coat from public.lake_gifts where slot = 0) <> 'tester1b#bbbbbb'
+     or (select username || coat from live.lake_gifts where slot = 0) <> 'tester1b#bbbbbb' then
+    raise exception 'FAIL: lake_follow_me after the window didn''t bring the gifts up to date';
+  end if;
+  if (select ctid::text from public.lake_gifts where slot = 2) <> c_fresh then
+    raise exception 'FAIL: lake_follow_me rewrote a gift already up to date';
+  end if;
+  if (select ctid::text from public.lake_gifts where slot = 1) <> c_other then
+    raise exception 'FAIL: lake_follow_me rewrote another player''s gift';
+  end if;
+  if (select followed_at from public.lake_stats where user_id = t1) is distinct from now()
+     or (select followed_at from live.lake_stats where user_id = t1) is distinct from now() then
+    raise exception 'FAIL: lake_follow_me''s rewrite didn''t restart the throttle';
+  end if;
+
+  -- nothing out of date: nothing written, the throttle's time included
+  update public.lake_stats set followed_at = now() - interval '11 seconds' where user_id = t1;
+  perform public.lake_follow_me();
+  if (select followed_at from public.lake_stats where user_id = t1) is distinct from now() - interval '11 seconds' then
+    raise exception 'FAIL: lake_follow_me with nothing out of date restarted the throttle';
+  end if;
+  -- so a player with nothing on the pile gets no lake_stats row from it
+  delete from live.lake_stats where user_id = t2;
+  perform pg_temp.act('t2');
+  perform live.lake_follow_me();
+  if exists (select 1 from live.lake_stats where user_id = t2) then
+    raise exception 'FAIL: lake_follow_me made a lake_stats row with nothing to do';
   end if;
 end $t$;
 

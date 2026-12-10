@@ -10,7 +10,7 @@ import { readFileSync } from 'node:fs'
 import { fishingHoles } from '../../src/features/lake/holes.ts'
 import { AVOID_MAX, GOLDEN_CAP, GOLDEN_ODDS, GOLDEN_PER_PLAYER, PAPERS, PATTERNS, PILE_CAP } from '../../src/features/lake/lakePile.ts'
 import { CATCH_GAP_MS } from '../../src/features/lake/api.ts'
-import { PILE_COLUMNS } from '../../src/features/lake/supabaseLake.ts'
+import { FOLLOW_DELAY_MS, PILE_COLUMNS } from '../../src/features/lake/supabaseLake.ts'
 import { DEFAULT_AVATAR } from '../../src/lib/types.ts'
 
 const sql = readFileSync(new URL('../../supabase/migrations/0008_lake.sql', import.meta.url), 'utf8')
@@ -41,7 +41,7 @@ test('the limits match the client', () => {
   assert.ok(beta.includes(`(array[${GOLDEN_ODDS.join(', ')}])[p_quality + 1]`))
   assert.ok(beta.includes(`like 'tarn-%' then 2 else 1 end`))
   assert.ok(beta.includes(`interval '${CATCH_GAP_MS / 1000} seconds'`))
-  assert.equal(beta.split(`'${DEFAULT_AVATAR.coat}'`).length - 1, 2, 'the default ribbon in catch_gift and the trigger')
+  assert.equal(beta.split(`'${DEFAULT_AVATAR.coat}'`).length - 1, 3, 'the default ribbon in catch_gift, the trigger and lake_follow_me')
 })
 
 test('the client reads exactly the granted columns, and never user_id', () => {
@@ -55,7 +55,7 @@ test('the client reads exactly the granted columns, and never user_id', () => {
 test('the live half is the beta half with the edition swapped', () => {
   const swap = (s: string) =>
     s
-      .replace(/public\.(lake_gifts|lake_stats|catch_gift|lake_follow_profile)\b/g, 'live.$1')
+      .replace(/public\.(lake_gifts|lake_stats|catch_gift|lake_follow_profile|lake_follow_me)\b/g, 'live.$1')
       .replace(/set search_path = public, pg_temp/g, 'set search_path = live, pg_temp')
       .replace('create trigger profiles_lake_follow after', 'create trigger profiles_lake_follow_live after')
       .replace('"lake: players receive pile changes"', '"live:lake: players receive pile changes"')
@@ -85,4 +85,24 @@ test("0008's review: p_avoid can't steer a replacement, renames race no catch, c
     assert.ok(half.includes("lake_stats.followed_at < now() - interval '10 seconds';"))
     assert.ok(/exception when others then\n[^\n]*\n\s+raise warning 'lake_follow_profile/.test(half), 'the follow never raises')
   }
+})
+
+test("lake_follow_me: signed-in players only, one refusal, the follow's 10 s throttle, which the client's call waits out", () => {
+  for (const [half, schema] of [[beta, 'public'], [live, 'live']] as const) {
+    const at = half.indexOf(`create function ${schema}.lake_follow_me() returns void`)
+    assert.ok(at > 0, `${schema}.lake_follow_me`)
+    const body = half.slice(at, half.indexOf('end $$;', at))
+    assert.ok(body.includes(`security definer set search_path = ${schema}, pg_temp`))
+    assert.ok(body.includes('from public.profiles where id = v_uid for share;'))
+    assert.ok(body.includes("lake_stats.followed_at < now() - interval '10 seconds';"))
+    // NOT_SIGNED_IN is its one refusal: anything else comes back as a warning
+    assert.deepEqual([...body.matchAll(/raise exception '(\w+)'/g)].map((m) => m[1]), ['NOT_SIGNED_IN'])
+    assert.ok(/exception when others then\n[^\n]*\n\s+raise warning 'lake_follow_me/.test(body))
+    assert.ok(half.includes(`revoke execute on function ${schema}.lake_follow_me() from public, anon;\n` +
+      `grant execute on function ${schema}.lake_follow_me() to authenticated;`))
+  }
+  // the window, the same in the follow and in lake_follow_me, in both editions, is what the client's call waits out
+  const windows = [...sql.matchAll(/followed_at < now\(\) - interval '(\d+) seconds'/g)].map((m) => Number(m[1]))
+  assert.deepEqual(windows, [10, 10, 10, 10])
+  assert.ok(FOLLOW_DELAY_MS > 10_000 && FOLLOW_DELAY_MS <= 12_000, 'just past the window')
 })

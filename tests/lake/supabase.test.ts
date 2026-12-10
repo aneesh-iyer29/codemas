@@ -4,11 +4,13 @@
  * player it refused, for their day on the server clock; live changes fold in once (the echo of this tab's own catch
  * included); a read never undoes a change or a catch that came while it was under way; and the channel opens only for
  * a signed-in player, comes back after a refusal with a wait that a join resets, and closes with the last listener.
+ * lake_follow_me is asked once on the first read for each signed-in player, and once after a burst of changes to the
+ * player's own name or coat.
  */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import type { Kernel } from '../../src/lib/backend.ts'
-import { nameKey, parseTime, PILE_COLUMNS, rowToGift, supabaseLake } from '../../src/features/lake/supabaseLake.ts'
+import { FOLLOW_DELAY_MS, nameKey, parseTime, PILE_COLUMNS, rowToGift, supabaseLake, type OwnLook, type WatchLook } from '../../src/features/lake/supabaseLake.ts'
 import { PILE_CAP } from '../../src/features/lake/lakePile.ts'
 import type { CatchInput, PileChange } from '../../src/features/lake/types.ts'
 import { applySkew } from '../../src/lib/worldTime.ts'
@@ -37,7 +39,9 @@ function fakeKernel(o: { user?: string | null; name?: string | null; schema?: 'p
   let gate: Promise<void> | null = null
   const reads: string[] = []
   const rpcs: { fn: string; args: unknown }[] = []
-  let rpc: (fn: string, args: unknown) => Promise<unknown> = () => Promise.reject(new Error('no rpc'))
+  // lake_follow_me, which each first read for a player asks, answers nothing; any other RPC is the test's to script
+  let rpc: (fn: string, args: unknown) => Promise<unknown> = (fn) =>
+    fn === 'lake_follow_me' ? Promise.resolve(null) : Promise.reject(new Error('no rpc'))
   const userSubs = new Set<(id: string | null) => void>()
   const channels: {
     topic: string
@@ -451,4 +455,92 @@ test('a channel that joins resets the wait before the next fresh one', async (t)
   t.mock.timers.tick(2600)
   assert.equal(f.channels.length, 4)
   off()
+})
+
+const follows = (f: ReturnType<typeof fakeKernel>) => f.rpcs.filter((r) => r.fn === 'lake_follow_me').length
+
+test('the first read for each signed-in player asks lake_follow_me once; a visitor never does', async (t) => {
+  const f = fakeKernel({ user: null, name: null })
+  f.setRpc(async () => null)
+  const api = supabaseLake(f.k)
+  const off = api.subscribe(() => {})
+  await api.load()
+  assert.equal(follows(f), 0, 'a visitor')
+  // the sign-in check finishes: the read that comes with it asks, once
+  f.signIn('uuid-me', 'Tester1')
+  await tick()
+  assert.equal(follows(f), 1)
+  await api.load()
+  f.channels.at(-1)!.status!('SUBSCRIBED')
+  await tick()
+  assert.equal(follows(f), 1, 'later reads ask nothing')
+  // another account asks for itself, once; coming back asks nothing more
+  f.signIn('uuid-other', 'Other')
+  await tick()
+  assert.equal(follows(f), 2)
+  f.signIn('uuid-me', 'Tester1')
+  await tick()
+  assert.equal(follows(f), 2)
+  // a call that fails is only logged
+  const warn = t.mock.method(console, 'warn', () => {})
+  f.setRpc(async () => Promise.reject(new Error('RATE_LIMITED')))
+  f.signIn('uuid-3', 'Three')
+  await tick()
+  assert.equal(follows(f), 3)
+  assert.equal(warn.mock.calls.length, 1)
+  assert.match(String(warn.mock.calls[0].arguments[0]), /lake_follow_me failed/)
+  off()
+})
+
+test('a burst of changes to my own name or coat asks lake_follow_me once, FOLLOW_DELAY_MS after the last', (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const f = fakeKernel()
+  f.setRpc(async () => null)
+  let emit: (l: OwnLook) => void = () => {}
+  let watching = 0
+  const watch: WatchLook = (cb) => {
+    watching++
+    emit = cb
+    cb({ id: 'uuid-me', username: null, coat: null })
+    return () => {
+      watching--
+      emit = () => {}
+    }
+  }
+  const api = supabaseLake(f.k, watch)
+  const off = api.subscribe(() => {})
+  const look = (username: string | null, coat: string | null, id: string | null = 'uuid-me') => emit({ id, username, coat })
+  // the profile arriving is no change
+  look('Tester1', '#aa0000')
+  t.mock.timers.tick(30_000)
+  assert.equal(follows(f), 0)
+  // a burst: a coat, another coat 4 s later, then a case-only rename 4 s after that
+  look('Tester1', '#bb0000')
+  t.mock.timers.tick(4000)
+  look('Tester1', '#cc0000')
+  t.mock.timers.tick(4000)
+  look('tester1', '#cc0000')
+  t.mock.timers.tick(FOLLOW_DELAY_MS - 100)
+  assert.equal(follows(f), 0, 'not before FOLLOW_DELAY_MS after the last change')
+  t.mock.timers.tick(100)
+  assert.equal(follows(f), 1)
+  t.mock.timers.tick(60_000)
+  assert.equal(follows(f), 1, 'one call for the burst')
+  // the same look again is no change
+  look('tester1', '#cc0000')
+  t.mock.timers.tick(30_000)
+  assert.equal(follows(f), 1)
+  // a change, then another player before the call: neither asks here (the new one's first read does)
+  look('tester1', '#dd0000')
+  t.mock.timers.tick(5000)
+  look('Other', '#dd0000', 'uuid-other')
+  t.mock.timers.tick(30_000)
+  assert.equal(follows(f), 1)
+  // with the last listener gone, the look isn't watched: the watch is let go
+  assert.equal(watching, 1)
+  off()
+  assert.equal(watching, 0, 'the watch is let go')
+  look('Other', '#ee0000', 'uuid-other')
+  t.mock.timers.tick(30_000)
+  assert.equal(follows(f), 1)
 })

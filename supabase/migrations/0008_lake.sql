@@ -24,6 +24,11 @@
 -- Failing that (the pile is full, or every free slot is avoided), it takes the place of the oldest gift of whoever has
 -- the most, on the whole pile (lakePile.ts chooseSlot): p_avoid keeps free slots free, but never picks which gift goes.
 --
+-- lake_follow_me() catches up a profile follow that the throttle skipped (below): the caller's gifts take their
+-- profile's name and ribbon, at most once every 10 s as with the follow, and only gifts out of date are written. The
+-- client calls it about 11 s after the player's own name or coat changes, and once when the pile first loads for a
+-- signed-in player (supabaseLake.ts). Its one refusal is NOT_SIGNED_IN.
+--
 -- Realtime: the pile's changes reach players through postgres_changes on the private channel kernel.topic('lake'):
 -- 'lake' in the beta, 'live:lake' in the real event. Players with a profile may join it. Signed-out visitors read
 -- the pile once and follow no changes.
@@ -157,8 +162,9 @@ grant execute on function public.catch_gift(int, int, text, smallint[]) to authe
 -- Names and ribbons on the pile follow the catcher's profile. The trigger's WHEN skips edits that change neither (a
 -- case-only rename counts: usernames compare as text), so an avatar's hat sends no changes to anyone. Each rewritten
 -- gift is a change every listener hears, so a player's gifts are rewritten at most once every 10 s
--- (lake_stats.followed_at): a profile saved again sooner is kept but not followed, and the player's next catch
--- brings their gifts up to date (catch_gift). The follow never raises: no profile save fails because of the lake.
+-- (lake_stats.followed_at): a profile saved again sooner is kept but not followed. lake_follow_me, which the client
+-- calls about 11 s later, or the player's next catch brings their gifts up to date. The follow never raises: no
+-- profile save fails because of the lake.
 create function public.lake_follow_profile() returns trigger
 language plpgsql security definer set search_path = public, pg_temp as $$
 declare
@@ -174,7 +180,7 @@ begin
    where user_id = new.id and (username is distinct from new.username::text or coat is distinct from v_coat);
   return new;
 exception when others then
-  -- a profile save never fails because of the lake: the player's next catch brings their gifts up to date
+  -- a profile save never fails because of the lake: lake_follow_me or the player's next catch catches up
   raise warning 'lake_follow_profile: % (%)', sqlerrm, sqlstate;
   return new;
 end $$;
@@ -183,6 +189,39 @@ create trigger profiles_lake_follow after update of username, avatar on public.p
   for each row
   when (old.username::text is distinct from new.username::text or old.avatar ->> 'coat' is distinct from new.avatar ->> 'coat')
   execute function public.lake_follow_profile();
+
+create function public.lake_follow_me() returns void
+language plpgsql security definer set search_path = public, pg_temp as $$
+declare
+  v_uid  uuid := auth.uid();
+  v_prof public.profiles;
+  v_coat text;
+begin
+  if v_uid is null then raise exception 'NOT_SIGNED_IN'; end if;
+  begin
+    -- for share, as in catch_gift: a profile save under way finishes first and is what's read here
+    select * into v_prof from public.profiles where id = v_uid for share;
+    if not found then return; end if;
+    v_coat := case when v_prof.avatar ->> 'coat' ~ '^#[0-9a-fA-F]{6}$' then lower(v_prof.avatar ->> 'coat') else '#c8324a' end;
+    -- nothing out of date: nothing written, and the throttle's 10 s stay free for the player's next save
+    if not exists (select 1 from lake_gifts
+                    where user_id = v_uid and (username is distinct from v_prof.username::text or coat is distinct from v_coat)) then
+      return;
+    end if;
+    -- the follow's throttle, shared with it: at most one rewrite of a player's gifts every 10 s
+    insert into lake_stats (user_id, followed_at) values (v_uid, now())
+    on conflict (user_id) do update set followed_at = now()
+     where lake_stats.followed_at is null or lake_stats.followed_at < now() - interval '10 seconds';
+    if not found then return; end if;
+    update lake_gifts set username = v_prof.username, coat = v_coat
+     where user_id = v_uid and (username is distinct from v_prof.username::text or coat is distinct from v_coat);
+  exception when others then
+    -- nothing but NOT_SIGNED_IN comes back: the next call, followed save or catch brings the gifts up to date
+    raise warning 'lake_follow_me: % (%)', sqlerrm, sqlstate;
+  end;
+end $$;
+revoke execute on function public.lake_follow_me() from public, anon;
+grant execute on function public.lake_follow_me() to authenticated;
 
 alter publication supabase_realtime add table public.lake_gifts;
 create policy "lake: players receive pile changes" on realtime.messages for select to authenticated
@@ -321,7 +360,7 @@ begin
    where user_id = new.id and (username is distinct from new.username::text or coat is distinct from v_coat);
   return new;
 exception when others then
-  -- a profile save never fails because of the lake: the player's next catch brings their gifts up to date
+  -- a profile save never fails because of the lake: lake_follow_me or the player's next catch catches up
   raise warning 'lake_follow_profile: % (%)', sqlerrm, sqlstate;
   return new;
 end $$;
@@ -331,10 +370,43 @@ create trigger profiles_lake_follow_live after update of username, avatar on pub
   when (old.username::text is distinct from new.username::text or old.avatar ->> 'coat' is distinct from new.avatar ->> 'coat')
   execute function live.lake_follow_profile();
 
+create function live.lake_follow_me() returns void
+language plpgsql security definer set search_path = live, pg_temp as $$
+declare
+  v_uid  uuid := auth.uid();
+  v_prof public.profiles;
+  v_coat text;
+begin
+  if v_uid is null then raise exception 'NOT_SIGNED_IN'; end if;
+  begin
+    -- for share, as in catch_gift: a profile save under way finishes first and is what's read here
+    select * into v_prof from public.profiles where id = v_uid for share;
+    if not found then return; end if;
+    v_coat := case when v_prof.avatar ->> 'coat' ~ '^#[0-9a-fA-F]{6}$' then lower(v_prof.avatar ->> 'coat') else '#c8324a' end;
+    -- nothing out of date: nothing written, and the throttle's 10 s stay free for the player's next save
+    if not exists (select 1 from lake_gifts
+                    where user_id = v_uid and (username is distinct from v_prof.username::text or coat is distinct from v_coat)) then
+      return;
+    end if;
+    -- the follow's throttle, shared with it: at most one rewrite of a player's gifts every 10 s
+    insert into lake_stats (user_id, followed_at) values (v_uid, now())
+    on conflict (user_id) do update set followed_at = now()
+     where lake_stats.followed_at is null or lake_stats.followed_at < now() - interval '10 seconds';
+    if not found then return; end if;
+    update lake_gifts set username = v_prof.username, coat = v_coat
+     where user_id = v_uid and (username is distinct from v_prof.username::text or coat is distinct from v_coat);
+  exception when others then
+    -- nothing but NOT_SIGNED_IN comes back: the next call, followed save or catch brings the gifts up to date
+    raise warning 'lake_follow_me: % (%)', sqlerrm, sqlstate;
+  end;
+end $$;
+revoke execute on function live.lake_follow_me() from public, anon;
+grant execute on function live.lake_follow_me() to authenticated;
+
 alter publication supabase_realtime add table live.lake_gifts;
 create policy "live:lake: players receive pile changes" on realtime.messages for select to authenticated
   using ((select realtime.topic()) = 'live:lake' and exists (select 1 from public.profiles p where p.id = (select auth.uid())));
 
 -- service_role, the dashboard's and scripts' key, keeps in live what Supabase gives it in public (as 0003 does)
 grant all on live.lake_gifts, live.lake_stats to service_role;
-grant execute on function live.catch_gift(int, int, text, smallint[]), live.lake_follow_profile() to service_role;
+grant execute on function live.catch_gift(int, int, text, smallint[]), live.lake_follow_profile(), live.lake_follow_me() to service_role;

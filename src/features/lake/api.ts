@@ -14,7 +14,7 @@ import { now as clockNow } from '../../lib/clock'
 import { DEFAULT_AVATAR } from '../../lib/types'
 import type { CatchInput, CatchResult, LakeApi, LakeGift, Pile, PileChange } from './types'
 import { AVOID_MAX, chooseSlot, cleanPile, demoPile, emptyPile, fakeDelay, fakeGift, FAKE_MAX, HOLE_RE, PILE_CAP, pileCount, rollGolden, seedPile } from './lakePile'
-import { supabaseLake } from './supabaseLake'
+import { supabaseLake, type OwnLook, type WatchLook } from './supabaseLake'
 
 /** The server's minimum gap between one player's catches (ms); the local backend keeps the same rule. */
 export const CATCH_GAP_MS = 6000
@@ -174,13 +174,33 @@ export function memoryLake(n: number): LakeApi {
   }
 }
 
+/**
+ * The signed-in player's id, username and coat as the store has them, now and at each change of them: the shared pile
+ * asks lake_follow_me after the player's own name or coat changes (0008).
+ */
+const watchOwnLook: WatchLook = (cb) => {
+  const of = (s: ReturnType<typeof useGame.getState>): OwnLook => ({
+    id: s.user?.id ?? null,
+    username: s.profile?.username ?? null,
+    coat: s.profile?.avatar.coat ?? null,
+  })
+  let last = of(useGame.getState())
+  cb(last)
+  return useGame.subscribe((s) => {
+    const next = of(s)
+    if (next.id === last.id && next.username === last.username && next.coat === last.coat) return
+    last = next
+    cb(next)
+  })
+}
+
 let api: LakeApi | null = null
 /** The pile's backend for this page (made once). */
 export function lakeApi(): LakeApi {
   if (api) return api
   const q = typeof location !== 'undefined' ? new URLSearchParams(location.search).get('pile') : null
   if (q !== null && (import.meta.env.DEV || new URLSearchParams(location.search).has('shot'))) api = memoryLake(Number(q) || 0)
-  else if (kernel.mode === 'supabase' && kernel.db && kernel.sb) api = supabaseLake(kernel)
+  else if (kernel.mode === 'supabase' && kernel.db && kernel.sb) api = supabaseLake(kernel, watchOwnLook)
   else api = localLake(kernel)
   return api
 }
