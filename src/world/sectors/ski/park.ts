@@ -12,6 +12,7 @@ import { SCHOOL } from '../biomes/ski'
 import { bays, type Layer, makeBag, postBays, put } from './bag'
 import { both, box, C, cone, cyl, geoGroup, rod, torusGeo, type V3, yawPitch } from './parts'
 import { shovelParts } from './props'
+import { KICKER, parkKickers } from './kickers'
 import { frameAt, onSlope, P, rand, yawDown } from './layout'
 
 const lazy = <T,>(make: () => T) => {
@@ -60,9 +61,9 @@ export const pipeWallProp = lazy(() => {
   return buildProp(parts)
 })
 
-/** A park kicker: ramp to a lip, a table, a landing; riders travel toward local +Z. */
+/** A park kicker (kickers.ts): ramp to a lip, a table, a landing; riders travel toward local +Z. */
 export const kickerProp = lazy(() => {
-  const lip = 1.6, w = 6
+  const lip = KICKER.lip, w = 2 * KICKER.half
   const sh = new THREE.Shape()
   sh.moveTo(-8, 0)
   for (let i = 1; i <= 8; i++) {
@@ -259,22 +260,9 @@ export const parkData = lazy((): Layer & { texts: SignText[]; carpet: ReturnType
       colliders.push(slab(at(R + deck, R), at(R + deck + out, -0.3), len / 2, 1.2))
     }
   }
-  // the jump line: three kickers at lat 25, the top one's in-run 11 m short of the railway
-  for (const r of [260, 238, 216]) {
-    const p = P(r, 25)
-    const yaw = yawDown(p.x, p.z)
-    const ky = p.y - 0.08
-    put(b, 'kicker', { x: p.x, y: ky, z: p.z, ry: yaw })
-    // the ramp in two chords, the table, the landing: you can walk up and off it like the riders do
-    const f = frameAt(p.x, p.z, yaw)
-    const at = (z: number, h: number): V3 => {
-      const [x, zz] = f(0, z)
-      return [x, ky + h, zz]
-    }
-    colliders.push(slab(at(-8.2, 0), at(-5.5, 0.4), 3, 0.7), slab(at(-5.5, 0.4), at(-3, 1.6), 3, 1.9), slab(at(1.2, 1.6), at(8.2, -0.05), 3, 1.9))
-    const [tx, tz] = f(0, -0.9)
-    colliders.push({ kind: 'box', x: tx, y: ky + 0.75, z: tz, hx: 3, hy: 0.85, hz: 2.1, ry: yaw })
-  }
+  // the jump line (kickers.ts), ridden rather than hit: its colliders come with the item (solid.ts), the ramp, table
+  // and landing in the rideable body, solid walls down their sides
+  for (const k of parkKickers()) put(b, 'kicker', { x: k.x, y: k.y, z: k.z, ry: k.yaw })
   // the jib line: rails, a fun box and a kink rail at lat 38–42
   const jib: [string, number, number][] = [
     ['rail', 226, 40],
