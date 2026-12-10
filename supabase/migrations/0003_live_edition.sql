@@ -28,6 +28,11 @@
 --
 -- A later migration that adds a table or an RPC a player's progress depends on adds it to both schemas.
 
+-- Testers may be playing the beta while this applies. `create policy` holds realtime.messages and storage.objects
+-- until commit (channel joins and PDF links wait), so give up after 5 s of waiting for any lock instead of queueing
+-- behind another session; nothing is applied then, and it can simply run again.
+set local lock_timeout = '5s';
+
 create schema live;
 comment on schema live is
   'The real event (codemas.aneeshiyer.com): its puzzles, answers and every player''s progress. The beta''s practice puzzles are in public.';
