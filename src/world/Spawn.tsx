@@ -7,7 +7,7 @@ import { backend } from '../lib/backend'
 import { formatCountdown, useClock } from '../lib/clock'
 import { DATES_LABEL, LAUNCH, nextRelease, SPAWN } from '../lib/config'
 import { registerInteractable } from '../lib/runtime'
-import { SPAWN_PLAZA, spawnLocked } from '../lib/spawnLock'
+import { LOCK_SPAWN, serverNow, SPAWN_PLAZA, spawnLocked } from '../lib/spawnLock'
 import { useGame } from '../lib/store'
 import type { LeaderRow } from '../lib/types'
 import { groundHeight } from './shape'
@@ -137,13 +137,18 @@ function LeaderList() {
   )
 }
 
-/** The notice above the town hall doors: the launch countdown, then each day's countdown. */
+/**
+ * The notice above the town hall doors: the launch countdown, then each day's countdown. It reads the server's time as
+ * the spawn lock measures it (serverNow), and while the lock is on it asks the lock whether launch has come, so once
+ * the server has answered, the countdown reaches zero on the same tick the gate opens.
+ */
 function HallNotice() {
-  const date = useClock(1)
-  const before = date.getTime() < LAUNCH.getTime()
-  const next = nextRelease(date)
+  useClock(1)
+  const t = serverNow()
+  const before = t < LAUNCH.getTime() && (!LOCK_SPAWN || spawnLocked())
+  const next = before ? { day: 1, at: LAUNCH } : nextRelease(new Date(Math.max(t, LAUNCH.getTime())))
   const heading = before ? 'Codemas will begin in' : next ? `Day ${next.day} unwraps in` : 'Merry Christmas'
-  const big = next ? formatCountdown(next.at.getTime() - date.getTime()) : 'All 12 days are out'
+  const big = next ? formatCountdown(next.at.getTime() - t) : 'All 12 days are out'
   const sub = before ? fmtLaunch(LAUNCH) : next ? fmtLaunch(next.at) : 'Thanks for playing'
   return (
     <group>
@@ -161,7 +166,8 @@ function HallNotice() {
 }
 
 function ClockHands() {
-  const date = useClock(10)
+  useClock(10)
+  const date = new Date(serverNow()) // the same time as the notice below it
   const [h, m] = date
     .toLocaleTimeString('en-US', { hour12: false, hour: '2-digit', minute: '2-digit', timeZone: 'America/New_York' })
     .split(':')

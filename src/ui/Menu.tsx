@@ -4,6 +4,7 @@ import { backend, onWorldJoined, worldJoined } from '../lib/backend'
 import { SOUND_ENABLED, startAudio } from '../lib/audio'
 import { formatCountdown, useClock } from '../lib/clock'
 import { currentDay, DAY_COUNT, dayDateLabel, nextRelease, REFERENCE_PDF, SHOW_OTHER_PLAYERS } from '../lib/config'
+import { serverNow } from '../lib/spawnLock'
 import { useGame } from '../lib/store'
 import { touchLayerOn } from '../activity/input'
 import { activeDef } from '../activity/store'
@@ -121,7 +122,10 @@ type Item = {
 }
 
 function MenuStatus() {
-  const date = useClock(1)
+  useClock(1)
+  // the server's time as the spawn lock reads it (the device's clock where it reads none), so the day and its countdown
+  // agree with the town hall's and with the gate
+  const date = new Date(serverNow())
   const solves = useGame((s) => s.solves)
   const remoteCount = useGame((s) => s.remoteCount)
   // false while the world channel isn't joined (connecting, rejoining or refused): then nobody else can be seen.

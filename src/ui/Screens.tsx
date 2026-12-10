@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { IS_LOCALHOST, backend } from '../lib/backend'
 import { formatCountdown, useClock } from '../lib/clock'
 import { ABOUT_LINE, PREVIEW_LINE, SCHOOL_TIP, SIGNIN_LINE, nextRelease } from '../lib/config'
+import { serverNow } from '../lib/spawnLock'
 import { useGame } from '../lib/store'
 import { Legal } from './Legal'
 import { ProfileForm } from './ProfileForm'
@@ -23,7 +24,8 @@ function GoogleG() {
 
 export function Landing() {
   const covered = useCovered()
-  const date = useClock(1)
+  useClock(1)
+  const date = new Date(serverNow()) // the server's time, as the spawn lock reads it, like the menu's countdown
   const next = nextRelease(date)
   const [busy, setBusy] = useState(false)
   const [err, setErr] = useState<string | null>(null)
