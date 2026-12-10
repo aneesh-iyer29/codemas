@@ -480,7 +480,8 @@ export function buildLayout(): Layout {
   // buffer stops at each end of the stretches the ring railway took up (biomes/station.ts MAIN_CUT): the yard road's at
   // u 226, short of Central's portico, and the heritage platform's two at the inner end of the station straight, track
   // 1's against the standing Express (both without the ballast heap, so they end short of Central's stair tower). They
-  // are new, so the census leaves them out
+  // are new, so the census leaves them out. The heritage pair is baked into the village's district, the nearest (its
+  // bounding sphere grows from r 84 to 90), so they add no draw and no shadow caster
   for (const tr of TRACKS) {
     const pts = tr.pts
     for (let i = 1; i < pts.length; i++) {
@@ -490,7 +491,7 @@ export function buildLayout(): Layout {
       const s = !yard && tr === MAIN_TRACK ? MAIN_CUT.stop : end.s + dir * 0.7
       const a = trackAt(tr, s), b = trackAt(tr, s + dir * 2.3)
       const ry = Math.atan2(b.x - a.x, b.z - a.z)
-      one(yard ? 'yard-works' : 'heritage', yard ? P.BUFFER_STOP : P.BUFFER_STOP_PLAIN, { x: a.x, y: a.y, z: a.z, ry }, {}, false)
+      one(yard ? 'yard-works' : 'village', yard ? P.BUFFER_STOP : P.BUFFER_STOP_PLAIN, { x: a.x, y: a.y, z: a.z, ry }, {}, false)
       box(a.x, a.z, a.y, 1.4, 0.8, 0.45, ry)
     }
   }
@@ -1970,8 +1971,16 @@ export function buildLayout(): Layout {
 
   const fenceBox = (r: Panel[], lo: number, hi: number) => {
     const a = r[0], b = r[r.length - 1]
-    const ax = a.x - Math.cos(a.ry) * 1.55, az = a.z + Math.sin(a.ry) * 1.55
-    const bx = b.x + Math.cos(b.ry) * 1.55, bz = b.z - Math.sin(b.ry) * 1.55
+    // along the run: from its first panel to its last (the allotments' u sides run along their panels' −x), or a lone
+    // panel's own x
+    let ux = Math.cos(a.ry), uz = -Math.sin(a.ry)
+    if (r.length > 1) {
+      const l = Math.hypot(b.x - a.x, b.z - a.z)
+      ux = (b.x - a.x) / l
+      uz = (b.z - a.z) / l
+    }
+    const ax = a.x - ux * 1.55, az = a.z - uz * 1.55
+    const bx = b.x + ux * 1.55, bz = b.z + uz * 1.55
     const len = Math.hypot(bx - ax, bz - az)
     colliders.push({ kind: 'box', x: (ax + bx) / 2, y: (lo + hi + 1.2) / 2, z: (az + bz) / 2, hx: len / 2, hy: (hi + 1.2 - lo) / 2, hz: 0.08, ry: Math.atan2(-(bz - az), bx - ax) })
   }
