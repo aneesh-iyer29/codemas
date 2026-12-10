@@ -361,6 +361,45 @@ begin
   delete from live.questions where day = 7;  -- nobody's progress: fine (rolled back below)
 end $$;
 
+-- A visit counts only from its edition's Day 1 (0009): the insert policy asks current_day() >= 1 in both editions.
+-- The real event is tried as it stands (refused until noon ET on Dec 14, allowed after); the beta both ways.
+do $$
+declare
+  uid constant uuid := '00000000-0000-4000-8000-0000000ed171';
+  ok boolean;
+begin
+  perform set_config('request.jwt.claims', json_build_object('sub', uid, 'role', 'authenticated')::text, true);
+  set local role authenticated;
+  begin
+    insert into live.visits (user_id, poi) values (uid, 'lake');
+    ok := true;
+  exception when insufficient_privilege then ok := false;
+  end;
+  reset role;
+  if ok <> (live.current_day() >= 1) then
+    raise exception 'a live visit on day % was %', live.current_day(), case when ok then 'recorded' else 'refused' end;
+  end if;
+
+  perform set_config('codemas.edit_beta', 'on', true);
+  update public.questions set release_at = now() + day * interval '1 day';  -- before the beta's Day 1
+  perform set_config('codemas.edit_beta', '', true);
+  set local role authenticated;
+  begin
+    insert into public.visits (user_id, poi) values (uid, 'mill');
+    ok := true;
+  exception when insufficient_privilege then ok := false;
+  end;
+  reset role;
+  if ok then raise exception 'a beta visit was recorded before its Day 1'; end if;
+
+  perform set_config('codemas.edit_beta', 'on', true);
+  update public.questions set release_at = now() - interval '1 minute' where day = 1;  -- Day 1 out
+  perform set_config('codemas.edit_beta', '', true);
+  set local role authenticated;
+  insert into public.visits (user_id, poi) values (uid, 'mill');  -- fails the check if refused
+  reset role;
+end $$;
+
 -- Realtime: each edition's channel admits players with a profile, and only its own topic. Sending goes by the INSERT
 -- policies; receiving, and joining, which Realtime checks the same way, by the SELECT ones.
 do $$
