@@ -10,7 +10,7 @@ import { fenceWall, type SkiShape } from './colliders'
 import { firDensity, groomAt, LIFT, roadNear, ROADS, type Run, RUNS, SUMMIT } from '../biomes/ski'
 import { bays, type Layer, makeBag, put } from './bag'
 import { box, C, cyl, rod, torusGeo } from './parts'
-import { onSlope, P, yawDown } from './layout'
+import { meshH, onSlope, P, yawDown } from './layout'
 import { MOGULS } from './moguls'
 
 const lazy = <T,>(make: () => T) => {
@@ -145,8 +145,10 @@ export const runsData = lazy((): Layer & { cannons: { x: number; y: number; z: n
   cannon(386, -46, 380, -18)
   cannon(228, -9, 240, -30)
 
-  // the mogul field on the black run (moguls.ts, shared with the ski surface), and the yard sale in it
-  for (const m of MOGULS) put(b, 'mogul', { x: m.x, y: m.y - 0.16 * m.s, z: m.z, s: m.s, ...onSlope(m.x, m.z, m.rot, 1, 1.4) })
+  // the mogul field on the black run (moguls.ts, shared with the ski surface), and the yard sale in it. The domes sit
+  // on the drawn mesh, as the surface skiers ride does (surface.ts: the mesh plus mogulHeight): where Ridge Road's faded
+  // end drops the mesh's corners under a dome, the true ground would leave its rim afloat
+  for (const m of MOGULS) put(b, 'mogul', { x: m.x, y: meshH(m.x, m.z) - 0.16 * m.s, z: m.z, s: m.s, ...onSlope(m.x, m.z, m.rot, 1, 1.4) })
   {
     const p = P(481.7, black.lat(481.7) + 0.4)
     put(b, 'yardsale', { x: p.x, y: p.y + 0.02, z: p.z, ...onSlope(p.x, p.z, 0.6, 1, 2) })
