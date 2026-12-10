@@ -39,6 +39,9 @@ void main() {
   }
   vec4 mv = modelViewMatrix * vec4(p, 1.0);
   gl_Position = projectionMatrix * mv;
+  // a flake nearer than the near plane still draws, in front of everything: the map and the landing orbit pull the
+  // near plane out past the nearest flakes (CameraDirector), and nothing solid is that close there
+  gl_Position.z = max(gl_Position.z, -0.9999 * gl_Position.w);
   float dist = -mv.z;
   float size = (0.06 + seed.w * 0.1);
   float px = min(size * uPixel / dist, 7.0 * uPixel / 1000.0);
