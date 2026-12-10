@@ -16,6 +16,9 @@ import { POND, pondEdge } from '../biomes/mill'
 import { buildHouse, buildYard, Bulbs, glassGeometry, HEARTH_LIGHT, HOUSE, HOUSE_CHIMNEY, YARD } from './house'
 import type { Prop } from '../scatter'
 
+/** The house's anchors for the sled run (sled.md §9), POI-local: kept in a pure module so the sled's chunk can take them. */
+export { BACK_GATE, DOOR, GLIDE, INTERIOR, PORCH, SLED_SPOT, inInterior } from './anchors'
+
 const { sin, cos, atan2, hypot, abs, min, max, floor, ceil, PI } = Math
 
 export type PShape =
