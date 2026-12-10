@@ -138,3 +138,19 @@ export const G = {
  * feature draws the board on it.
  */
 export const BOARD = { u: B.hall.u1 - B.hall.wall, y: 7.5, v: 0, w: 12, h: 4 }
+
+let ends: readonly [number, number] | null = null
+/**
+ * The v where the concourse's straight back wall (u 261) meets the ends of the concourse and P1 (about ±32.05), the
+ * low end first. The wall runs on past the hall's ends to these, and so do its colliders and the floor strip along it.
+ */
+export function concourseEnds(): readonly [number, number] {
+  if (!ends) {
+    const v = S.p12.map((s) => {
+      const p = track(dAtU(s, B.concourse.u0), 0, s, [0, 0, 0])
+      return toUV(p[0], p[2]).v
+    })
+    ends = [Math.min(v[0], v[1]), Math.max(v[0], v[1])]
+  }
+  return ends
+}

@@ -6,7 +6,7 @@
  * low boundary wall. Platforms, ribs and the wall are laid in the track frame, so they follow R(θ); the mezzanine,
  * the footbridge and its stairs are square to the spoke.
  */
-import { B, D, dAtU, FLOOR, G, S, sAtV, station, toUV, track, type Pt } from './frame'
+import { B, concourseEnds, D, dAtU, FLOOR, G, S, sAtV, station, toUV, track, type Pt } from './frame'
 import { arc3, at, bar, box, Mesh3, round, sweep } from './kit'
 import { COL, type Part } from './building'
 import { ramp, stationBox, trackBox, type Solid } from './solids'
@@ -96,6 +96,10 @@ function platforms({ k, solids }: Part) {
     segs,
   )
   platformSolids(solids, a, b, back, D.p1[1], 6, 'p1')
+  // the chord boxes stop short of the straight back wall (by up to 1.3 m mid-chord, so none pokes out of the building):
+  // one strip along the wall covers the floor there
+  const [vLo, vHi] = concourseEnds()
+  solids.push(stationBox(B.concourse.u0 - 0.05, B.concourse.u0 + 1.6, 0, FLOOR, vLo, vHi, 'concourse-strip'))
   const island = (d0: number, d1: number) => [
     { d0, d1: d0 + 0.6, color: () => C.coping },
     { d0: d0 + 0.6, d1: d0 + 0.7, color: () => C.line },
@@ -151,11 +155,14 @@ function shed({ k, clocks }: Part) {
     const E0 = r0.ext.map(([d, y]) => T(d, y + 0.08, r0.s)), E1 = r1.ext.map(([d, y]) => T(d, y + 0.08, r1.s))
     for (const i of purl) bar(k.bare, T(r0.ext[i][0], r0.ext[i][1], r0.s), T(r1.ext[i][0], r1.ext[i][1], r1.s), 0.14, C.green)
     for (let i = 0; i < RIB_N; i++) k.glass.face([E0[i], E0[i + 1], E1[i + 1], E1[i]], '#ffffff', T(0, 0, (r0.s + r1.s) / 2))
-    // snow on the gentler panes near the crown, a little more on some bays than others
+    // snow on the gentler panes near the crown, a little more on some bays than others, and its underside, seen
+    // through the glass from the platforms
     const lo = 6 + ((b * 5) % 3), hi = 13 - ((b * 7) % 3)
     for (let i = lo; i < hi; i++) {
-      const lift = (p: Pt): Pt => [p[0], p[1] + 0.05, p[2]]
-      k.snow.face([lift(E0[i]), lift(E0[i + 1]), lift(E1[i + 1]), lift(E1[i])], C.glassSnow, [E0[i][0], E0[i][1] - 5, E0[i][2]])
+      const lift = (p: Pt, h: number): Pt => [p[0], p[1] + h, p[2]]
+      const pane = (h: number) => [lift(E0[i], h), lift(E0[i + 1], h), lift(E1[i + 1], h), lift(E1[i], h)]
+      k.snow.face(pane(0.05), C.glassSnow, [E0[i][0], E0[i][1] - 5, E0[i][2]])
+      k.bare.face(pane(0.04), C.glassSnow, [E0[i][0], E0[i][1] + 5, E0[i][2]], 0.8)
     }
   }
   // the eaves beam along P2's columns and the wall plate along the hall
@@ -349,14 +356,13 @@ function boundary({ k, solids }: Part) {
   for (let j = 0; j < n; j++) solids.push(trackBox(a + ((b - a) * j) / n, a + ((b - a) * (j + 1)) / n, D.wall - 0.08, D.wall + 0.58, 0, 1.32, 'boundary-wall'))
 }
 
-function backWall({ k, solids }: Part) {
+/** The concourse's back wall past the hall's ends, to the platforms' ends. Its colliders are the concourse wall's end
+ * stretches (building.ts), which run on to here. */
+function backWall({ k }: Part) {
   const H = B.hall
-  const [a, b] = S.p12
-  for (const s of [a, b]) {
-    const vEnd = toUV(...xz(T(back(s), 0, s))).v
+  for (const vEnd of concourseEnds()) {
     const lo = Math.min(Math.sign(vEnd) * H.v, vEnd), hi = Math.max(Math.sign(vEnd) * H.v, vEnd)
     box(k.bare, station, H.u1 - H.wall, H.u1, FLOOR, H.spring, lo, hi, COL.stone)
-    solids.push(stationBox(H.u1 - H.wall, H.u1, FLOOR, H.spring, lo, hi, 'concourse-back'))
   }
 }
 

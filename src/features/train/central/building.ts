@@ -6,7 +6,7 @@
  * the treetop sightline, §4.7), the end lunettes, engaged Corinthian columns, oak benches, the booking office and six
  * hanging lanterns. Original design: general Beaux-Arts vocabulary, no likenesses or logos.
  */
-import { B, BOARD, FLOOR, station, type Frame, type Pt } from './frame'
+import { B, BOARD, concourseEnds, FLOOR, station, type Frame, type Pt } from './frame'
 import { at, bar, box, Mesh3, round, strip } from './kit'
 import { cylinder, ramp, stationBox, type Solid } from './solids'
 
@@ -116,10 +116,11 @@ function floors({ k, solids }: Part) {
   const { forecourt: F, steps: St, portico: P, hall: H } = B
   // the forecourt: cleared flagstones a touch above the snow
   floorGrid(k.bare, F.u0, F.u1, F.v0, F.v1, 0.06, 2, 2, (i, j) => [COL.paveA, COL.paveB, COL.paveC][(i * 7 + j * 3) % 3])
-  // the steps: five risers of 0.19 m, each tread a block from the ground
+  // the steps: five risers of 0.19 m, each tread a block from the ground, its ends closed where they stand proud of
+  // the ramps beside the flight
   const run = (St.u1 - St.u0) / St.risers, rise = FLOOR / St.risers, sv = St.v - St.ramp
   for (let i = 0; i < St.risers; i++) {
-    box(k.bare, station, St.u0 + run * i, St.u0 + run * (i + 1), 0, rise * (i + 1), -sv, sv, COL.slabA, { skip: '-y -b +b', faces: { '-a': COL.stoneShade } })
+    box(k.bare, station, St.u0 + run * i, St.u0 + run * (i + 1), 0, rise * (i + 1), -sv, sv, COL.slabA, { skip: '-y', faces: { '-a': COL.stoneShade } })
   }
   // a ramp at each end of the flight
   for (const s of [-1, 1]) {
@@ -230,10 +231,13 @@ function vaultOut(u: number, v: number) {
   return Math.max(main, H.spring + Math.sqrt(Math.max(0, r * r - v * v)))
 }
 
+/** The vault's grid: columns along v, from end wall to end wall. */
+const VAULT_M = 92
+
 function vault({ k }: Part) {
   const H = B.hall
   const cu = (H.u0 + H.u1) / 2
-  const N = 36, M = 92
+  const N = 36, M = VAULT_M
   // u by equal angle round the barrel, so the coffers keep their shape up the curve
   const uIn = (i: number) => cu - ((H.u1 - H.u0) / 2 - H.wall) * Math.cos((Math.PI * i) / N)
   const uOut = (i: number) => cu - ((H.u1 - H.u0) / 2) * Math.cos((Math.PI * i) / N)
@@ -269,6 +273,13 @@ function archRing(m: Mesh3, uFace: number, uBack: number, cy: number, r: number,
     const t = (Math.PI * (i + 0.5)) / n
     return S((uFace + uBack) / 2, cy + Math.sin(t) * (r + 2), Math.cos(t) * (r + 2))
   })
+  // a band in the inner face's plane round the soffit's edge, facing the room: the vault meets the arch along a
+  // polyline of its own (its grid runs along v), which leaves slivers along the arch and, at each springing, a
+  // triangle where the grid's chord cuts across. The band closes both. It reaches one grid step past the arch, and the
+  // vault hides all of it but what fills those gaps.
+  const step = (2 * (B.hall.v - B.hall.wall)) / VAULT_M
+  const seal = (rr: number) => Array.from({ length: n + 1 }, (_, i) => pt(rr, uBack, i))
+  strip(m, seal(r - 0.02), seal(r + step + 0.05), COL.stoneShade, S(uFace, cy + r * 0.5, 0))
 }
 
 /** Glass in a semicircle (plus an optional rectangle below it) on the plane u, and Diocletian mullions. */
@@ -295,8 +306,15 @@ function hall({ k, solids }: Part) {
   solids.push(...wallSolids(H.u0, H.u0 + H.wall, -vi, vi, [[-2.2, 2.2], [-12, -8.8], [8.8, 12]], 'front-wall'))
   // the concourse wall: a wide door under the departure board, two side doors and the thermal window's lower lights
   const tw = B.thermal
-  wall(k.bare, station, H.u1 - H.wall, H.u1, FLOOR, H.spring, -vi, vi, [{ b0: -2.6, b1: 2.6, y0: FLOOR, y1: 5.2 }, door(-10.4, 3.2, 4.6), door(10.4, 3.2, 4.6), { b0: -tw.r, b1: tw.r, y0: tw.sill, y1: H.spring }], COL.stone, '-b +b')
-  solids.push(...wallSolids(H.u1 - H.wall, H.u1, -vi, vi, [[-2.6, 2.6], [-12, -8.8], [8.8, 12]], 'concourse-wall'))
+  const lintel = 5.2
+  wall(k.bare, station, H.u1 - H.wall, H.u1, FLOOR, H.spring, -vi, vi, [{ b0: -2.6, b1: 2.6, y0: FLOOR, y1: lintel }, door(-10.4, 3.2, 4.6), door(10.4, 3.2, 4.6), { b0: -tw.r, b1: tw.r, y0: tw.sill, y1: H.spring }], COL.stone, '-b +b')
+  // its colliders: the stretches between the doors, the end ones running on past the hall to the platforms' ends (the
+  // concourse's back walls, yard.ts, drawn there with no colliders of their own), and one box over all three doors from
+  // the middle one's lintel up, so nobody walks off the mezzanine through the wall above them (the side doors' arches
+  // rise to 6.2, but a jumping head reaches only 4.3)
+  const [vLo, vHi] = concourseEnds()
+  solids.push(...wallSolids(H.u1 - H.wall, H.u1, vLo, vHi, [[-2.6, 2.6], [-12, -8.8], [8.8, 12]], 'concourse-wall'))
+  solids.push(stationBox(H.u1 - H.wall, H.u1, lintel, H.spring, -12, 12, 'concourse-wall'))
   // the end walls: solid to the springing, then the gable round the end lunette
   const cu = (H.u0 + H.u1) / 2, half = (H.u1 - H.u0) / 2, Lr = B.lunette.r
   for (const s of [-1, 1]) {

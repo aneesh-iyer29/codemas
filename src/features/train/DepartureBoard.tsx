@@ -91,6 +91,15 @@ export function DepartureBoard() {
   )
   const shutterRef = useRef<THREE.Mesh>(null)
   const drv = useMemo(() => new BoardDriver(), [])
+  // the in-view test the driver asks for only when it would redraw: made once, reading this frame's camera
+  const camRef = useRef<THREE.Camera | null>(null)
+  const inView = useMemo(
+    () => () => {
+      const cam = camRef.current
+      return !!cam && _frustum.setFromProjectionMatrix(_pm.multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse)).intersectsSphere(b.sphere)
+    },
+    [b],
+  )
   useEffect(() => {
     let live = true
     void loadMono().then(() => {
@@ -105,18 +114,19 @@ export function DepartureBoard() {
     const now = performance.now() / 1000
     const near = camera.position.distanceToSquared(b.sphere.center) <= RANGE * RANGE
     const t = railNow()
-    const inView = () => _frustum.setFromProjectionMatrix(_pm.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse)).intersectsSphere(b.sphere)
+    camRef.current = camera
     const c = drv.tick(t, now, near, inView, prefersReducedMotion)
     if (c && b.g) {
       drawBoard(b.g, c, MONO)
       b.tex.needsUpdate = true
     }
     if (sh) sh.visible = near && drv.drawn && boardBlinkOff(t, shownTrain(t, _st))
-    b.flips.forEach((f, i) => {
+    for (let i = 0; i < b.flips.length; i++) {
+      const f = b.flips[i]
       const k = near ? drv.flip(i, now) : 0
       f.m.visible = k > 0
       if (k > 0) f.m.scale.y = k * f.h
-    })
+    }
   })
   return (
     <group name="train-board" position={b.pos} rotation={[0, b.yaw, 0]}>

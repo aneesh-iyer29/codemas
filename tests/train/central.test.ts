@@ -4,11 +4,12 @@ import '../../src/world/shape.ts'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { buildCentral } from '../../src/features/train/central/index.ts'
-import { S, station, toUV } from '../../src/features/train/central/frame.ts'
+import { B, concourseEnds, D, dAtU, FLOOR, G, S, station, toUV, track, type Pt } from '../../src/features/train/central/frame.ts'
 import { inside, topAt, type Solid } from '../../src/features/train/central/solids.ts'
 import { centralDist, trackCoords, trackPoint } from '../../src/world/rail/route.ts'
 import { STOPS } from '../../src/world/rail/timetable.ts'
 import { insideSpawnPlaza } from '../../src/lib/spawnLock.ts'
+import { CAPSULE_R } from '../../src/activity/standSpot.ts'
 
 const C = buildCentral()
 const TRACKS = [0, 11.5, 21.2]
@@ -64,6 +65,134 @@ test('every stand spot at Central is on a floor collider at the platform top, wi
     const top = Math.max(...C.solids.map((sd: Solid) => topAt(sd, x, z)).filter((t) => t <= y + 0.05))
     assert.ok(Math.abs(top - y) < 0.03, `stand (${x.toFixed(1)}, ${z.toFixed(1)}): floor top ${top.toFixed(3)}, stand y ${y}`)
     for (const h of [0.3, 1.0, 1.7]) for (const sd of C.solids) assert.ok(!inside(sd, [x, y + h, z], 0.2), `stand (${x.toFixed(1)}, ${z.toFixed(1)}) is inside collider ${sd.tag}`)
+  }
+})
+
+test('every drawn floor has a collider top at the platform height, with no hole a player could drop into: concourse and P1, P2, P3, hall, portico', () => {
+  const p: Pt = [0, 0, 0]
+  const misses: string[] = []
+  // a point counts with a floor top at it or within half the capsule's radius: the chord boxes leave slivers of a few
+  // cm along curved edges, and the 0.76 m capsule rests across anything narrower than twice that reach
+  const R = CAPSULE_R / 2
+  const floorAt = (x: number, z: number) => C.solids.some((sd) => Math.abs(topAt(sd, x, z) - FLOOR) <= 0.03)
+  const around = Array.from({ length: 8 }, (_, i) => [Math.cos((i * Math.PI) / 4) * R, Math.sin((i * Math.PI) / 4) * R])
+  const at = (where: string, q: Pt) => {
+    if (floorAt(q[0], q[2]) || around.some(([dx, dz]) => floorAt(q[0] + dx, q[2] + dz))) return
+    const uv = toUV(q[0], q[2])
+    misses.push(`${where} at u ${uv.u.toFixed(2)}, v ${uv.v.toFixed(2)}`)
+  }
+  const [a, b] = S.p12
+  for (let s = a + 0.03; s <= b - 0.03; s += 0.2) {
+    for (let d = dAtU(s, B.concourse.u0) + 0.02; d <= D.p1[1] - 0.02; d += 0.2) at('the concourse or P1', track(d, 0, s, p))
+    for (let d = D.p2[0] + 0.02; d <= D.p2[1] - 0.02; d += 0.25) at('P2', track(d, 0, s, p))
+  }
+  for (let s = S.p3[0] + 0.03; s <= S.p3[1] - 0.03; s += 0.25) for (let d = D.p3[0] + 0.02; d <= D.p3[1] - 0.02; d += 0.25) at('P3', track(d, 0, s, p))
+  // the portico, then the hall from the front wall to the concourse wall (their doorways included) inside its end walls
+  const H = B.hall, P = B.portico
+  for (let u = P.u0 + 0.02; u <= H.u1 - 0.02; u += 0.2) {
+    const half = u < H.u0 ? P.v : H.v - H.wall
+    for (let v = -half + 0.02; v <= half - 0.02; v += 0.25) at(u < H.u0 ? 'the portico' : 'the hall', station(u, 0, v, p))
+  }
+  // where the review found the player dropping waist-deep, behind the bench at the concourse's south end: a floor top
+  // right there
+  station(261.5, 0, -22.5, p)
+  assert.ok(floorAt(p[0], p[2]), 'no floor collider behind the bench at u 261.5, v -22.5')
+  assert.deepEqual(misses.slice(0, 6), [], `${misses.length} floor points with no collider top at ${FLOOR}`)
+})
+
+test("the floor strip along the concourse's back wall stays on the concourse: no ledge past either platform end", () => {
+  const strip = C.solids.filter((sd) => sd.tag === 'concourse-strip')
+  assert.equal(strip.length, 1)
+  const [vLo, vHi] = concourseEnds()
+  assert.ok(vLo < -30 && vHi > 30, `the back wall's ends at v ${vLo.toFixed(2)} and ${vHi.toFixed(2)}`)
+  const tc = { s: 0, d: 0 }, p: Pt = [0, 0, 0]
+  let n = 0
+  for (let v = vLo - 1; v <= vHi + 1; v += 0.05) {
+    for (let u = B.concourse.u0; u <= B.concourse.u0 + 2; u += 0.05) {
+      station(u, 0, v, p)
+      if (topAt(strip[0], p[0], p[2]) === -Infinity) continue
+      n++
+      trackCoords(p[0], p[2], tc)
+      assert.ok(tc.s >= S.p12[0] - 0.02 && tc.s <= S.p12[1] + 0.02, `the strip at u ${u.toFixed(2)}, v ${v.toFixed(2)} stands past the platform's end`)
+    }
+  }
+  assert.ok(n > 1000, `only ${n} samples on the strip`)
+})
+
+test('from the mezzanine nobody walks through the concourse wall over its doors, and the doors below still pass', () => {
+  const H = B.hall, p: Pt = [0, 0, 0]
+  // the wall over the doorways, across the mezzanine: solid wherever a player on the deck could reach
+  for (let v = -G.mezz.v; v <= G.mezz.v; v += 0.1) {
+    for (const u of [H.u1 - H.wall + 0.1, H.u1 - H.wall / 2, H.u1 - 0.1]) {
+      for (let y = G.deck + 0.1; y <= G.deck + 1.9; y += 0.3) {
+        station(u, y, v, p)
+        assert.ok(C.solids.some((sd) => inside(sd, p)), `nothing solid in the concourse wall at u ${u.toFixed(2)}, v ${v.toFixed(1)}, y ${y.toFixed(1)}`)
+      }
+    }
+  }
+  // the three doorways at their middles, from the floor to a jumping head (4.27): clear by a capsule's radius
+  for (const vc of [0, -10.4, 10.4]) {
+    for (let u = H.u1 - H.wall - 0.4; u <= H.u1 + 0.4; u += 0.1) {
+      for (let y = FLOOR + 0.35; y <= 4.27 - 0.3; y += 0.3) {
+        station(u, y, vc, p)
+        for (const sd of C.solids) assert.ok(!inside(sd, p, 0.3), `${sd.tag} blocks the doorway at v ${vc}, u ${u.toFixed(1)}, y ${y.toFixed(1)}`)
+      }
+    }
+  }
+})
+
+/** The parameter along p + t·d where the ray meets a triangle that faces it (the game's materials cull back faces), or −1. */
+function hitFront(p: number[], d: number[], a: ArrayLike<number>, i: number): number {
+  const ax = a[i], ay = a[i + 1], az = a[i + 2]
+  const e1x = a[i + 3] - ax, e1y = a[i + 4] - ay, e1z = a[i + 5] - az
+  const e2x = a[i + 6] - ax, e2y = a[i + 7] - ay, e2z = a[i + 8] - az
+  const hx = d[1] * e2z - d[2] * e2y, hy = d[2] * e2x - d[0] * e2z, hz = d[0] * e2y - d[1] * e2x
+  const det = e1x * hx + e1y * hy + e1z * hz
+  if (det < 1e-12) return -1
+  const f = 1 / det
+  const sx = p[0] - ax, sy = p[1] - ay, sz = p[2] - az
+  const u = f * (sx * hx + sy * hy + sz * hz)
+  if (u < 0 || u > 1) return -1
+  const qx = sy * e1z - sz * e1y, qy = sz * e1x - sx * e1z, qz = sx * e1y - sy * e1x
+  const v = f * (d[0] * qx + d[1] * qy + d[2] * qz)
+  if (v < 0 || u + v > 1) return -1
+  return f * (e2x * qx + e2y * qy + e2z * qz)
+}
+
+test('the vault meets both arched windows with no slit to the sky, seen from the waiting room', () => {
+  const H = B.hall
+  for (const [name, wallU, r, eyeU] of [['the thermal window', H.u1 - H.wall, B.thermal.r, 255], ['the lunette', H.u0 + H.wall, B.lunette.r, 245]] as const) {
+    // the faces within a few metres of this window
+    const near: [ArrayLike<number>, number][] = []
+    for (const a of [meshes.snow, meshes.bare]) {
+      for (let i = 0; i < a.length; i += 9) {
+        for (let k = 0; k < 9; k += 3) {
+          const uv = toUV(a[i + k], a[i + k + 2]), y = a[i + k + 1]
+          if (Math.abs(uv.u - wallU) < 3 && y > H.spring - 1 && y < H.spring + r + 3 && Math.abs(uv.v) < r + 2) {
+            near.push([a, i])
+            break
+          }
+        }
+      }
+    }
+    // every ray at the inner face round the arch, just inside the soffit's edge out to well past it, meets a face that
+    // faces it there or in front: the vault, the wall or the band round the arch (inside the edge is the opening)
+    const eye = station(eyeU, 9, 0, [0, 0, 0])
+    const rhos = [...[-0.015, -0.01, -0.005, 0, 0.005, 0.01, 0.015].map((x) => r + x), ...Array.from({ length: 35 }, (_, i) => r + 0.02 * (i + 1))]
+    let slits = 0, first = ''
+    for (let th = 0.002; th < Math.PI - 0.002; th += 0.005) {
+      for (const rho of rhos) {
+        const t = station(wallU, H.spring + rho * Math.sin(th), rho * Math.cos(th), [0, 0, 0])
+        const d = [t[0] - eye[0], t[1] - eye[1], t[2] - eye[2]]
+        let hit = false
+        for (let j = 0; j < near.length && !hit; j++) {
+          const tt = hitFront(eye, d, near[j][0], near[j][1])
+          hit = tt > 0 && tt < 1.002
+        }
+        if (!hit && slits++ === 0) first = `angle ${th.toFixed(3)}, radius ${rho.toFixed(3)}`
+      }
+    }
+    assert.equal(slits, 0, `${name}: ${slits} rays go through a slit (the first at ${first})`)
   }
 })
 

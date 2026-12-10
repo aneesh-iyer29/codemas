@@ -19,7 +19,9 @@ let glassMat: THREE.Material | null = null
 let handMat: THREE.Material | null = null
 let handGeo: THREE.BufferGeometry | null = null
 function mats() {
-  glassMat ??= new THREE.MeshStandardMaterial({ color: '#d4e6f2', roughness: 0.08, metalness: 0.1, transparent: true, opacity: 0.22, depthWrite: false, side: THREE.DoubleSide })
+  // double-sided in one pass: every pane is one colour at one opacity, so the order they blend in barely shows, and a
+  // transparent double-sided material would otherwise draw twice (back faces, then front)
+  glassMat ??= new THREE.MeshStandardMaterial({ color: '#d4e6f2', roughness: 0.08, metalness: 0.1, transparent: true, opacity: 0.22, depthWrite: false, side: THREE.DoubleSide, forceSinglePass: true })
   handMat ??= new THREE.MeshStandardMaterial({ color: '#221a14', roughness: 0.6, metalness: 0.2 })
   // a unit hand: pivot at the origin, pointing up (+y), lying in the face's plane
   handGeo ??= new THREE.BoxGeometry(1, 1, 1).translate(0, 0.38, 0)
@@ -95,7 +97,9 @@ function buildSigns() {
   geo.setIndex(idx)
   geo.computeVertexNormals()
   geo.computeBoundingSphere()
-  const mat = new THREE.MeshStandardMaterial({ map: atlas.texture, transparent: true, alphaTest: 0.35, roughness: 0.55, metalness: 0.35, side: THREE.DoubleSide })
+  // front faces only: each sign's corners run counter-clockwise as read (the tests check it faces its readers), and a
+  // transparent double-sided material would draw twice
+  const mat = new THREE.MeshStandardMaterial({ map: atlas.texture, transparent: true, alphaTest: 0.35, roughness: 0.55, metalness: 0.35 })
   return (signs = { geo, mat })
 }
 
