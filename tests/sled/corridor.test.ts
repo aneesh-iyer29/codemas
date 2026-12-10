@@ -2,17 +2,19 @@
  * The railway corridor through the mill sector (src/world/sectors/mill/layout.ts section 13, corridor.ts): measured
  * the way `__codemas.rail.conflicts(6)` measures (an instance by its geometry's box under its own matrix, a collider
  * by its xz extent, a decal by every vertex in its buffer), nothing the sector's layout places stands within 6 m of
- * the centreline or in a halt's reserve, and the pass takes out only what stood there. build-sled.md item 4 and
- * verification 7; train.md §4.3 and §4.8.
+ * the centreline or in a halt's reserve, and the pass takes out only what stood there. The one explained hit is the
+ * brook's ice, which runs on under the rail's arch at θ 55.1 (train.md §4.5: the brook's bed is kept). What's left of
+ * a cut boundary keeps its colliders to its drawn ends, and no gate or stub is left standing alone. build-sled.md
+ * item 4 and verification 7; train.md §4.3 and §4.8.
  */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import * as THREE from 'three'
 import { BUILD, familyBoxes } from '../../src/world/sectors/mill/families'
-import { buildLayout, FAMILIES, type Family, type Layout } from '../../src/world/sectors/mill/layout'
+import { buildLayout, FAMILIES, meshH, type CShape, type Family, type Layout } from '../../src/world/sectors/mill/layout'
 import { ridgeGeometry } from '../../src/world/sectors/mill/props'
 import type { Item, Prop } from '../../src/world/sectors/scatter'
-import { railBlocked, trackCoords } from '../../src/world/rail/route'
+import { BRIDGES, railBlocked, sOfTheta, trackCoords } from '../../src/world/rail/route'
 
 const props = Object.fromEntries(FAMILIES.map((f) => [f, BUILD[f]()])) as Record<Family, Prop>
 const strip = ridgeGeometry()
@@ -37,6 +39,12 @@ function boxD(x0: number, z0: number, x1: number, z1: number): number {
     }
   return mixed ? 0 : best
 }
+
+// the brook's bridge: its flagged length (deck/2 + 3 m either side of θ 55.1), where route.ts keeps the brook's own
+// ground under the deck
+const BROOK_BRIDGE = BRIDGES.find((b) => b.name === 'brook')!
+const ARCH_S = sOfTheta(BROOK_BRIDGE.deg), ARCH_HALF = BROOK_BRIDGE.deck / 2 + 3
+const underArch = (x: number, z: number) => (trackCoords(x, z, tc), Math.abs(tc.s - ARCH_S) <= ARCH_HALF)
 
 const o = new THREE.Object3D()
 const bb = new THREE.Box3()
@@ -78,6 +86,7 @@ function conflicts(L: Layout): string[] {
     for (let i = 0; i < pos.count; i++) {
       const x = pos.getX(i), z = pos.getZ(i), r = Math.hypot(x, z)
       if (r < BAND_LO || r > BAND_HI) continue
+      if (name === 'ice' && underArch(x, z)) continue
       if (Math.abs(dOf(x, z)) < 6 || railBlocked(x, z, 0)) {
         hits.push(`${name} vertex θ ${theta(x, z).toFixed(1)} d ${dOf(x, z).toFixed(2)}`)
         break
@@ -119,9 +128,113 @@ test('it adds only field gates, the moved oak and the moved hives', () => {
     if (!added.length) continue
     assert.ok(f === 'gate' || MOVED.includes(f), `${added.length} new ${f}`)
   }
-  assert.ok(railed.items.gate.length > plain.items.gate.length, 'the hedge that crosses the line ends in a gate')
 })
 
 test('every tree and hive the pass moved keeps its count', () => {
   for (const f of MOVED) assert.equal(railed.items[f].length, plain.items[f].length, f)
+})
+
+// a boundary piece (a hedge, wall or fence segment, or a gate) and its drawn half-length along its yaw
+const BOUNDS: readonly Family[] = ['hedge', 'hedgeFar', 'wall', 'fence', 'gate']
+type Piece = { f: Family; it: Item; hl: number }
+const pieces = (L: Layout): Piece[] =>
+  BOUNDS.flatMap((f) => L.items[f].map((it) => ({ f, it, hl: Math.max(-boxes[f]!.min.x, boxes[f]!.max.x) * (it.sx ?? it.s ?? 1) })))
+// no other piece on its line touching either end
+function alone(P: readonly Piece[], p: Piece): boolean {
+  const c = Math.cos(p.it.ry ?? 0), s = Math.sin(p.it.ry ?? 0)
+  return !P.some((q) => {
+    if (q === p) return false
+    const dx = q.it.x - p.it.x, dz = q.it.z - p.it.z
+    return Math.abs(dx * s + dz * c) < 0.8 && Math.abs(dx * c - dz * s) < p.hl + q.hl + 0.6
+  })
+}
+
+test('no gate or stub of a cut boundary is left standing alone by the line', () => {
+  // (a gate count let one through: the crossing hedge at θ 50.4–50.8 kept one segment past the gap, made a gate)
+  const PP = pieces(plain), PR = pieces(railed)
+  const was = new Map(PP.map((p) => [`${p.f}:${key(p.it)}`, p]))
+  for (const p of PR) {
+    if (Math.abs(dOf(p.it.x, p.it.z)) > 14 || !alone(PR, p)) continue
+    const pp = was.get(`${p.f}:${key(p.it)}`)
+    assert.ok(pp && alone(PP, pp), `${p.f}${pp ? '' : ' (added)'} at θ ${theta(p.it.x, p.it.z).toFixed(2)} d ${dOf(p.it.x, p.it.z).toFixed(2)} stands alone`)
+  }
+})
+
+/** Is (x, y, z) inside one of these colliders? Boxes in their own frame, as MillSector builds them (yaw, then tilt). */
+function covering(S: readonly CShape[]): (x: number, y: number, z: number) => boolean {
+  const m = new THREE.Matrix4(), e = new THREE.Euler(), v = new THREE.Vector3()
+  const grid = new Map<string, { sh: CShape; inv: THREE.Matrix4 | null }[]>()
+  for (const sh of S) {
+    const ext = sh.kind === 'box' ? Math.hypot(sh.hx, sh.hy, sh.hz) : sh.r
+    const inv = sh.kind === 'box' ? m.makeRotationFromEuler(e.set(sh.rx ?? 0, sh.ry ?? 0, 0, 'YXZ')).setPosition(sh.x, sh.y, sh.z).clone().invert() : null
+    for (let i = Math.floor((sh.x - ext) / 8); i <= Math.floor((sh.x + ext) / 8); i++)
+      for (let j = Math.floor((sh.z - ext) / 8); j <= Math.floor((sh.z + ext) / 8); j++) {
+        const cell = grid.get(`${i},${j}`)
+        if (cell) cell.push({ sh, inv })
+        else grid.set(`${i},${j}`, [{ sh, inv }])
+      }
+  }
+  return (x, y, z) =>
+    (grid.get(`${Math.floor(x / 8)},${Math.floor(z / 8)}`) ?? []).some(({ sh, inv }) => {
+      if (sh.kind === 'box') {
+        v.set(x, y, z).applyMatrix4(inv!)
+        return Math.abs(v.x) <= sh.hx && Math.abs(v.y) <= sh.hy && Math.abs(v.z) <= sh.hz
+      }
+      if (sh.kind === 'cyl') return Math.hypot(x - sh.x, z - sh.z) <= sh.r && Math.abs(y - sh.y) <= sh.hh
+      return Math.hypot(x - sh.x, y - sh.y, z - sh.z) <= sh.r
+    })
+}
+/** The drawn length (m, to 2 cm) at each end of a boundary segment, 0.6 m up its axis, that no collider covers. */
+function bare(f: Family, it: Item, cov: (x: number, y: number, z: number) => boolean): [number, number] {
+  o.position.set(it.x, it.y, it.z)
+  o.rotation.set(it.rx ?? 0, it.ry ?? 0, it.rz ?? 0)
+  const s = it.s ?? 1, sx = it.sx ?? s
+  o.scale.set(sx, it.sy ?? s, it.sz ?? s)
+  o.updateMatrix()
+  const p = new THREE.Vector3()
+  return ([[boxes[f]!.min.x, -1], [boxes[f]!.max.x, 1]] as const).map(([tip, dir]) => {
+    let un = 0
+    for (let k = 0; k <= 150; k++) {
+      p.set(tip - (dir * k * 0.02) / sx, 0.6, 0).applyMatrix4(o.matrix)
+      if (cov(p.x, p.y, p.z)) break
+      un = (k + 1) * 0.02
+    }
+    return un
+  }) as [number, number]
+}
+
+test("what's left of a cut boundary keeps its colliders to its drawn ends", () => {
+  // the boxes are cut off the segments that went, but not off a kept one's own length: before, five cut ends of
+  // hedges and walls (θ 58.9–72.9) could be walked into by 0.5–1.3 m. A run box is laid again in 0.5 m steps, so a
+  // piece may stop a few cm short of a tip (4 cm at worst, at θ 61.0); the capsule's radius is 0.38 m.
+  const covP = covering(plain.shapes), covR = covering(railed.shapes)
+  let n = 0
+  for (const f of ['hedge', 'hedgeFar', 'wall', 'fence'] as const) {
+    const was = new Map(plain.items[f].map((it) => [key(it), it]))
+    for (const it of railed.items[f]) {
+      const pit = was.get(key(it))
+      if (!pit || Math.abs(dOf(it.x, it.z)) > 45) continue
+      n++
+      const a = bare(f, it, covR), b = bare(f, pit, covP)
+      for (const q of [0, 1])
+        assert.ok(a[q] <= b[q] + 0.05, `${f} at θ ${theta(it.x, it.z).toFixed(2)} d ${dOf(it.x, it.z).toFixed(2)}: ${a[q].toFixed(2)} m bare at one end (${b[q].toFixed(2)} without the pass)`)
+    }
+  }
+  assert.ok(n > 50, `${n} segments checked`)
+})
+
+test("the brook's ice runs on under the rail's arch, on the brook's own ground", () => {
+  // with the train off there's no bridge drawn, so a gap in the ice would show (it stopped for 16.4 m)
+  const pos = railed.ice.getAttribute('position')
+  let inCorridor = 0, nearLine = 0
+  for (let i = 0; i < pos.count; i++) {
+    const x = pos.getX(i), y = pos.getY(i), z = pos.getZ(i)
+    const d = dOf(x, z)
+    if (Math.abs(d) >= 6) continue
+    inCorridor++
+    if (Math.abs(d) < 1) nearLine++
+    assert.ok(underArch(x, z), `ice at θ ${theta(x, z).toFixed(2)} d ${d.toFixed(2)} is in the corridor outside the arch`)
+    assert.ok(y > meshH(x, z) - 0.1 && y < meshH(x, z) + 0.15, `ice at θ ${theta(x, z).toFixed(2)} d ${d.toFixed(2)}: ${(y - meshH(x, z)).toFixed(2)} m off the ground`)
+  }
+  assert.ok(inCorridor > 20 && nearLine > 0, `${inCorridor} ice vertices in the corridor, ${nearLine} within 1 m of the line`)
 })

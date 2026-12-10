@@ -566,7 +566,6 @@ export function buildLayout(boxes?: Partial<Record<Family, THREE.Box3 | null>>):
         it.rz = atan2(h1 - h0, 2.5)
         it.sx = L / n / 2.5
         items.fence.push(it)
-        block(u, v, 1.3)
       }
       if (gate) put('gate', ua + du * (L / 2), va + dv * (L / 2), yawX(du, dv), { sink: 0.08 })
       // two colliders per side (gate side split around the opening)
@@ -575,8 +574,20 @@ export function buildLayout(boxes?: Partial<Record<Family, THREE.Box3 | null>>):
         boxAlong(ua + du * (3 * L / 4 + 1.1), va + dv * (3 * L / 4 + 1.1), du, dv, L / 2 - 2.2, 0.3, 1.3)
       } else boxAlong((ua + ub) / 2, (va + vb) / 2, du, dv, L, 0.3, 1.3)
     }
+    // the occupancy is the paddock's as it stood (its far side at u 277, segmented as it was, the feeder's at u 272),
+    // so every random draw after this one reads as before: moving the fence in shifts no clutter elsewhere
+    for (const [ua, va, ub, vb, gate] of [[u0, v0, u0, v1, true], [u0, v1, 277, v1, false], [277, v1, 277, v0, false], [277, v0, u0, v0, false]] as const) {
+      const L = hypot(ub - ua, vb - va), n = Math.round(L / 2.5)
+      const du = (ub - ua) / L, dv = (vb - va) / L
+      for (let k = 0; k < n; k++) {
+        const t = (k + 0.5) * (L / n)
+        if (gate && abs(t - L / 2) < 2.2) continue
+        block(ua + du * t, va + dv * t, 1.3)
+      }
+    }
     put('trough', 258, -46.5, yawX(0, 1), { occ: 1.2, tilt: 0.7 })
-    put('feeder', 270.4, -34, yawX(1, 0.2), { occ: 1.6, tilt: 0.7 })
+    put('feeder', 270.4, -34, yawX(1, 0.2), { tilt: 0.7 })
+    block(272, -34, 1.6)
     for (const [u, v, yaw, ph] of [[262.5, -38.5, yawX(1, -0.4), 0], [269.5, -44, yawX(-0.6, 1), 2.1]]) {
       put('horse', u, v, yaw, { sink: 0.05 })
       const [x, z] = at(u, v)
@@ -1429,7 +1440,9 @@ export function buildLayout(boxes?: Partial<Record<Family, THREE.Box3 | null>>):
   // field oak at θ 47.3 and the orchard's hives move off the line; where it cuts the field boundaries at θ 49–52 each
   // cut end becomes a field gate; everything else in the corridor goes (the orchard's two outer rows of trees, the
   // bales, tufts, furrows and reeds, the boundaries' stretches) with the colliders it owns, and the boundaries' boxes
-  // are cut to match. (The ice and the walk's ruts leave the corridor out as they're built.)
+  // are cut to match. (The walk's ruts leave the corridor out as they're built. The brook's ice runs on under the
+  // rail's arch at θ 55.1, an explained hit: train.md §4.5 keeps the brook's bed, and with the train off there's no
+  // bridge to stop it at.)
 
   if (boxes) {
     const thetaOf = (x: number, z: number) => {
@@ -1515,9 +1528,11 @@ export function buildLayout(boxes?: Partial<Record<Family, THREE.Box3 | null>>):
       }
     }
 
-    // where the corridor gaps the field boundaries at θ 49–52, each cut end becomes a field gate (train.md §4.8): out
-    // from the gap, the run's first drawn segment where a gate and its leaf's collider keep clear is replaced by one,
-    // and the segments between it and the gap go too
+    // where the corridor gaps the field boundaries at θ 49–52, a cut end becomes a field gate (train.md §4.8) if the
+    // boundary goes on past it: out from the gap, the run's first drawn segment where a gate and its leaf's collider
+    // keep clear is replaced by one when 2 or more kept segments stay beyond it, and the segments between it and the
+    // gap go too. With fewer beyond it, the stub goes whole and gets no gate: a gate standing alone in the field reads
+    // as a mistake. (Where no gate fits at all, the stretch stays as it is, cut at the corridor.)
     const gateBox = boxes.gate
     for (const run of runs) {
       if (run.fam === 'hedgeFar' || !gateBox) continue
@@ -1553,13 +1568,19 @@ export function buildLayout(boxes?: Partial<Record<Family, THREE.Box3 | null>>):
         while (b + 1 < segs.length && cut[b + 1]) b++
         // the gap is segs[a..b]: walk out from each end over kept segments
         for (const [from, dir] of [[a - 1, -1], [b + 1, 1]] as const) {
-          for (let k = from; k >= 0 && k < segs.length && !cut[k]; k += dir) {
+          if (from < 0 || from >= segs.length) continue
+          // the kept stretch out from this end of the gap: segs[from] … segs[end]
+          let end = from
+          while (end + dir >= 0 && end + dir < segs.length && !cut[end + dir]) end += dir
+          for (let k = from; k !== end + dir; k += dir) {
             const e = segs[k], yaw = e.it.ry ?? 0
             const g = item(e.it.x, e.it.z, yaw, { sink: 0.08 })
             if (!instanceClear(g, gateBox) || !colsFor('gate', g.x, g.y, g.z, yaw, 1).every((sh) => shapeClear(sh))) continue
-            for (let q = from; q !== k + dir; q += dir) gone.add(segs[q].it)
-            const [u, v] = uvOf(e.it.x, e.it.z)
-            put('gate', u, v, yaw, { sink: 0.08 })
+            if (abs(end - k) >= 2) {
+              for (let q = from; q !== k + dir; q += dir) gone.add(segs[q].it)
+              const [u, v] = uvOf(e.it.x, e.it.z)
+              put('gate', u, v, yaw, { sink: 0.08 })
+            } else for (let q = from; q !== end + dir; q += dir) gone.add(segs[q].it)
             break
           }
         }
@@ -1582,15 +1603,26 @@ export function buildLayout(boxes?: Partial<Record<Family, THREE.Box3 | null>>):
         }
         return false
       })
-    const onGoneSeg = (x: number, z: number) =>
-      goneSegs.some(([x0, z0, x1, z1]) => {
+    // …but a kept segment's collider runs to its own drawn ends (min.x to max.x along its yaw), or the slack round a
+    // gone neighbour's end would cut it back and leave the cut end of a hedge or wall to walk through
+    const keptSegs: [number, number, number, number][] = []
+    for (const f of ['hedge', 'hedgeFar', 'wall', 'fence'] as const) {
+      const bx = boxes[f]
+      if (bx)
+        for (const it of items[f]) {
+          const sc = it.sx ?? it.s ?? 1, c = cos(it.ry ?? 0) * sc, sn = sin(it.ry ?? 0) * sc
+          keptSegs.push([it.x + c * bx.min.x, it.z - sn * bx.min.x, it.x + c * bx.max.x, it.z - sn * bx.max.x])
+        }
+    }
+    const onSeg = (segs: [number, number, number, number][], x: number, z: number) =>
+      segs.some(([x0, z0, x1, z1]) => {
         const dx = x1 - x0, dz = z1 - z0, l2 = dx * dx + dz * dz || 1
         const t = Math.min(1, Math.max(0, ((x - x0) * dx + (z - z0) * dz) / l2))
         return hypot(x0 + dx * t - x, z0 + dz * t - z) < 0.45
       })
     shapes = cutShapes(
       shapes.filter((sh) => !goneCols.has(sh)),
-      goneSegs.length ? onGoneSeg : undefined,
+      goneSegs.length ? (x, z) => onSeg(goneSegs, x, z) && !onSeg(keptSegs, x, z) : undefined,
     )
     crit.sheep = crit.sheep.filter((c) => railClear(c.x, c.z, 1.2))
   }
@@ -1668,11 +1700,7 @@ function ribbon(pts: readonly WPt[], step: number, extra: number, maxR: number, 
       ring.push(...XZ(uu, vv))
       ringUV.push(uu, vv)
     }
-    // a cross-section in the railway's corridor isn't written at all: the survey reads every vertex, drawn or not
-    if (!pointsClear(ring)) {
-      prevOk = false
-      continue
-    }
+    // (the brook runs on through the railway's corridor at θ 55.1, under the rail's arch, its bed kept: train.md §4.5)
     const base = out.pos.length / 3
     const y0 = bed + ICE_LIFT
     for (let q = 0; q < across.length; q++) {
