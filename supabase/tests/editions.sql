@@ -9,7 +9,7 @@ begin;
 -- bodies may name only the shared helpers in public, and no public body may name live at all.
 do $$
 declare
-  shared constant text[] := array['server_time', 'profile_names',                     -- RPCs both editions call
+  shared constant text[] := array['server_time', 'profile_names',                     -- RPCs both editions call (SHARED_RPCS)
                                   'normalize_handle', 'enforce_clean_username',       -- the username check
                                   'codemas_score', 'json_bytes', 'beta_puzzles_locked'];
   f text;
@@ -82,6 +82,62 @@ begin
   full join (select * from pol where s = 'live') l on l.t = p.t and l.name = p.name
   where p.def is distinct from l.def;
   if bad is not null then raise exception 'live and public row policies differ: %', bad; end if;
+end $$;
+
+-- Policies stay in their edition, by what pg_depend records each policy naming (schema and all, however it prints).
+-- A live policy (on a live table, or naming anything in live, 'live-questions' or 'live:world') names nothing in
+-- public but profiles; a beta policy (on a beta table, or naming 'questions' or 'world') names nothing in live. Each
+-- bucket's PDF policy calls its own edition's check, and no storage policy leaves out the bucket.
+do $$
+declare bad text;
+begin
+  with p as (
+    select pol.oid, pol.polrelid, pol.polrelid::regclass::text || ' "' || pol.polname || '"' as label,
+           t.relnamespace::regnamespace::text as tbl_schema,
+           coalesce(pg_get_expr(pol.polqual, pol.polrelid), '') || ' ' || coalesce(pg_get_expr(pol.polwithcheck, pol.polrelid), '') as expr
+    from pg_policy pol join pg_class t on t.oid = pol.polrelid
+  ), refs as (
+    select p.oid, n.nspname as ref_schema, n.nspname || '.' || coalesce(c.relname, f.proname) as ref
+    from p
+    join pg_depend d on d.classid = 'pg_policy'::regclass and d.objid = p.oid
+    left join pg_class c on d.refclassid = 'pg_class'::regclass and c.oid = d.refobjid and c.oid <> p.polrelid
+    left join pg_proc f on d.refclassid = 'pg_proc'::regclass and f.oid = d.refobjid
+    join pg_namespace n on n.oid = coalesce(c.relnamespace, f.pronamespace)
+  ), marked as (
+    select p.label, p.expr,
+           p.polrelid = 'storage.objects'::regclass as storage,
+           exists (select 1 from refs r where r.oid = p.oid and r.ref_schema = 'live') as names_live,
+           p.tbl_schema = 'live' or p.expr ~ '''live-questions''|''live:world'''
+             or exists (select 1 from refs r where r.oid = p.oid and r.ref_schema = 'live') as live,
+           p.tbl_schema = 'public' or p.expr ~ '''questions''|''world''' as beta,
+           (select array_agg(r.ref) from refs r where r.oid = p.oid and r.ref_schema = 'public') as public_refs,
+           (select array_agg(r.ref order by r.ref) from refs r where r.oid = p.oid and r.ref ~ '\.can_read_question_file$') as checks
+    from p
+  )
+  select string_agg(label, ', ') into bad from marked
+  where (live and beta)
+     or (live and public_refs is not null and not public_refs <@ array['public.profiles'])
+     or (beta and names_live)
+     or (storage and expr !~ 'bucket_id = ''')
+     or (storage and expr ~ '''live-questions''' and checks is distinct from array['live.can_read_question_file'])
+     or (storage and expr ~ '''questions''' and checks is distinct from array['public.can_read_question_file']);
+  if bad is not null then raise exception 'policies reach past their edition: %', bad; end if;
+end $$;
+
+-- Shared RPCs: the public functions players may call that have no live twin. backend.ts's SHARED_RPCS sends exactly
+-- these to public from either edition, so the two lists change together.
+do $$
+declare got text;
+begin
+  select string_agg(p.proname::text, ',' order by p.proname) into got
+  from pg_proc p
+  where p.pronamespace = 'public'::regnamespace and p.prokind = 'f'
+    and not exists (select 1 from pg_proc l where l.pronamespace = 'live'::regnamespace and l.proname = p.proname)
+    and not exists (select 1 from pg_depend d where d.classid = 'pg_proc'::regclass and d.objid = p.oid and d.deptype = 'e')
+    and (has_function_privilege('anon', p.oid, 'EXECUTE') or has_function_privilege('authenticated', p.oid, 'EXECUTE'));
+  if got is distinct from 'profile_names,server_time' then
+    raise exception 'players may call % in public without a live twin; backend.ts SHARED_RPCS has profile_names,server_time', got;
+  end if;
 end $$;
 
 -- live holds exactly these objects, and every live function pins search_path = live, pg_temp.

@@ -22,7 +22,10 @@ const EDITION_DB =
   EDITION === 'live'
     ? { schema: 'live', bucket: 'live-questions', topic: 'live:world' }
     : { schema: 'public', bucket: 'questions', topic: 'world' }
-/** The RPCs both editions share, in `public`: every other one is the edition's own. */
+/**
+ * The RPCs both editions share, in `public`: every other one is the edition's own. supabase/tests/editions.sql checks
+ * this list against the database.
+ */
 const SHARED_RPCS = new Set(['server_time', 'profile_names'])
 const query = typeof location !== 'undefined' ? new URLSearchParams(location.search) : null
 /**
