@@ -199,12 +199,12 @@
 
 <main class="sheet" id="policy">
   <h1>Privacy policy</h1>
-  <p class="effective">Effective <time datetime="2026-12-09">December 9, 2026</time></p>
+  <p class="effective">Effective <time datetime="2026-12-10">December 10, 2026</time></p>
 
-  <!-- PREVIEW NOTE. True only while the live site is the demo build (no Google sign-in, progress in localStorage).
-       Delete this whole <aside> when Google sign-in goes live, and update the date above. -->
+  <!-- PREVIEW NOTE. True only while the live site is the demo build (no Google sign-in, progress in localStorage, other
+       tabs as players). Delete this whole <aside> when Google sign-in goes live, and update the date above. -->
   <aside class="note" id="preview" aria-labelledby="preview-title">
-    <p><strong id="preview-title">Before sign-in opens.</strong> Until Google sign-in is switched on, this site runs a demo of Codemas with no accounts. The codebuster you make and your progress stay in your browser’s local storage. The other names and totals on the leaderboard are made-up examples. What you do in the demo stays on your device, though loading the site still goes through a few services, such as Vercel, which hosts it (see <a href="#services">Services that handle your data</a>). The rest of this policy describes Codemas once sign-in opens.</p>
+    <p><strong id="preview-title">Before sign-in opens.</strong> Until Google sign-in is switched on, this site runs a demo of Codemas with no accounts. The codebuster you make and your progress stay in your browser’s local storage. The other players you see in the world are your own other browser tabs, and the other names and totals on the leaderboard are made-up examples. What you do in the demo stays on your device, though loading the site still goes through a few services, such as Vercel, which hosts it (see <a href="#services">Services that handle your data</a>). The rest of this policy describes Codemas once sign-in opens.</p>
   </aside>
   <!-- END PREVIEW NOTE -->
 
@@ -213,7 +213,7 @@
     <ul>
       <li>Codemas is a free puzzle game that I, Aneesh Iyer, run on my own as a hobby.</li>
       <li>You sign in with Google. Google shares your name, email address, profile picture and Google account ID with Codemas. Codemas uses your Google account ID and email address to sign you in, and your name to start your profile. It doesn’t use the picture.</li>
-      <li>Once you solve a puzzle, anyone, even without signing in, can see your username, avatar, scores and badges on the leaderboard.</li>
+      <li>Once you solve a puzzle, anyone, even without signing in, can see your username, avatar, scores and badges on the leaderboard. While you play, other signed-in players also see your character and where it is in the world.</li>
       <li>Other players never see your email address or your private name, and there’s no chat.</li>
       <li>Your account and progress are stored with Supabase, the database service Codemas runs on, on servers in the United States.</li>
       <li>There are no ads and no analytics or tracking tools, and I never sell your data.</li>
@@ -241,7 +241,7 @@
 
   <section id="about">
     <h2>What Codemas is and who runs it</h2>
-    <p>Codemas is a free online code-breaking event. From December 14 to 25, 2026, a new Codebusters cipher (a coded message to crack) arrives every day at noon Eastern, in a snowy 3D world you explore. You open each day’s present, track down the cipher, crack it and climb the leaderboard.</p>
+    <p>Codemas is a free online code-breaking event. From December 14 to 25, 2026, a new Codebusters cipher (a coded message to crack) arrives every day at noon Eastern, in a snowy 3D world you explore with other players. You open each day’s present, track down the cipher, crack it and climb the leaderboard.</p>
     <p>I’m Aneesh Iyer, and I make and run Codemas on my own as a hobby project. It’s free, with no ads and nothing to buy. This policy covers the Codemas website at codemas.aneeshiyer.com and the game on it.</p>
   </section>
 
@@ -312,6 +312,16 @@
     <p>Your points also show when you solved each day. The speed bonus drops by 1 point every minute after a puzzle comes out, for up to 25 hours, so for a solve in that time anyone can work out the minute you solved it.</p>
     <p>Anyone can also see totals for everyone together, such as how many puzzles have been solved.</p>
 
+    <h3>Other signed-in players</h3>
+    <p>While you’re in the world, other signed-in players who have made a codebuster can see, live:</p>
+    <ul>
+      <li>your username and avatar</li>
+      <li>where you are, which way you’re facing and how you’re moving</li>
+      <li>what you’re doing, such as taking part in an activity</li>
+      <li>your player ID, the random code from above. It isn’t your Google account ID or your email address.</li>
+    </ul>
+    <p>This live information passes through Supabase’s real-time service and isn’t saved. Other players’ screens drop you a few seconds after you leave.</p>
+
     <h3>No chat</h3>
     <p>There’s no chat. Players can’t send each other messages, voice or pictures. Usernames can use only letters, numbers and underscores, and they’re checked for offensive words.</p>
 
@@ -329,7 +339,7 @@
     <h2>Services that handle your data</h2>
     <p>Codemas relies on a few other services:</p>
     <ul>
-      <li><strong>Supabase</strong> runs sign-in and the database on servers in the United States. It stores everything described above. Its own logs also record requests and sign-ins, including your IP address and browser details.</li>
+      <li><strong>Supabase</strong> runs sign-in, the database and the live multiplayer world, on servers in the United States. It stores everything described above. Its own logs also record requests and sign-ins, including your IP address and browser details.</li>
       <li><strong>Vercel</strong> hosts the website. When your browser loads a page or file, Vercel receives your IP address, browser details, the address requested, the page you came from and the time, and keeps them in its request logs.</li>
       <li><strong>Google</strong> runs Google sign-in and serves this site’s fonts (Google Fonts). When you sign in, Google knows you signed in to Codemas. When your browser fetches the fonts, Google receives your IP address and browser details. Google handles both under <a href="https://policies.google.com/privacy">Google’s privacy policy</a>.</li>
       <li><strong>jsDelivr</strong>, a free network that hosts open-source files, is used in one rare case. If text in the world needs a character that Codemas’s own fonts don’t have, your browser downloads a font from jsDelivr, which sees your IP address. Usernames use only letters, numbers and underscores, so they never cause this.</li>
@@ -368,6 +378,7 @@
       <li><strong>Your account, profile and progress:</strong> until you ask me to delete them.</li>
       <li><strong>Wrong answers:</strong> your 100 most recent for each day. Older ones are deleted automatically.</li>
       <li><strong>Sign-in records that Supabase keeps in Codemas’s database</strong> (when you signed in and out and when Codemas renewed your session, with the IP address and browser you used): until your account is deleted.</li>
+      <li><strong>Your live position:</strong> never stored.</li>
       <li><strong>Your sign-in session on a device:</strong> until you sign out or clear the site’s data.</li>
       <li><strong>Supabase’s and Vercel’s own request logs:</strong> for a limited time set by each service. They aren’t part of your account.</li>
     </ul>

@@ -120,7 +120,7 @@ export function ProfileForm({ onDone, submitLabel }: { onDone?: () => void; subm
             maxLength={20}
             aria-invalid={touched && !!uProblem}
           />
-          <small className="hint">Shown on the leaderboard.</small>
+          <small className="hint">Shown on the leaderboard and above your head.</small>
           {(touched || username.length >= 3) && uProblem && <small className="error">{uProblem}</small>}
         </label>
         <Swatches label="Coat" colors={COATS} value={look.coat} onChange={(coat) => setLook({ ...look, coat })} />

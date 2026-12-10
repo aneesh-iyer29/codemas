@@ -123,15 +123,16 @@ export const CHRISTMAS = releaseAt(12) // the star lights up when Day 12 drops
 export const REFERENCE_PDF = '/codebusters-reference.pdf'
 
 /**
- * Master switch for seeing other players in the world: off for everyone while this is false. Off, nobody joins the
- * Supabase `world` channel (so no Realtime socket opens), nothing about you is sent, nobody else is drawn and the Menu
- * has no Online row. The leaderboard and the board in the world are separate and stay.
- * To bring it back: flip this to true, check it with two accounts in two browsers, and in the same deploy put back the
- * copy that came out with it, from the commits "Drop live player sharing from the privacy policy" (the "Other
- * signed-in players" section and the lines that went with it; then update the policy's date) and "Stop promising
- * other players in the about line, intro and username hint". tests/framework/other-players.test.ts checks the policy.
+ * Master switch for seeing other players in the world, back on since 10 Dec 2026. Off, nobody joins the Supabase
+ * `world` channel (so no Realtime socket opens), nothing about you is sent, nobody else is drawn and the Menu has no
+ * Online row. The leaderboard and the board in the world are separate and stay either way.
+ * Flip it only in one deploy with the copy that describes it: the privacy policy's "Other signed-in players" section
+ * and the lines that go with it (then update the policy's date), and "with other players" in the about line, the intro
+ * and the username hint. The commits "Drop live player sharing from the privacy policy" and "Stop promising other
+ * players in the about line, intro and username hint" took them out the first time. Check it with two accounts in two
+ * browsers; tests/framework/other-players.test.ts checks the policy.
  */
-export const SHOW_OTHER_PLAYERS = false
+export const SHOW_OTHER_PLAYERS = true
 
 /**
  * Presence messages a second the whole project may use (FEATURES.md §2.9, addendum 15). Supabase Pro allows 500 a
@@ -154,7 +155,7 @@ export const spawnLocked = (at: Date) => LOCK_SPAWN && at.getTime() < LAUNCH.get
 export const PRIVACY_URL = 'https://codemas.aneeshiyer.com/privacy'
 export const TERMS_URL = 'https://codemas.aneeshiyer.com/terms'
 /** What Codemas is, in one line (keep in step with the static intro in index.html). */
-export const ABOUT_LINE = `A new Codebusters cipher every day at noon ET, ${DATES_LABEL}, 2026, in a snowy 3D world you explore.`
+export const ABOUT_LINE = `A new Codebusters cipher every day at noon ET, ${DATES_LABEL}, 2026, in a snowy 3D world you explore with other players.`
 /** Why Codemas uses Google sign-in, wherever someone can sign in or read about it. */
 export const SIGNIN_LINE = 'For players 13 and older. Sign in to save your progress: Google shares your name, email address, profile picture and Google account ID with Codemas. Other players never see them.'
 export const SCHOOL_TIP = 'School account blocked? Try a personal Google account.'
