@@ -12,25 +12,37 @@
  * **The consist** (stops.ts CONSIST): engine 9.6 m, tender 5.4 m, three 10 m coaches, 0.45 m between cars, 46.8 m from
  * the engine's nose to the last coach's tail. Car i's centre is `carCentre(i)` behind the nose.
  *
- * **The coach** (cars 2–4: 10 m over the body, x −5 … +5; 2.7 m wide, z −1.35 … +1.35; 4.3 m to the clerestory top):
+ * **The coach** (cars 2–4: 10 m over the body, x −5 … +5; 2.7 m wide, z −1.35 … +1.35; its clerestory top 4.3 m over
+ * the rail top, at y 4.3, bed + 4.71):
  * - Floor: y 0.75 (SEATS.floorY; bed + 1.16, so 0.21 above a platform at bed + 0.95).
+ * - Under it (P0): the underframe's top at y 0.75 or lower (the Express coach's stands at 0.93, through the seated
+ *   legs); wheels r 0.3 on two bogies, so they stay under the floor. Over it: the roof's underside at y 3.55 or higher
+ *   (Central's clerestory).
  * - Seats 0–47: 4 bays a side at x 3.3, 1.1, −1.1, −3.3 (front to back), all facing forward. Window seats (0–23) at
  *   z ±0.85, aisle seats (24–47) at z ±0.35. Seat n is in coach 2 + ⌊(n mod 24) / 8⌋, bay ⌊(n mod 8) / 2⌋, on the
  *   left (−z) when n is even. `seatLocal` gives the avatar root, y 0.52: the 'sit' pose's seat is 0.45 above it, its
  *   soles hang 0.23 above it, and a seated eye is about root + 1.57 (bed + 2.5).
  * - Windows: 4 a side, open, 1.6 × 1.0 m, centred on the bays, sill at bed + 2.08 (y 1.67).
- * - Doors: one at each end on both sides, centred at x ±4.2 (`CAR.doorOffsets`; CONSIST.doorX), at z ±1.35, sill at
- *   the floor. A halt's stand spots face the doors on the platform, 3.45 m from the centreline (stops.ts `stands`).
+ * - Doors: one at each end on both sides, 0.7 m wide at x ±4.2 … ±4.9: ±4.2 (`CAR.doorOffsets`; CONSIST.doorX) is the
+ *   door's inner jamb, and its centre is ±4.55 (a door centred at ±4.2 would cut the end windows). At z ±1.35, sill at
+ *   the floor. A halt's stand spots face the inner jambs on the platform, 3.45 m from the centreline (stops.ts
+ *   `stands`).
  * - Seat 90, the rear balcony: the last coach (car 4), x −4.2, z 0, standing (root y 0.8), facing back down the line.
- *   The balcony is the last coach's open rear end, x −5 … −3.6, with a railing and a tail lamp.
+ *   The balcony is the last coach's open rear end, x −5 … −3.9 (clear of the last bay's seat backs, which reach
+ *   −3.84), with a railing and a tail lamp.
  * - Seat 95, the footplate: the engine (car 0), x −3.4, z −0.55 (left of the cab, the outer side on the ring's
- *   clockwise run), standing (root y 0.8), facing forward along the boiler.
+ *   clockwise run), standing (root y 0.8, soles at 0.75), facing forward along the boiler. The ring engine's cab floor
+ *   is at y 0.75 and its frame and running board end at x −2.6, clear of the rider's legs (P0; the Express's cab
+ *   floor stands at 1.04). EXPRESS_CAB and the heritage platform's cab stay as they are.
  */
 import type * as THREE from 'three'
 import { carPose, CONSIST, PARKED, seatLocal as seatOf, SEATS, TRAINS } from './timetable.ts'
 import type { RailPose } from './route.ts'
 
-/** Per car, nose to tail (0 engine, 1 tender, 2–4 coaches): lengths over the body, door centres (x), and the seats. */
+/**
+ * Per car, nose to tail (0 engine, 1 tender, 2–4 coaches): lengths over the body, and the doors (x of each door's inner
+ * jamb, front door first). `seatCount` is per train: seats 0–47 in its three coaches (90 and 95 aside).
+ */
 export const CAR: { length: number[]; doorOffsets: number[][]; seatCount: number } = {
   length: [...CONSIST.length],
   doorOffsets: CONSIST.length.map((_, i) => ((CONSIST.coaches as readonly number[]).includes(i) ? [CONSIST.doorX, -CONSIST.doorX] : [])),
@@ -61,7 +73,8 @@ const _pose: RailPose = { x: 0, y: 0, z: 0, yaw: 0, grade: 0 }
  * Train k's car world matrices at rail time t, nose to tail, into `out` (16 floats each, column-major like
  * THREE.Matrix4.elements; car i at out[16 i]). Each maps car-local coordinates to the world: T(x, y, z) at the car's
  * centre on the rail top, then the yaw turning local +x along the line, then the pitch of its grade. Returns how many
- * matrices it wrote (CARS, or fewer if `out` is short). Allocation-free; k 4 and 5 are the parked trains.
+ * matrices it wrote (CARS, or fewer if `out` is short). It allocates nothing of its own (timetable.ts carPose's chord
+ * calls Math.hypot); k 4 and 5 are the parked trains.
  */
 export function consistMatrices(k: number, t: number, out: Float32Array): number {
   const n = Math.min(CARS, Math.floor(out.length / 16))
@@ -99,11 +112,10 @@ export function seatCar(seat: number): number {
 
 /**
  * A seat's car-local avatar root (0–23 window, 24–47 aisle, 90 balcony, 95 footplate), the same point as timetable.ts
- * `seatLocal`. `car` is the seat's car (`seatCar(seat)`); the seat number alone fixes the position, so a different car
- * still gets the seat's own point. Put it in the world with that car's matrix from `consistMatrices`.
+ * `seatLocal`. `car` must be the seat's car (`seatCar(seat)`): for any other car `out` gets NaN, so a seat put in the
+ * wrong car shows at once. Put it in the world with that car's matrix from `consistMatrices`.
  */
 export function seatLocal(car: number, seat: number, out: THREE.Vector3): THREE.Vector3 {
-  void car
   seatOf(seat, _seat)
-  return out.set(_seat.x, _seat.y, _seat.z)
+  return _seat.car === car ? out.set(_seat.x, _seat.y, _seat.z) : out.set(NaN, NaN, NaN)
 }
