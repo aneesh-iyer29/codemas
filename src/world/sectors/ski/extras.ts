@@ -192,11 +192,11 @@ export const extrasData = lazy((): Layer => {
     put(b, 'akja', { x: t.x, y: groundHeight(t.x, t.z) - 0.05, z: t.z, ry: yaw + 1.2 })
   }
 
-  // --- a snowman family near the lodge approach ---
+  // --- a snowman family near the lodge approach (6 m in from where they stood, off the railway's bed) ---
   for (const [r, lat, s, ry] of [
-    [276, 20, 1.0, -1.6],
-    [277.5, 22.6, 0.72, -1.9],
-    [275, 23.4, 0.5, -1.3],
+    [270, 20, 1.0, -1.6],
+    [271.5, 22.6, 0.72, -1.9],
+    [269, 23.4, 0.5, -1.3],
   ] as [number, number, number, number][]) {
     const p = P(r, lat)
     put(b, 'snowman', { x: p.x, y: p.y - 0.12 * s, z: p.z, s, ry })
@@ -220,9 +220,9 @@ export const extrasData = lazy((): Layer => {
     put(b, 'picnic', { x: q.x, y: q.y - 0.05, z: q.z, ry: 1.2 })
   }
 
-  // --- park office shed at the end of the half-pipe, boards and a bench ---
+  // --- park office shed at the foot of the half-pipe, boards and a bench (the railway has the pipe's top end) ---
   {
-    const p = P(283, 46)
+    const p = P(225, 47)
     const yaw = face(p.x, p.z, 260, 40)
     put(b, 'hut', { x: p.x, y: minGround(p.x, p.z, 3) - 0.3, z: p.z, ry: yaw, s: 0.7 })
     colliders.push({ kind: 'box', x: p.x, y: p.y + 1.6, z: p.z, hx: 2.5, hy: 1.6, hz: 1.8, ry: yaw })

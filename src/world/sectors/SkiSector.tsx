@@ -14,6 +14,7 @@ import { FONT_DISPLAY } from '../places/kit'
 import { glowMaterial, InstancedProps, type Item, type Prop, PropInstances, PropMesh } from './scatter'
 import { Animator } from './ski/anim'
 import { SkiColliders } from './ski/colliders'
+import { clearBag, clearShape, clearTrails } from './ski/corridor'
 import { itemColliders, rideColliders } from './ski/solid'
 import { mergeBags } from './ski/bag'
 import { bake } from './ski/bake'
@@ -157,7 +158,7 @@ const DISTRICTS: [string, number, number, number, boolean][] = [
   ['school-hut', 264, -56, 8, true],
   ['hangout', 200, 50, 7, false],
   ['bleachers', 356, -51, 9, true],
-  ['snowmen', 276, 22, 5, false],
+  ['snowmen', 270, 22, 5, false],
 ]
 /**
  * Colliders the sector may hold, rideable ones included (sector caps are 1,100; the ski sector was planned at about
@@ -173,12 +174,16 @@ function useSectorData() {
     const layers = [runsData(), jumpData(), parkData(), placesData(), extrasData(), paths]
     const fill = fillData()
     const bag = mergeBags(layers.map((l) => l.bag))
+    // the railway's corridor: nothing of ours within 6 m of the line (train.md §4.8)
+    clearBag(bag, PROPS)
+    clearBag(fill.bag, PROPS)
     const nature = natureData()
-    const colliders = [...nature.colliders, ...liftColliders(), ...layers.flatMap((l) => l.colliders), ...fill.colliders, ...itemColliders([bag, fill.bag])]
+    const colliders = [...nature.colliders, ...liftColliders(), ...layers.flatMap((l) => l.colliders), ...fill.colliders, ...itemColliders([bag, fill.bag])].filter(clearShape)
     // the park rails and the hand kicker, in a body of their own tagged 'rideable'
-    const rails = rideColliders([bag, fill.bag])
+    const rails = rideColliders([bag, fill.bag]).filter(clearShape)
     // fir trunks fill what is left of the collider budget, most-walked ground first
-    colliders.push(...nature.firColliders.slice(0, Math.max(0, COLLIDER_BUDGET - colliders.length - rails.length)))
+    const firs = nature.firColliders.filter(clearShape)
+    colliders.push(...firs.slice(0, Math.max(0, COLLIDER_BUDGET - colliders.length - rails.length)))
     // ski tracks are drawn by their own draped mesh, never as props
     const tracks = [...(bag.get('tracks') ?? []), ...(fill.bag.get('tracks') ?? [])]
     const centres = DISTRICTS.map(([name, r, lat, rad, shadow]) => ({ name, rad, shadow, ...P(r, lat), entries: [] as { prop: Prop; item: Item }[] }))
@@ -223,7 +228,7 @@ function useSectorData() {
     const lg = liftGlow()
     if (lg) glow.push(lg)
     const glowGeo = bake(glow, 0, 0, 0).glow
-    return { rest, solid, districts, colliders, rails, glowGeo, trails: paths.trails, tracks }
+    return { rest, solid, districts, colliders, rails, glowGeo, trails: clearTrails(paths.trails), tracks }
   }, [])
 }
 

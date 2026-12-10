@@ -90,7 +90,7 @@ export const fillData = lazy((): Layer => {
       const p = P(r, lat)
       at('cone', p.x, p.z, r)
     }
-    const c = P(277.5, -22)
+    const c = P(271, -22) // 6.5 m in from where it stood, off the railway's bed
     const yaw = face(c.x, c.z, 270, 0)
     const f = frameAt(c.x, c.z, yaw)
     for (const [lx, lz, key, dy] of [

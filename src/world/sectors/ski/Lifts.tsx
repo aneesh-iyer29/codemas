@@ -17,7 +17,8 @@ import { beam, box, C, cyl, rod, torusGeo, type V3 } from './parts'
 import { cabinProp, chairProp, footingProp, tbarHangerProp, tbarTowerProp, towerHeadProp, towerShaftProp } from './structures'
 import { frameAt, P } from './layout'
 import { CHAIR_TOWERS, expressRope, type Loop, ropeLoop, sampleLoop, towerCableY } from './rope'
-import { UNLOAD_DECK } from './liftTiming'
+import { chairS, UNLOAD_DECK } from './liftTiming'
+import { worldSec } from '../../../lib/worldTime'
 import { bake } from './bake'
 
 // ---------------------------------------------------------------------------------------------------------
@@ -112,14 +113,18 @@ const liftData = lazy(() => {
   }
 })
 
-/** Chairs (or cabins) creeping round a rope loop: one instanced mesh, matrices updated near the camera. */
-function MovingOnLoop({ loop, count, speed, prop, name, near, tint, shadow = true }: { loop: Loop; count: number; speed: number; prop: () => ReturnType<typeof buildProp>; name: string; near: V3; tint?: string[]; shadow?: boolean }) {
+/**
+ * Chairs (or cabins) creeping round a rope loop: one instanced mesh, matrices updated near the camera. They run on
+ * the shared world clock (build-ski change 15), so every player sees each chair in the same place: `arc` gives item
+ * i's distance along the loop at world time T (the chairlift's slows through its stations), else a steady `speed`.
+ */
+function MovingOnLoop({ loop, count, speed, arc, prop, name, near, tint, shadow = true }: { loop: Loop; count: number; speed: number; arc?: (i: number, T: number) => number; prop: () => ReturnType<typeof buildProp>; name: string; near: V3; tint?: string[]; shadow?: boolean }) {
   const ref = useRef<THREE.InstancedMesh>(null)
   const p = prop()
   const tmp = useMemo(() => new Float32Array(4), [])
   const o = useMemo(() => new THREE.Object3D(), [])
   const colored = useRef(false)
-  useTick((t, _dt, cam) => {
+  useTick((_t, _dt, cam) => {
     const m = ref.current
     if (!m) return
     if (!colored.current && tint) {
@@ -130,8 +135,9 @@ function MovingOnLoop({ loop, count, speed, prop, name, near, tint, shadow = tru
     }
     const far = (cam.x - near[0]) ** 2 + (cam.z - near[2]) ** 2 > 420 * 420
     if (far && m.userData.done) return
+    const T = worldSec()
     for (let i = 0; i < count; i++) {
-      sampleLoop(loop, t * speed + (i / count) * loop.len, tmp)
+      sampleLoop(loop, arc ? arc(i, T) : T * speed + (i / count) * loop.len, tmp)
       o.position.set(tmp[0], tmp[1] + 0.05, tmp[2])
       o.rotation.set(0, tmp[3], 0)
       o.updateMatrix()
@@ -257,7 +263,7 @@ export function Lifts() {
       <PropInstances name="lift-towers" prop={towerShaftProp()} items={d.shafts} castShadow />
       <PropInstances name="tbar-towers" prop={tbarTowerProp()} items={t.towers} castShadow />
       <PropInstances name="lift-stations" prop={st.solid} items={st.items} castShadow />
-      <MovingOnLoop name="air-chairs" loop={d.express.loop} count={32} speed={0.9} prop={chairProp} near={[440, 0, LIFT.z]} />
+      <MovingOnLoop name="air-chairs" loop={d.express.loop} count={32} speed={0.9} arc={chairS} prop={chairProp} near={[440, 0, LIFT.z]} />
       <MovingOnLoop name="air-cabins" loop={d.gondola.loop} count={10} speed={1.3} prop={cabinProp} near={[630, 0, 20]} tint={[C.red, C.white, C.blue, C.yellow]} shadow={false} />
       <MovingOnLoop name="air-tbar-hangers" loop={t.rope.loop} count={14} speed={0.8} prop={tbarHangerProp} near={[505, 0, 68]} shadow={false} />
     </group>

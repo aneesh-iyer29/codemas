@@ -7,6 +7,8 @@
 import { groundHeight } from '../../shape'
 import { buildProp, type Item, type Part, PropInstances, scatterWedge } from '../scatter'
 import { fenceWall, type SkiShape } from './colliders'
+import { clearShape } from './corridor'
+import { railClear } from '../../rail/clear'
 import { tilted } from './solid'
 import { blocked } from '../frame'
 import { firDensity, groomAt, JUMP, jumpMask, LIFT, PEAKS, rockAt, runDist, SUMMIT } from '../biomes/ski'
@@ -361,11 +363,20 @@ export const natureData = lazy(() => {
     if (jumpMask(r, off) > 0.05 && r > JUMP.land0 - 40) continue
     const p = P(r, lat)
     if (blocked(p.x, p.z)) continue
-    hedge.push({ x: p.x, y: p.y - 0.12, z: p.z, s: hr.range(0.85, 1.15), ry: -off + hr.range(-0.08, 0.08) })
+    const s = hr.range(0.85, 1.15), ry = -off + hr.range(-0.08, 0.08)
+    // the railway's gap (train.md §4.8): no bush whose 3 m stretch comes within 6 m of the line
+    if (!railClear(p.x, p.z, 1.7 * s)) continue
+    hedge.push({ x: p.x, y: p.y - 0.12, z: p.z, s, ry })
   }
   // the hedge is a solid wall between its gaps: one collider per run of up to 8 bushes, following the snow
   {
     let run: Item[] = []
+    // a wall from a to b (1.5 m past each end) the railway's survey passes: a long box near the line doesn't
+    const wallClear = (a: Item, b: Item) => {
+      const L = Math.hypot(b.x - a.x, b.z - a.z) || 1
+      const tx = (b.x - a.x) / L, tz = (b.z - a.z) / L
+      return clearShape(fenceWall(a.x - tx * 1.5, a.z - tz * 1.5, b.x + tx * 1.5, b.z + tz * 1.5, groundHeight, 1.35, 0.6))
+    }
     const flush = () => {
       if (run.length) {
         const a = run[0], b = run[run.length - 1]
@@ -377,7 +388,7 @@ export const natureData = lazy(() => {
     }
     for (const h of hedge) {
       const last = run[run.length - 1]
-      if (last && (Math.hypot(h.x - last.x, h.z - last.z) > 3.6 || run.length >= 8)) flush()
+      if (last && (Math.hypot(h.x - last.x, h.z - last.z) > 3.6 || run.length >= 8 || !wallClear(run[0], h))) flush()
       run.push(h)
     }
     flush()

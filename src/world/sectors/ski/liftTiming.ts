@@ -166,6 +166,57 @@ export function rideProgress(i: number, T: number) {
 export const LIFT_LINE = { x0: LIFT.x0, x1: LIFT.x1, z: LIFT.z, up: LIFT.z + LIFT.gauge }
 
 /**
+ * Rider `slot`'s place on chair i at time T: the seat's top under their hips (out[0..2]; the chair art hangs 0.05 m
+ * under the grip point, Lifts.tsx) and the chair's heading (out[3]: its +Z, the way it travels, is (sin, cos)).
+ */
+export function seatPose(i: number, slot: number, T: number, out: Float32Array | number[]) {
+  chairPose(i, T, out)
+  const c = Math.cos(out[3]), s = Math.sin(out[3])
+  const lx = LIFT_TIMING.slots[slot] ?? 0, lz = LIFT_TIMING.seatZ
+  out[0] += lx * c + lz * s
+  out[1] += 0.05 + LIFT_TIMING.seatY
+  out[2] += -lx * s + lz * c
+  return out
+}
+
+/**
+ * Where riders wait for a chair: on the loading platform (top 0.3) just past the yellow line, on their slot's side of
+ * the seat (the chair's local +X is world −Z on the up line), facing up the line. And where "Get off" leaves you
+ * before halfway: the platform's exit side (lodge-local (12.1, −1.2)).
+ */
+export const LOAD_STAND = { x: LIFT_TIMING.loadX + 0.3, y: 0.3, z: (slot: number) => LIFT_LINE.up - (LIFT_TIMING.slots[slot] ?? 0) }
+export const PLATFORM_EXIT = { x: 331.2, y: 0.3, z: 12.1 }
+/** Skiers step off over the deck heading for Ridge Road's start, at 2.5 m/s (ski-notes open item 4). */
+export const UNLOAD_HEADING = { x: 0.35, z: 0.94, v: 2.5 }
+
+/**
+ * Where the rider in seat `slot` of chair c is at world time T (build-ski changes 14 and 15; every client works it out
+ * from the clock): 'sit' on the seat while the chair carries them (out[0..2] the seat's top), then 'deck' standing
+ * where they stepped off for 6 s while their skis go on, else 'wait' at the yellow line for it (out[0..2] the feet).
+ * out[3] is the yaw the avatar faces (it faces (−sin, −cos)).
+ */
+export function riderPlace(c: number, slot: number, T: number, out: Float32Array | number[]): 'sit' | 'deck' | 'wait' {
+  const ride = rideTime()
+  const p = rideProgress(c, T)
+  if (p >= 0 && p <= 1) {
+    seatPose(c, slot, T, out)
+    out[3] += Math.PI
+    return 'sit'
+  }
+  if (p > 1 && (p - 1) * ride < 6) {
+    seatPose(c, slot, T - (p - 1) * ride, out)
+    out[1] = UNLOAD_DECK.world().top
+    out[3] = Math.atan2(-UNLOAD_HEADING.x, -UNLOAD_HEADING.z)
+    return 'deck'
+  }
+  out[0] = LOAD_STAND.x
+  out[1] = LOAD_STAND.y
+  out[2] = LOAD_STAND.z(slot)
+  out[3] = -Math.PI / 2
+  return 'wait'
+}
+
+/**
  * The summit's unloading deck under the up line, in the summit terminal's frame (local x along the line from the
  * summit wheel, y above the terminal's base at the wheel's ground less 0.35): its top sits about 0.95 m under the
  * arriving seat. `world()` gives its box and top height for the ski surface.

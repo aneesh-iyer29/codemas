@@ -110,10 +110,11 @@ export const pathsData = lazy((): Layer & { trails: Trail[] } => {
   flag(176.5, -14, C.purple, 0.5)
   flag(200.5, -19.5, C.red, -0.2)
 
-  // --- the ski patrol's post in the forecourt: crossed skis planted in the snow, the akja, a rescue box ---
+  // --- the ski patrol's post in the forecourt: crossed skis planted in the snow, the akja, a rescue box (6 m out
+  // from where it stood, off the railway's bed) ---
   {
-    const c = P(287, -10.5)
-    const yaw = Math.atan2(-c.x + 286, -c.z) // facing the path
+    const c = P(293, -10.5)
+    const yaw = Math.atan2(-c.x + 292, -c.z) // facing the path
     const f = frameAt(c.x, c.z, yaw)
     const items: [number, number, string, number, string?][] = [
       [0, 0, 'crossedskis', 0],

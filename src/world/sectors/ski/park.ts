@@ -236,9 +236,10 @@ export const parkData = lazy((): Layer & { texts: SignText[]; carpet: ReturnType
   const texts: SignText[] = []
 
   // --- the snow park ---
-  // half-pipe along the fall line at lat 46, from r 274 down to r 238 (riders toward the tree)
+  // half-pipe along the fall line at lat 46, from r 268 down to r 232 (riders toward the tree), 10 m short of the
+  // railway (train.md §4.8)
   {
-    const A = P(274, 46), B = P(238, 46)
+    const A = P(268, 46), B = P(232, 46)
     const cx = (A.x + B.x) / 2, cz = (A.z + B.z) / 2
     const yaw = Math.atan2(B.x - A.x, B.z - A.z)
     const rx = Math.cos(yaw), rz = -Math.sin(yaw)
@@ -258,8 +259,8 @@ export const parkData = lazy((): Layer & { texts: SignText[]; carpet: ReturnType
       colliders.push(slab(at(R + deck, R), at(R + deck + out, -0.3), len / 2, 1.2))
     }
   }
-  // the jump line: three kickers at lat 25
-  for (const r of [266, 244, 222]) {
+  // the jump line: three kickers at lat 25, the top one's in-run 11 m short of the railway
+  for (const r of [260, 238, 216]) {
     const p = P(r, 25)
     const yaw = yawDown(p.x, p.z)
     const ky = p.y - 0.08
@@ -276,7 +277,7 @@ export const parkData = lazy((): Layer & { texts: SignText[]; carpet: ReturnType
   }
   // the jib line: rails, a fun box and a kink rail at lat 38–42
   const jib: [string, number, number][] = [
-    ['rail', 230, 40],
+    ['rail', 226, 40],
     ['funbox', 216, 43],
     ['kinkrail', 202, 38],
     ['rail', 200, 30],
@@ -300,7 +301,8 @@ export const parkData = lazy((): Layer & { texts: SignText[]; carpet: ReturnType
   // snow fence along the park's outer edge, bunting along its inner edge
   {
     const fence: [number, number][] = []
-    for (let r = 196; r <= 276; r += 8) {
+    // it stops 10 m short of the railway
+    for (let r = 196; r <= 268; r += 8) {
       const p = P(r, r * 0.238)
       fence.push([p.x, p.z])
     }

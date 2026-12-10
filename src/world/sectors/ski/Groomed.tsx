@@ -10,6 +10,7 @@ import { biomeColor } from '../../Ground'
 import { groundHeight } from '../../shape'
 import { snowNormal } from '../../textures'
 import { groomAt } from '../biomes/ski'
+import { railClear } from '../../rail/clear'
 
 const SIZE = 1760 // the ground plane (Ground.tsx: 2 * (PLAY_RADIUS + 320)), 440 segments of 4 m
 const STEP = 4
@@ -37,7 +38,10 @@ function buildGeometry() {
   const cells = new Set<number>()
   for (let iz = iz0; iz < iz1; iz++)
     for (let ix = ix0; ix < ix1; ix++) {
-      if (Math.max(g(ix, iz), g(ix + 1, iz), g(ix, iz + 1), g(ix + 1, iz + 1)) > 0.02) cells.add(key(ix, iz))
+      if (Math.max(g(ix, iz), g(ix + 1, iz), g(ix, iz + 1), g(ix + 1, iz + 1)) <= 0.02) continue
+      // none on the railway's bed: the corduroy stops 6 m either side of the line (its deck takes the crossing)
+      if (!railClear(ix * STEP - HALF + STEP / 2, iz * STEP - HALF + STEP / 2, STEP / 2)) continue
+      cells.add(key(ix, iz))
     }
   // a one-cell ring around them so edge vertices get the same normals as the ground
   const ring = new Set<number>(cells)
@@ -80,8 +84,35 @@ function buildGeometry() {
   geo.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2))
   geo.setAttribute('color', new THREE.Float32BufferAttribute(col, 3))
   geo.setAttribute('cord', new THREE.Float32BufferAttribute(cord, 2))
+  compact(geo)
   geo.computeBoundingSphere()
   return geo
+}
+
+/** Drops the vertices only the normals' ring used, so the buffer holds just what's drawn (the railway's survey reads every vertex). */
+function compact(geo: THREE.BufferGeometry) {
+  const idx = geo.index!.array
+  const n0 = geo.attributes.position.count
+  const map = new Int32Array(n0).fill(-1)
+  const next = new Uint32Array(idx.length)
+  let n = 0
+  for (let i = 0; i < idx.length; i++) {
+    let m = map[idx[i]]
+    if (m < 0) m = map[idx[i]] = n++
+    next[i] = m
+  }
+  for (const name of Object.keys(geo.attributes)) {
+    const a = geo.attributes[name] as THREE.BufferAttribute
+    const k = a.itemSize
+    const out = new Float32Array(n * k)
+    for (let v = 0; v < n0; v++) {
+      const m = map[v]
+      if (m < 0) continue
+      for (let c = 0; c < k; c++) out[m * k + c] = a.array[v * k + c]
+    }
+    geo.setAttribute(name, new THREE.Float32BufferAttribute(out, k))
+  }
+  geo.setIndex(new THREE.BufferAttribute(next, 1))
 }
 
 function makeMaterial() {

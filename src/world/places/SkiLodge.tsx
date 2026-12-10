@@ -19,6 +19,8 @@ import { RigidBody } from '@react-three/rapier'
 import { Detail, FONT_DISPLAY, type HidingSpot, NameSign } from './kit'
 import { buildProp, type Item, type Part, type Prop, PropInstances, PropMesh, type Shape, StaticColliders } from '../sectors/scatter'
 import { LIFT } from '../sectors/biomes/ski'
+import { LIFT_TIMING } from '../sectors/ski/liftTiming'
+import { worldSec } from '../../lib/worldTime'
 import { bake } from '../sectors/ski/bake'
 import { ball, beam, box, C, cone, cyl, domeGeo, rod, torusGeo, type V3 } from '../sectors/ski/parts'
 import { benchProp, boardProp, firProp, lampProp, mapBoardProp, picnicProp, signpostProp, skiRackProp, tobogganBoxProp } from '../sectors/ski/props'
@@ -598,7 +600,8 @@ function Live() {
   const puffMat = useMemo(() => softPuffMaterial('#c2c5cf', 0.66), [])
   useFrame(({ clock }) => {
     const t = clock.elapsedTime
-    if (wheel.current) wheel.current.rotation.y = t * (0.9 / WHEEL.r)
+    // the bullwheel turns with the rope on the shared world clock (ski.md §4.9), like the chairs going round it
+    if (wheel.current) wheel.current.rotation.y = (worldSec() * (LIFT_TIMING.rope / WHEEL.r)) % (Math.PI * 2)
     const f = 1 + 0.16 * Math.sin(t * 9.1) + 0.1 * Math.sin(t * 13.7 + 1.3)
     if (flame.current) flame.current.scale.set(1, f, 1)
     if (light.current) light.current.intensity = 22 * (0.85 + 0.15 * f)
