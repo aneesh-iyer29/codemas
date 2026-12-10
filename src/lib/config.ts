@@ -143,13 +143,8 @@ export const SHOW_OTHER_PLAYERS = true
  */
 export const PRESENCE_BUDGET = 350
 
-// The spawn plaza's fence always stops walkers (they can jump its rails) and its gate stands open. Before Day 1,
-// VITE_LOCK_SPAWN=1 in production (leave it unset while testing), or ?lock=1 in the URL to preview it, turns the fence
-// into a 5 m wall and shuts the gate.
+// Day 1 opens the game: until then the real site keeps everyone inside the spawn plaza (spawnLock.ts).
 export const LAUNCH = releaseAt(1)
-export const LOCK_SPAWN =
-  import.meta.env?.VITE_LOCK_SPAWN === '1' || (typeof location !== 'undefined' && new URLSearchParams(location.search).has('lock'))
-export const spawnLocked = (at: Date) => LOCK_SPAWN && at.getTime() < LAUNCH.getTime()
 
 /** The privacy policy and terms: absolute URLs, the same wherever they're linked. */
 export const PRIVACY_URL = 'https://codemas.aneeshiyer.com/privacy'

@@ -1,6 +1,7 @@
 import { createClient, type SupabaseClient } from '@supabase/supabase-js'
 import { now, setNow } from './clock'
 import { releaseAt, DAYS } from './config'
+import { startSpawnLockClock } from './spawnLock'
 import type {
   AuthUser, Avatar, Backend, HatStyle, HideSpot, LeaderRow, PlayerState, Profile, Progress, QuestionMeta, Solve,
   SubmitResult, WorldLink,
@@ -995,6 +996,9 @@ const client: SupabaseClient | null = useSupabase
   : null
 
 export const backend: Backend = client ? supabaseBackend(client) : localBackend()
+
+// the pre-launch spawn lock goes by the server's clock: start measuring it now, before the world loads (spawnLock.ts)
+if (client) startSpawnLockClock(() => backend.serverTime())
 
 // ---------------------------------------------------------------------------------------------------------
 // The kernel (FEATURES.md §2.12): what feature api.ts files build on, choosing their half by `kernel.mode`.

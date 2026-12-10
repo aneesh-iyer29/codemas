@@ -5,8 +5,7 @@
  */
 import * as THREE from 'three'
 import { create } from 'zustand'
-import { now } from '../lib/clock'
-import { spawnLocked, SPAWN } from '../lib/config'
+import { insideSpawnPlaza, spawnLocked } from '../lib/spawnLock'
 import { compileAsDrawn, prefersReducedMotion, warmObject } from './hooks'
 import { findStandSpot } from './standSpot'
 import { activeId, endActivity } from './store'
@@ -93,19 +92,13 @@ export function teleportCount(): number {
   return tp
 }
 
-// the spawn town: the fenced plaza (Spawn.tsx's PLAZA and FENCE_R), which LOCK_SPAWN keeps everyone inside before launch
-const PLAZA_X = SPAWN.x
-const PLAZA_Z = SPAWN.z - 12
-const PLAZA_R = 34
-const inSpawnTown = (x: number, z: number) => Math.hypot(x - PLAZA_X, z - PLAZA_Z) <= PLAZA_R
-
 /**
  * Moves the player's feet to `pos` facing `yaw` (queued to the next tick; snaps the camera, bumps presence `tp`).
  * A running activity ends with 'teleport'. With `validate`, the nearest stand spot is used (false if there is none).
- * While LOCK_SPAWN holds before launch, destinations outside the spawn town are refused (false).
+ * Before launch, while the spawn plaza is locked (spawnLock.ts), destinations outside it are refused (false).
  */
 export function teleportPlayer(pos: THREE.Vector3, yaw: number, o: { pitch?: number; validate?: boolean } = {}): boolean {
-  if (spawnLocked(now()) && !inSpawnTown(pos.x, pos.z)) return false
+  if (spawnLocked() && !insideSpawnPlaza(pos.x, pos.z)) return false
   let feet = pos
   if (o.validate) {
     const s = findStandSpot(pos, { facing: yaw })

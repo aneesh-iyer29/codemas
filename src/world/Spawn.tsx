@@ -5,8 +5,9 @@ import * as THREE from 'three'
 import { CuboidCollider, CylinderCollider, RigidBody } from '@react-three/rapier'
 import { backend } from '../lib/backend'
 import { formatCountdown, useClock } from '../lib/clock'
-import { DATES_LABEL, LAUNCH, nextRelease, SPAWN, spawnLocked } from '../lib/config'
+import { DATES_LABEL, LAUNCH, nextRelease, SPAWN } from '../lib/config'
 import { registerInteractable } from '../lib/runtime'
+import { SPAWN_PLAZA, spawnLocked } from '../lib/spawnLock'
 import { useGame } from '../lib/store'
 import type { LeaderRow } from '../lib/types'
 import { groundHeight } from './shape'
@@ -22,8 +23,8 @@ const CREAM = '#f3ead6'
 const rel = (x: number, z: number) => new THREE.Vector3(SPAWN.x + x, 0, SPAWN.z + z)
 const facing = (from: THREE.Vector3, tx: number, tz: number) => Math.atan2(SPAWN.x + tx - from.x, SPAWN.z + tz - from.z)
 
-const PLAZA = rel(0, -12) // centre of the fenced plaza
-const FENCE_R = 34
+const PLAZA = new THREE.Vector3(SPAWN_PLAZA.x, 0, SPAWN_PLAZA.z) // centre of the fenced plaza (spawnLock.ts)
+const FENCE_R = SPAWN_PLAZA.r
 const GATE_HALF = 5 // half-width of the gate opening, on the side facing the tree
 
 const HALL_POS = rel(-21, -31)
@@ -332,10 +333,13 @@ function TownHall() {
 }
 
 /**
- * Post-and-rail fence around the plaza, with a gate toward the tree. While spawn is locked it is a wall too tall to
- * jump and the gate is shut; after launch the gate stands open and the rails can be hopped.
+ * Post-and-rail fence around the plaza, with a gate toward the tree. While spawn is locked (spawnLock.ts) it is a wall
+ * too tall to jump and the gate is shut; after launch the gate stands open and the rails can be hopped. It checks the
+ * lock every second, so the gate swings open by itself when Day 1 opens.
  */
-function Fence({ locked }: { locked: boolean }) {
+function Fence() {
+  useClock(1)
+  const locked = spawnLocked()
   const posts = useRef<THREE.InstancedMesh>(null)
   const rails = useRef<THREE.InstancedMesh>(null)
   const caps = useRef<THREE.InstancedMesh>(null)
@@ -551,8 +555,6 @@ function Campfire({ x, z }: { x: number; z: number }) {
 
 export function Spawn() {
   const openModal = useGame((s) => s.openModal)
-  const date = useClock(5)
-  const locked = spawnLocked(date)
   const openBoard = useMemo(() => () => openModal({ kind: 'board' }), [openModal])
   const openScores = useMemo(() => () => openModal({ kind: 'leaderboard' }), [openModal])
   const boards = useMemo(() => {
@@ -614,7 +616,7 @@ export function Spawn() {
       <Signboard {...boards.leaders} w={W} h={H} id="board-leaders" label="See the full leaderboard" onUse={openScores}>
         <LeaderList />
       </Signboard>
-      <Fence locked={locked} />
+      <Fence />
       <Lamp x={SPAWN.x - 5} z={SPAWN.z - 30} />
       <Lamp x={SPAWN.x + 5} z={SPAWN.z - 30} />
       <Lamp x={SPAWN.x - 7.5} z={SPAWN.z - 44} />
