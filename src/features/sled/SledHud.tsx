@@ -4,10 +4,11 @@
  * assist capsule, the arrival caption over the scene, the glide's skip button on touch (the hint says Esc elsewhere),
  * and a polite live region that announces the captions. Accent colours only (build-sled.md item 16); red stays in the world.
  */
-import { type KeyboardEvent, useSyncExternalStore } from 'react'
+import { useSyncExternalStore } from 'react'
 import { HudSlot, input } from '../../activity'
 import type { ActivityCtx } from '../../activity'
 import type { SledParams } from './entry'
+import { press, spaceUp } from './hudKeys'
 import { hudActions, hudView, subscribeHud } from './state'
 
 function Keys({ k }: { k: string[] }) {
@@ -20,20 +21,7 @@ function Keys({ k }: { k: string[] }) {
   )
 }
 
-/**
- * Enter and Space press the focused sled button itself. App's key handler would otherwise hand them to the ride, which
- * takes Enter as "yes" to an offer, and the button would never fire.
- */
-function press(fn: () => void) {
-  return (e: KeyboardEvent<HTMLButtonElement>) => {
-    if (e.key !== 'Enter' && e.key !== ' ') return
-    e.preventDefault()
-    e.stopPropagation()
-    if (!e.repeat) fn()
-  }
-}
-
-export function SledHud(_: { ctx: ActivityCtx<SledParams> }) {
+export function SledHud({ ctx }: { ctx: ActivityCtx<SledParams> }) {
   const v = useSyncExternalStore(subscribeHud, hudView, hudView)
   const touch = input.touch
   return (
@@ -71,7 +59,7 @@ export function SledHud(_: { ctx: ActivityCtx<SledParams> }) {
             {/* on touch the capsule's × is the way out, and the card must stay clear of the action button */}
             {!touch && (
               <div className="sled-actions">
-                <button type="button" className="btn" onClick={() => hudActions.leave()} onKeyDown={press(() => hudActions.leave())}>
+                <button type="button" className="btn" onClick={() => hudActions.leave()} onKeyUp={spaceUp} onKeyDown={press(ctx, () => hudActions.leave())}>
                   Leave
                 </button>
               </div>
@@ -87,10 +75,10 @@ export function SledHud(_: { ctx: ActivityCtx<SledParams> }) {
             </h2>
             <p>Slower and more forgiving, with a golden trail to follow. The door still opens at the bottom.</p>
             <div className="sled-actions">
-              <button type="button" className="btn primary" onClick={() => hudActions.choose('easier', true)} onKeyDown={press(() => hudActions.choose('easier', true))}>
+              <button type="button" className="btn primary" onClick={() => hudActions.choose('easier', true)} onKeyUp={spaceUp} onKeyDown={press(ctx, () => hudActions.choose('easier', true))}>
                 Try the easier run
               </button>
-              <button type="button" className="btn" onClick={() => hudActions.choose('easier', false)} onKeyDown={press(() => hudActions.choose('easier', false))}>
+              <button type="button" className="btn" onClick={() => hudActions.choose('easier', false)} onKeyUp={spaceUp} onKeyDown={press(ctx, () => hudActions.choose('easier', false))}>
                 Keep it as it is
               </button>
             </div>
@@ -105,10 +93,10 @@ export function SledHud(_: { ctx: ActivityCtx<SledParams> }) {
             </h2>
             <p>The sled steers itself to the bottom. You can still steer whenever you like.</p>
             <div className="sled-actions">
-              <button type="button" className="btn primary" onClick={() => hudActions.choose('guide', true)} onKeyDown={press(() => hudActions.choose('guide', true))}>
+              <button type="button" className="btn primary" onClick={() => hudActions.choose('guide', true)} onKeyUp={spaceUp} onKeyDown={press(ctx, () => hudActions.choose('guide', true))}>
                 Guide me down
               </button>
-              <button type="button" className="btn" onClick={() => hudActions.choose('guide', false)} onKeyDown={press(() => hudActions.choose('guide', false))}>
+              <button type="button" className="btn" onClick={() => hudActions.choose('guide', false)} onKeyUp={spaceUp} onKeyDown={press(ctx, () => hudActions.choose('guide', false))}>
                 Keep trying
               </button>
             </div>
@@ -119,7 +107,7 @@ export function SledHud(_: { ctx: ActivityCtx<SledParams> }) {
         <HudSlot name="card">
           <div className="sled-chipcard lg lg-thick lg-sheen lg-lens lg-capsule">
             <span>{v.assist === 2 ? 'The guide steers for you' : 'The easier run is on'}</span>
-            <button type="button" className="btn" onClick={() => hudActions.setAssist(0)} onKeyDown={press(() => hudActions.setAssist(0))}>
+            <button type="button" className="btn" onClick={() => hudActions.setAssist(0)} onKeyUp={spaceUp} onKeyDown={press(ctx, () => hudActions.setAssist(0))}>
               Back to the full run
             </button>
           </div>
@@ -128,7 +116,7 @@ export function SledHud(_: { ctx: ActivityCtx<SledParams> }) {
       {v.card === null && v.assist === 0 && v.unlocked > 0 && v.ready && (
         <HudSlot name="card">
           <div className="sled-chipcard lg lg-thick lg-sheen lg-lens lg-capsule">
-            <button type="button" className="btn" onClick={() => hudActions.setAssist(v.unlocked)} onKeyDown={press(() => hudActions.setAssist(v.unlocked))}>
+            <button type="button" className="btn" onClick={() => hudActions.setAssist(v.unlocked)} onKeyUp={spaceUp} onKeyDown={press(ctx, () => hudActions.setAssist(v.unlocked))}>
               {v.unlocked === 2 ? 'Guide me down' : 'Try the easier run'}
             </button>
           </div>
@@ -136,7 +124,7 @@ export function SledHud(_: { ctx: ActivityCtx<SledParams> }) {
       )}
       {v.skip && touch && (
         <HudSlot name="dock">
-          <button type="button" className="btn sled-skip lg lg-thick lg-sheen lg-lens lg-capsule" onClick={() => hudActions.skip()} onKeyDown={press(() => hudActions.skip())}>
+          <button type="button" className="btn sled-skip lg lg-thick lg-sheen lg-lens lg-capsule" onClick={() => hudActions.skip()} onKeyUp={spaceUp} onKeyDown={press(ctx, () => hudActions.skip())}>
             Skip
           </button>
         </HudSlot>

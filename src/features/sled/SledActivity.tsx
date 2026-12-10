@@ -36,7 +36,7 @@ import { glideLine } from './glide'
 import { burst, drawn, trail } from './live'
 import { DECK_TOP, SEAT_BACK } from './sledProp'
 import { changeDay, doorOpenSince, EMPTY_DAY, fmtTime, hudActions, hudView, loadDay, setHudView, today, type Assist, type Cause, type SledDay } from './state'
-import { arrivalToast, door } from './door'
+import { arrivalToast, door, openOnPorch } from './door'
 import type { SledParams } from './entry'
 import { SledHud } from './SledHud'
 import { SledScene } from './SledScene'
@@ -432,14 +432,23 @@ function finish(ctx: ActivityCtx<SledParams>) {
 function toastArrival() {
   if (toasted || !finished) return
   toasted = true
-  // the door as it is now: shut again if noon passed on the way down (the new day's record has no arrival)
-  const t = arrivalToast(door.force ?? doorOpenSince(arrivedOn), arrivalBody, arrivalDown)
+  // the door as the porch finds it: open by the day's record (this run's arrival while its day lasts), or held open
+  // through the ride, which the latch keeps open within 4 m even after noon; shut if noon passed on the way down and it
+  // was shut. Past noon the run's "best today" is the day before's, so the toast gives the time alone.
+  const open = openOnPorch(door.force ?? doorOpenSince(arrivedOn))
+  const t = arrivalToast(open, today() === arrivedOn ? arrivalBody : arrivalDown, arrivalDown)
   toast(t.title, t.body, t.tone)
+}
+
+/** The run's own paused sheet goes up or down, and the HUD hears (its buttons leave Enter to the sheet's Resume). */
+function setSheet(on: boolean) {
+  sheet = on
+  setHudView({ sheet: on })
 }
 
 /** The run's paused sheet (Esc, or the window losing focus mid-run): the sled stops where it is until Enter. */
 function raiseSheet(body: string) {
-  sheet = true
+  setSheet(true)
   ctxRef?.setHud({ paused: { title: 'Paused', body } })
 }
 
@@ -491,7 +500,7 @@ const mod: ActivityModule<SledParams> = {
     toasted = false
     veilUntil = 0
     hudPending = false
-    sheet = false
+    setSheet(false)
     beat = 0
     tries = 1
     pendingCard = null
@@ -557,7 +566,7 @@ const mod: ActivityModule<SledParams> = {
     keys.push = up || i.primary || i.tap !== null
     if (sheet) {
       if (i.confirmPressed) {
-        sheet = false
+        setSheet(false)
         ctx.setHud({ paused: null })
         resumeBeat(ctx)
       }
@@ -770,7 +779,7 @@ const mod: ActivityModule<SledParams> = {
     const ctx = ctxRef
     if (!ctx) return
     if (sheet) {
-      sheet = false
+      setSheet(false)
       ctx.setHud({ paused: null })
     }
     resumeBeat(ctx)
@@ -805,7 +814,7 @@ const mod: ActivityModule<SledParams> = {
     hudActions.leave = () => {}
     token++
     ctxRef = null
-    sheet = false
+    setSheet(false)
   },
 
   exitPose() {

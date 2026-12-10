@@ -167,8 +167,10 @@ export interface HudView {
   unlocked: Assist
   /** sitting at the top, ready to push off */
   ready: boolean
+  /** the run's own paused sheet is up: Enter is its Resume, so the HUD's buttons leave the key alone */
+  sheet: boolean
 }
-let view: HudView = { card: null, caption: null, say: null, skip: false, assist: 0, unlocked: 0, ready: false }
+let view: HudView = { card: null, caption: null, say: null, skip: false, assist: 0, unlocked: 0, ready: false, sheet: false }
 const subs = new Set<() => void>()
 export const hudView = (): HudView => view
 export function setHudView(p: Partial<HudView>): void {
