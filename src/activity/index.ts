@@ -49,7 +49,7 @@ export { registerActivity, activityDef, prefetchActivity } from './registry'
 export { useActivity, startActivity, endActivity, activeId, type ActivityState } from './store'
 
 /** The shared input object, rebuilt at the top of every tick, and the script override for bots and tests. */
-export { input, scriptInput } from './input'
+export { input, scriptInput, touchLayerOn } from './input'
 
 /** Canvas gestures (taps, drags, long presses, pinch, wheel) and screen rays, for gingerbread and lookout aim. */
 export { canvasGestures } from './gestures'
