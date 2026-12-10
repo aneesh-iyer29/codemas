@@ -51,8 +51,8 @@ export type Density = number | ((x: number, z: number, r: number, off: number) =
  *  - pines: 0..1, how much of the shared default pine forest grows here (0 = none, 1 = full).
  *  - rocks: 0..1, how many of the shared grey snowy boulders appear here.
  *  - pineTint: optional colour multiplied onto those shared pines (e.g. frosted blue, dusted pink).
- *  - pineVeto(x, z, r): optional; true drops a shared pine that was already drawn at (x, z). Forest asks after the
- *    random draws, so every other pine keeps its place, size and turn.
+ *  - pineVeto(x, z, r): optional; true drops a shared pine or boulder that was already drawn at (x, z). Forest asks
+ *    after the random draws, so every other pine and boulder keeps its place, size and turn.
  */
 export type Biome = {
   pines: Density

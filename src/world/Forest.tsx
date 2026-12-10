@@ -433,7 +433,8 @@ function pineInstances(trees: Placed[], bound: THREE.Sphere) {
 }
 
 /** Snow-capped boulders scattered over the open ground, a few big ones and many small. */
-function placeRocks(): Placed[] {
+/** @internal The shared boulders, exported for tests. */
+export function placeRocks(): Placed[] {
   const rand = rng(808)
   const out: Placed[] = []
   for (let i = 0; i < 9000 && out.length < 700; i++) {
@@ -449,8 +450,8 @@ function placeRocks(): Placed[] {
     const big = rand() < 0.12
     out.push({ x, z, s: big ? 1.8 + rand() * 1.6 : 0.35 + rand() * 0.8, rot: rand() * Math.PI * 2, i: out.length })
   }
-  // the rail corridor, after every draw (as for the pines)
-  return out.filter((r) => !railBlocked(r.x, r.z, 1.5 + Math.max(0, r.s - 1)))
+  // the rail corridor and the biome's veto, after every draw (as for the pines)
+  return out.filter((r) => !railBlocked(r.x, r.z, 1.5 + Math.max(0, r.s - 1)) && !BIOMES[sectorOf(r.x, r.z)].pineVeto?.(r.x, r.z, Math.hypot(r.x, r.z)))
 }
 
 function rockGeometry(detail: number) {
