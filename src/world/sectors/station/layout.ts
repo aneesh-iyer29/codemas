@@ -17,12 +17,12 @@ import { railBlocked, trackCoords } from '../../rail/route'
 import { groundHeight, rng } from '../../shape'
 import { sectorOffset } from '../frame'
 import { slopeAt, type Item, type Prop, type Shape } from '../scatter'
-import { BRANCH_TRACK, clearingAt, FIELD_FENCES, FIELD_HEDGE, gullyU, KEEP_CLEAR, MAIN_TRACK, mainY, PORTAL_FACE_U, railDistance, SLEDGE_HILL, STALLS, TRACKS, TURNTABLE, uOf, vOf, VIADUCT, wX, wZ, yardMask, type Track } from '../biomes/station'
+import { ALLOTMENTS_SHIFT, BRANCH_TRACK, clearingAt, COTTAGE_1, FIELD_FENCES, FIELD_HEDGE, gullyU, KEEP_CLEAR, KEEP_CLEAR_MOVED, MAIN_CUT, MAIN_TRACK, mainY, PORTAL_FACE_U, railDistance, SLEDGE_HILL, STALLS, TRACKS, TURNTABLE, uOf, vOf, VIADUCT, wX, wZ, YARD_END_U, yardMask, type Track } from '../biomes/station'
 import * as P from './props'
 import { CABIN_STOVE, COTTAGE_CHIMNEYS, HUT_CHIMNEY, POLE_WIRES } from './props'
 import { DOG } from './critters'
 import { POSTBOX, NOTICE, PUMP, WREATH, XMAS_TREE, XMAS_STAR_Y } from './more'
-import { sleeperItems, SLEEPER_H, trackAt, trackLen, visiblePts, type Pt } from './track'
+import { sleeperItems, SLEEPER_H, trackAt, trackLen, visibleRuns, type Pt } from './track'
 import {
   buildPortal,
   buildViaduct,
@@ -62,6 +62,19 @@ export const FAMS = [
 export type Fam = (typeof FAMS)[number]
 
 export type Pose = { x: number; y: number; z: number; ry: number }
+
+/** The map from where a piece stands now (pose `now`) back to where it stood (pose `was`), for buildLayout's `moved`. */
+function rigidMove(now: Pose, was: Pose) {
+  const pt = (x: number, z: number): [number, number] => {
+    const [lx, lz] = toWorld(0, 0, -now.ry, x - now.x, z - now.z)
+    return toWorld(was.x, was.z, was.ry, lx, lz)
+  }
+  const pose = (q: Pose): Pose => {
+    const [x, z] = pt(q.x, q.z)
+    return { x, z, y: q.y, ry: q.ry - now.ry + was.ry }
+  }
+  return { pt, pose }
+}
 export type Smoke = { x: number; y: number; z: number; n: number; rise: number; size: number; color: string; speed: number }
 export type District = { name: string; geo: THREE.BufferGeometry; shadow: boolean }
 export type Runner = { x: number; z: number; r: number; w: number; ph: number }
@@ -146,12 +159,26 @@ export function buildLayout(): Layout {
     s.add(fam)
   }
   type Opt = { y?: number; ry?: number; rx?: number; rz?: number; s?: number; sx?: number; sy?: number; sz?: number; color?: string; sink?: number }
+  /**
+   * Set while a piece the ring railway moved is built (train.md §4.6: the first cottage, the allotments): it maps
+   * where the piece's parts stand now back to where they stood. The tally, the keep-outs and the district census
+   * take the old places, so every free-ground test and the fill below draw exactly as they did before the move.
+   */
+  let moved: { pt: (x: number, z: number) => [number, number]; pose: (q: Pose) => Pose } | null = null
+  /** the items a moved piece added (the clean-up at the end leaves them be) */
+  const movedItems = new Set<Item>()
   const add = (fam: Fam, x: number, z: number, o: Opt = {}) => {
     const { sink = 0.05, y, ...rest } = o
-    items[fam].push({ x, z, y: y ?? groundHeight(x, z) - sink, ...rest })
-    tally(x, z, fam)
+    const it: Item = { x, z, y: y ?? groundHeight(x, z) - sink, ...rest }
+    items[fam].push(it)
+    if (moved) movedItems.add(it)
+    const [tx, tz] = moved ? moved.pt(x, z) : [x, z]
+    tally(tx, tz, fam)
   }
-  const reserve = (x: number, z: number, r: number) => reserved.push({ x, z, r })
+  const reserve = (x: number, z: number, r: number) => {
+    const [tx, tz] = moved ? moved.pt(x, z) : [x, z]
+    reserved.push({ x: tx, z: tz, r })
+  }
   // the station's outer pieces (pines, the inn, the tree lot, the platelayers' hut...): POI-local x is v, z is 330 - u
   for (const k of POI_KEEP) reserve(wX(330 - k.z, k.x), wZ(330 - k.z, k.x), k.r)
   const box = (x: number, z: number, y0: number, hx: number, hy: number, hz: number, ry = 0) => colliders.push({ kind: 'box', x, y: y0 + hy, z, hx, hy, hz, ry })
@@ -241,15 +268,37 @@ export function buildLayout(): Layout {
   const sites: Layout['sites'] = []
   /** how far a prop reaches from its origin on the ground (0 for anything under a metre tall), per geometry */
   const reachOf = new WeakMap<THREE.BufferGeometry, number>()
-  /** bake a built prop at a pose into a district (its glowing parts go to the shared glow mesh) */
-  const one = (district: string, prop: Prop, q: Pose, o: BakeOpt = {}) => {
+  /** each district's extent as the census knows it: where its pieces stood before the ring railway moved some and
+   * took some up (a piece added for the railway counts nowhere), so its one tally lands where it always did */
+  const censusBox = new Map<string, THREE.Box3>()
+  const census = (district: string, g: THREE.BufferGeometry) => {
+    g.computeBoundingBox()
+    let b = censusBox.get(district)
+    if (!b) censusBox.set(district, (b = new THREE.Box3()))
+    b.union(g.boundingBox!)
+  }
+  /** the census entry of a prop at a pose, without building it */
+  const ghost = (district: string, prop: Prop, q: Pose, o: BakeOpt = {}) => {
+    if (!prop.solid) return
+    const s = o.s ?? 1
+    _m.compose(_p.set(q.x, q.y, q.z), _q.setFromEuler(_e.set(o.rx ?? 0, q.ry, o.rz ?? 0, 'YXZ')), _s.set(s, s, s))
+    const g = bakeGeo(prop.solid, null)
+    census(district, g)
+    g.dispose()
+  }
+  /** bake a built prop at a pose into a district (its glowing parts go to the shared glow mesh); `counted` is false
+   * for a piece the ring railway added */
+  const one = (district: string, prop: Prop, q: Pose, o: BakeOpt = {}, counted = true) => {
+    if (counted && moved) ghost(district, prop, moved.pose(q), o)
     const s = o.s ?? 1
     _m.compose(_p.set(q.x, q.y, q.z), _q.setFromEuler(_e.set(o.rx ?? 0, q.ry, o.rz ?? 0, 'YXZ')), _s.set(s, s, s))
     const tint = o.color ? _c.set(o.color) : null
     let b = buckets.get(district)
     if (!b) buckets.set(district, (b = []))
     if (prop.solid) {
-      b.push(bakeGeo(prop.solid, tint))
+      const g = bakeGeo(prop.solid, tint)
+      b.push(g)
+      if (counted && !moved) census(district, g)
       let r = reachOf.get(prop.solid)
       if (r === undefined) {
         prop.solid.computeBoundingBox()
@@ -428,6 +477,23 @@ export function buildLayout(): Layout {
   bufferAt(sidingB, false)
   bufferAt(BRANCH_TRACK, false, 'pithead')
   for (const st of stallTracks) bufferAt(st, false)
+  // buffer stops at each end of the stretches the ring railway took up (biomes/station.ts MAIN_CUT): the yard road's at
+  // u 226, short of Central's portico, and the heritage platform's two at the inner end of the station straight, track
+  // 1's against the standing Express (both without the ballast heap, so they end short of Central's stair tower). They
+  // are new, so the census leaves them out
+  for (const tr of TRACKS) {
+    const pts = tr.pts
+    for (let i = 1; i < pts.length; i++) {
+      if (pts[i].cut === pts[i - 1].cut || pts[i].tunnel || pts[i - 1].tunnel) continue
+      const end = pts[i].cut ? pts[i - 1] : pts[i], dir = pts[i].cut ? -1 : 1
+      const yard = end.u < YARD_END_U + 10
+      const s = !yard && tr === MAIN_TRACK ? MAIN_CUT.stop : end.s + dir * 0.7
+      const a = trackAt(tr, s), b = trackAt(tr, s + dir * 2.3)
+      const ry = Math.atan2(b.x - a.x, b.z - a.z)
+      one(yard ? 'yard-works' : 'heritage', yard ? P.BUFFER_STOP : P.BUFFER_STOP_PLAIN, { x: a.x, y: a.y, z: a.z, ry }, {}, false)
+      box(a.x, a.z, a.y, 1.4, 0.8, 0.45, ry)
+    }
+  }
 
   // ------------------------------------------------------------------------------------------------------
   // the freight yard: coal stage, water tower, sand tower, turntable and roundhouse, signal box
@@ -511,7 +577,9 @@ export function buildLayout(): Layout {
   }
   for (const [u, v, du, dv, d] of [[223.5, -35.2, 0, 1, 'yard-works'], [208.5, -20.6, 0, -1, 'yard-works'], [287.5, -17.6, -0.64, 0.77, 'yard-works'], [476, 66.8, 0, 1, 'junction']] as const) {
     const q = poseUV(u, v, yawUV(du, dv), 0.03)
-    one(d, P.LEVER_FRAME, q)
+    // (the turntable spur's lever, at u 287.5, went with the spur: train.md §4.6; the census still counts it)
+    if (u === 287.5) ghost(d, P.LEVER_FRAME, q)
+    else one(d, P.LEVER_FRAME, q)
     reserve(q.x, q.z, 1.3)
   }
   const stack = (fam: Fam, u: number, v: number, du: number, dv: number, hx: number, hz: number, hy: number) => {
@@ -561,14 +629,23 @@ export function buildLayout(): Layout {
         continue
       }
       const q = poseUV(u, -5.2, yawUV(0, 1), 0.06)
-      placeAt('fence', q, { ry: q.ry + (rand() - 0.5) * 0.06 })
-      panel(q.x, q.z, q.ry)
+      const ry = q.ry + (rand() - 0.5) * 0.06
       reserve(q.x, q.z, 1.2)
+      // past u 222 the fence stood in Central's forecourt and under its portico (train.md §4.6): not built, but
+      // still counted and kept clear, so the fill lands where it always has
+      if (u > 222) {
+        tally(q.x, q.z, 'fence')
+        breakRun()
+        continue
+      }
+      placeAt('fence', q, { ry })
+      panel(q.x, q.z, q.ry)
     }
     breakRun()
     for (const u of [163, 251]) {
       const q = poseUV(u, -6.3, yawUV(0, 1), 0.05)
-      placeSolid('warn', q)
+      if (u < 222) placeSolid('warn', q)
+      else tally(q.x, q.z, 'warn')
       reserve(q.x, q.z, 0.8)
     }
   }
@@ -608,7 +685,14 @@ export function buildLayout(): Layout {
   // ------------------------------------------------------------------------------------------------------
   // signals, mile posts and telegraph poles along the lines
 
-  signalAt(MAIN_TRACK, 70, -1, true, 'yard-works')
+  {
+    // the yard's starter at s 70 stood on the stretch the ring railway took up: not built, but its keep-out and its
+    // census entry stay, so the rest lands where it always has
+    const t = trackAt(MAIN_TRACK, 70)
+    const x = t.x + t.dz * 2.9, z = t.z - t.dx * 2.9
+    ghost('yard-works', P.SIGNAL_GREEN, poseXZ(x, z, Math.atan2(t.dx, t.dz), 0.1))
+    reserve(x, z, 1.3)
+  }
   signalAt(MAIN_TRACK, 224, 1, false, 'crossing')
   signalAt(MAIN_TRACK, 266, 1, true, 'crossing')
   signalAt(MAIN_TRACK, 330, -1, true, 'junction')
@@ -855,10 +939,18 @@ export function buildLayout(): Layout {
     reserve(sx, sz, 1.4)
   }
 
-  // three railway cottages along the lane, picket fences, wreaths on the doors
+  // three railway cottages along the lane, picket fences, wreaths on the doors. The first stood in Central's footprint,
+  // 7 m from the ring line: it stands beside the allotments now, its garden toward Central (train.md §4.6)
   for (const [s, seed] of [[31, 1], [55, 2], [78, 3]] as const) {
     const l = laneSide(s, 12.5)
     const q: Pose = { x: l.x, z: l.z, y: 0, ry: Math.atan2(-l.nx, -l.nz) }
+    if (seed === 1) {
+      const was = { ...q }
+      q.x = wX(COTTAGE_1[0], COTTAGE_1[1])
+      q.z = wZ(COTTAGE_1[0], COTTAGE_1[1])
+      q.ry = yawUV(0, -1)
+      moved = rigidMove(q, was)
+    }
     q.y = groundHeight(q.x, q.z) - 0.1
     one('village', P.COTTAGE, q)
     {
@@ -889,6 +981,7 @@ export function buildLayout(): Layout {
       const [kx, , kz] = at(q, 4.2, 0, 5.25)
       add('sledge', kx, kz, { ...tilted(q.ry + Math.PI, -1.05), y: groundHeight(kx, kz) + 0.52 })
     }
+    moved = null
   }
   // the village green between the first two cottages: the Christmas tree, the pump, a bench, a pillar box
   const tree = (() => {
@@ -933,37 +1026,48 @@ export function buildLayout(): Layout {
       reserve(l.x, l.z, 0.6)
     }
   }
-  // allotments behind a post-and-rail fence: beds, cold frames, bean poles, a scarecrow and a shed
+  // allotments behind a post-and-rail fence: beds, cold frames, bean poles, a scarecrow and a shed. They stood in
+  // Central's footprint: the whole plot is shifted ALLOTMENTS_SHIFT (u, v) toward the fields (train.md §4.6), and
+  // everything below is still written where it stood
   {
     const u0 = 235, u1 = 253, v0 = 20.5, v1 = 33.5
+    const [du, dv] = ALLOTMENTS_SHIFT
+    const sx = wX(du, dv), sz = wZ(du, dv)
+    moved = { pt: (x, z) => [x - sx, z - sz], pose: (q) => ({ ...q, x: q.x - sx, z: q.z - sz }) }
+    const at0 = (u: number, v: number, ry: number, sink: number) => poseUV(u + du, v + dv, ry, sink)
     for (const v of [v0, v1]) {
       for (let u = u0 + 1.55; u < u1; u += 3.1) {
         if (v === v0 && Math.abs(u - (u0 + u1) / 2) < 2) {
           breakRun()
           continue
         }
-        const q = poseUV(u, v, yawUV(0, 1), 0.06)
+        const q = at0(u, v, yawUV(0, 1), 0.06)
         placeAt('fence', q)
         panel(q.x, q.z, q.ry)
+        // (the side along Central's footprint, 2 m off it, is boxed panel by panel, so no box reaches into it)
+        if (v === v0) breakRun()
       }
       breakRun()
     }
     for (const u of [u0, u1]) {
       for (let v = v0 + 1.6; v < v1; v += 3.1) {
-        const q = poseUV(u, v, yawUV(1, 0), 0.06)
+        // (the side toward the ring line is boxed in two halves, so neither box reaches toward it)
+        if (u === u1 && v > (v0 + v1) / 2 && v < (v0 + v1) / 2 + 3.1) breakRun()
+        const q = at0(u, v, yawUV(1, 0), 0.06)
         placeAt('fence', q)
         panel(q.x, q.z, q.ry)
       }
       breakRun()
     }
-    for (const u of [239.5, 248.5]) for (const v of [23.6, 27, 30.4]) one('village', P.BED, poseUV(u, v, yawUV(0, 1), 0.02))
-    for (const u of [237.4, 239.6, 241.8]) one('village', P.COLD_FRAME, poseUV(u, 32.3, yawUV(0, -1), 0.02))
-    for (const u of [245.5, 247, 248.5, 250, 251.5]) one('village', P.BEAN_POLES, poseUV(u, 32.4, u, 0.05))
-    one('village', P.SCARECROW, poseUV(244, 27, yawUV(-1, -0.3), 0.05))
-    const sh = poseUV(251, 22.6, yawUV(-1, 0), 0.04)
+    for (const u of [239.5, 248.5]) for (const v of [23.6, 27, 30.4]) one('village', P.BED, at0(u, v, yawUV(0, 1), 0.02))
+    for (const u of [237.4, 239.6, 241.8]) one('village', P.COLD_FRAME, at0(u, 32.3, yawUV(0, -1), 0.02))
+    for (const u of [245.5, 247, 248.5, 250, 251.5]) one('village', P.BEAN_POLES, at0(u, 32.4, u, 0.05))
+    one('village', P.SCARECROW, at0(244, 27, yawUV(-1, -0.3), 0.05))
+    const sh = at0(251, 22.6, yawUV(-1, 0), 0.04)
     one('village', P.SHED, sh)
     box(sh.x, sh.z, sh.y, 1.3, 1.2, 1.1, sh.ry)
-    placeAt('barrel', poseUV(249.2, 21.4, 0, 0.02), { color: '#3e5a48' })
+    placeAt('barrel', at0(249.2, 21.4, 0, 0.02), { color: '#3e5a48' })
+    moved = null
     for (let u = u0 - 1; u <= u1 + 1; u += 4) for (let v = v0 - 1; v <= v1 + 1; v += 4) reserve(wX(u, v), wZ(u, v), 2.9)
   }
   // the coal merchant: stone bays, a cart, sacks
@@ -1030,9 +1134,19 @@ export function buildLayout(): Layout {
           breakRun()
           continue
         }
-        add('hedge', x, z, { ry: ry + (rand() - 0.5) * 0.12, s: 0.9 + rand() * 0.25, sink: 0.1 })
-        panel(x, z, ry)
+        const o = { ry: ry + (rand() - 0.5) * 0.12, s: 0.9 + rand() * 0.25, sink: 0.1 }
         reserve(x, z, 1.6)
+        // the gap where the ring line crosses the row (θ 163.4: train.md §4.6): no bush within 8.6 m of its
+        // centreline, so even the longest stays 6 m off, but each one is still counted and kept clear, so the rest
+        // of the row and the field fences draw as before
+        trackCoords(x, z, tc)
+        if (Math.abs(tc.d) < 8.6) {
+          tally(x, z, 'hedge')
+          breakRun()
+          continue
+        }
+        add('hedge', x, z, o)
+        panel(x, z, ry)
       }
       breakRun()
     }
@@ -1683,7 +1797,7 @@ export function buildLayout(): Layout {
 
   const sleepers: Item[] = []
   const bridgeSleepers: Item[] = []
-  for (const it of sleeperItems(TRACKS.map((t) => ({ pts: visiblePts(t), gauge: t.gauge })))) (it.y - groundHeight(it.x, it.z) > 0.5 ? bridgeSleepers : sleepers).push(it)
+  for (const it of sleeperItems(TRACKS.flatMap((t) => visibleRuns(t).map((pts) => ({ pts, gauge: t.gauge }))))) (it.y - groundHeight(it.x, it.z) > 0.5 ? bridgeSleepers : sleepers).push(it)
   for (const it of sleeperItems(narrow.map((pts) => ({ pts, gauge: 0.6 })), 0.9, 9, -0.02)) sleepers.push({ ...it, sy: 0.1 / SLEEPER_H, sz: 0.16 / 0.24 })
   for (const it of sleeperItems(stubs.map((pts) => ({ pts, gauge: 1.435 })), 0.8, 13)) sleepers.push(it)
 
@@ -1696,10 +1810,10 @@ export function buildLayout(): Layout {
     if (!geo) continue
     geo.computeBoundingBox()
     geo.computeBoundingSphere()
-    const bb = geo.boundingBox!
-    tally((bb.min.x + bb.max.x) / 2, (bb.min.z + bb.max.z) / 2, name)
     districts.push({ name, geo, shadow: name !== 'backdrop' })
   }
+  // (the census counts each district once, at the centre of where its pieces stood before the ring railway: above)
+  for (const [name, bb] of censusBox) tally((bb.min.x + bb.max.x) / 2, (bb.min.z + bb.max.z) / 2, name)
   const glow = glowParts.length ? mergeGeometries(glowParts, false) : null
   glow?.computeBoundingSphere()
 
@@ -1879,6 +1993,26 @@ export function buildLayout(): Layout {
     fenceBox(piece, lo, hi)
   }
 
+  // the moved cottage and allotments stand where the fill and the scatter, keeping to the old keep-outs, may have put
+  // a bush or a stone: those come out, with any collider at the same spot, so nothing grows through a garden fence
+  {
+    const [du, dv] = ALLOTMENTS_SHIFT
+    const under = (x: number, z: number) => {
+      const u = uOf(x, z), v = vOf(x, z)
+      if (u > 234.5 + du && u < 253.5 + du && v > 20 + dv && v < 34 + dv) return true
+      return Math.abs(u - COTTAGE_1[0]) < 6.4 && v > COTTAGE_1[1] - 6.4 && v < COTTAGE_1[1] + 3.6
+    }
+    const gone = new Set<string>()
+    for (const fam of FAMS) {
+      items[fam] = items[fam].filter((it) => {
+        if (movedItems.has(it) || !under(it.x, it.z)) return true
+        gone.add(`${it.x},${it.z}`)
+        return false
+      })
+    }
+    if (gone.size) for (let i = colliders.length - 1; i >= 0; i--) if (gone.has(`${colliders[i].x},${colliders[i].z}`)) colliders.splice(i, 1)
+  }
+
   // every building and bigger set piece should stand in one of the biome's pine-free KEEP_CLEAR circles (they
   // are listed there by hand, as pure data), unless the yard or the station's own clear ring (64 m, the shared
   // forest's) covers it: say so in development if one has been moved out
@@ -1886,7 +2020,8 @@ export function buildLayout(): Layout {
     for (const st of sites) {
       const u = uOf(st.x, st.z), v = vOf(st.x, st.z)
       if (yardMask(u, v) >= 0.5 || Math.hypot(u - 330, v) + st.r < 62) continue
-      if (!KEEP_CLEAR.some(([ku, kv, kr]) => Math.hypot(u - ku, v - kv) + st.r <= kr + 0.5))
+      // (KEEP_CLEAR_MOVED: the pieces the ring railway moved, kept clear by the biome's pineVeto)
+      if (![...KEEP_CLEAR, ...KEEP_CLEAR_MOVED].some(([ku, kv, kr]) => Math.hypot(u - ku, v - kv) + st.r <= kr + 0.5))
         console.warn(`station: a set piece at u ${u.toFixed(1)}, v ${v.toFixed(1)} (r ${st.r.toFixed(1)}) is outside KEEP_CLEAR`)
     }
 

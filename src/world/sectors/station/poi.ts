@@ -9,9 +9,13 @@
  * Layout: platform 1 (x -4..38) between track 1 and the station building (clock tower at its west end, a
  * glass-and-iron canopy over the platform); platform 2 beyond the loop with a waiting shelter; a lattice
  * footbridge over both tracks; the "North Pole Express" (engine, tender, three coaches) standing at
- * platform 1 in steam; a signal gantry and a water crane at the east end; the level crossing where the spoke
- * path crosses the line (x ≈ -23) with the crossing keeper's cottage; the forecourt with a big Christmas
+ * platform 1 in steam; a signal gantry and a water crane at the east end; the forecourt with a big Christmas
  * tree, a horse and sleigh, a telephone box and a chestnut stall; a parcels shed.
+ *
+ * Since the ring railway (train.md §4.6) this is the heritage platform beside Codemas Central: the tracks end at
+ * buffer stops at x ≈ -10 (biomes/station.ts HERITAGE_X), and the level crossing, the keeper's cottage and the
+ * pieces that stood on the ring line's corridor are gone. The Express's cars are built by the exported car
+ * builders below (expressEngine, expressTender, expressCoach), which the ring trains reuse.
  */
 import * as THREE from 'three'
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js'
@@ -19,7 +23,7 @@ import { rng } from '../../shape'
 import { buildProp, type Part, type Prop } from '../scatter'
 import { STATION, STATION_N } from '../biomes/station'
 import { alongX, alongZ, B, Co, Cy, Dome, g, gable, gableEnds, Ic, p, Rock, Sp, type V3 } from './parts'
-import { BENCH, BIRCH, BIRCH_CLUMP, CRATE, CROSSBUCK, HOLLY, LEVER_FRAME, MILK_CHURN, PICKET, RAIL_STACK, SAWHORSE, SLEEPER_STACK, SUITCASE, WATER_CRANE } from './props'
+import { BENCH, BIRCH, BIRCH_CLUMP, CRATE, HOLLY, MILK_CHURN, PICKET, SUITCASE, WATER_CRANE } from './props'
 import { HEDGE, POSTBOX, REEDS, SLEDGE, SNOWMAN, WREATH } from './more'
 import { CROW, PIGEON } from './critters'
 import { RAIL_TOP } from './track'
@@ -66,6 +70,8 @@ const PINE_SPOTS: [number, number, number][] = [
   [45, -21, 1.0],
   [33, -54, 1.05],
 ]
+/** PINE_SPOTS that stood on the ring railway's corridor (train.md §4.6): not planted; their keep-out circles stay */
+const PINES_CUT: [number, number][] = [[-56, -8]]
 const SIGNAL_AT: [number, number] = [-44.5, -8.6]
 const POND_AT: [number, number] = [-11, 19.5]
 const LOT_AT = pathAt(18.5, 8.6)
@@ -336,6 +342,204 @@ const ROBIN: Part[] = [
 ]
 
 // ---------------------------------------------------------------------------------------------------------
+// The North Pole Express's cars, car-local (the heritage platform places its standing Express with these; the
+// ring trains build theirs from them too: rail/rollingStock.ts)
+
+/**
+ * One car, car-local: x forward in metres from the car's centre, y up from the track bed (the wheels stand on
+ * rails RAIL_TOP up), z across (three.js is right-handed, so +z is the right-hand side looking forward: the
+ * track-2 side for the Express at platform 1).
+ */
+export type ExpressCar = {
+  /** length over the body (m), buffers excluded */
+  length: number
+  /** parts in the train's body colour (boiler, valances, splashers, cab sides, tender tank, coach panels): given
+   * '#ffffff' they come out white, for a train to tint per instance */
+  livery: Part[]
+  /** parts that keep their own colours, glowing ones included (not the wheels or rods) */
+  fixed: Part[]
+  /** wheelsets: x along the car, radius, and parts centred on the axle (which stands RAIL_TOP + r up); they turn
+   * about z */
+  wheels: { x: number; r: number; parts: Part[] }[]
+  /** the engine's coupling and connecting rods at rest (they follow the drivers' cranks) */
+  rods: Part[]
+  /** built props to place on the car (the smokebox wreath, the tail wreath) */
+  props: { prop: Prop; pos: V3; ry: number; s: number }[]
+  /** solid shapes for a standing car */
+  colliders: PoiCollider[]
+  /** smoke and steam sources for a car in steam */
+  steam: SteamSrc[]
+}
+/** A coach also hands out the pieces a new body can reuse (both are in `fixed` too). */
+export type ExpressCoach = ExpressCar & {
+  /** underframe, battery boxes, bogie frames and axle boxes, footboards, gangway ends and buffers */
+  chassis: Part[]
+  /** the clerestory roof and its vents */
+  roof: Part[]
+}
+
+/** The Express nose to tail: each car's centre behind the engine's front buffer beam (m); 46.8 m to the rear. */
+export const EXPRESS_CARS = { engine: 4.5, tender: 12.3, coaches: [20.6, 31.2, 41.8], length: 46.8 } as const
+/** The engine's cab, car-local: its floor between x0 and x1 at height `floor`, the roof's underside at `roof`. */
+export const EXPRESS_CAB = { x0: -4.8, x1: -2.6, floor: 1.45, roof: 3.97 } as const
+
+const axle = (r: number) => RAIL_TOP + r
+
+/** A wheelset centred on its axle: two wheels (a dark tyre round a coloured centre, or plain), hubs, the axle. */
+export function expressWheelset(r: number, color: string, tyre = true, hub = true): Part[] {
+  const T: Part[] = []
+  for (const s of [-1, 1]) {
+    if (tyre) T.push(p(Cy(r, r, 0.12, 16), '#1e1d22', [0, 0, s * 0.72], alongZ), p(Cy(r * 0.86, r * 0.86, 0.14, 16), color, [0, 0, s * 0.72], alongZ))
+    else T.push(p(Cy(r, r, 0.12, 12), color, [0, 0, s * 0.72], alongZ))
+    if (hub) T.push(p(Cy(0.11, 0.11, 0.18, 8), '#1e1d22', [0, 0, s * 0.8], alongZ))
+  }
+  T.push(p(Cy(0.06, 0.06, 1.44, 6), '#3a3a40', [0, 0, 0], alongZ))
+  return T
+}
+
+/** The engine: a 4-4-0 with brass bands, 9.6 m from its front buffers (x 4.8) to the back of the cab (x -4.8). */
+export function expressEngine(body: string = C.crimson): ExpressCar {
+  const X = EXPRESS_CARS.engine
+  const T: Part[] = [], L: Part[] = [], rods: Part[] = [], wheels: ExpressCar['wheels'] = [], colliders: PoiCollider[] = [], steam: SteamSrc[] = []
+  const box = (x: number, y: number, z: number, hx: number, hy: number, hz: number) => colliders.push({ box: [hx, hy, hz], pos: [x, y, z] })
+  const cyl = (x: number, y: number, z: number, r: number, hh: number) => colliders.push({ cyl: [hh, r], pos: [x, y, z] })
+  const wheel = (x: number, r: number, color: string, tyre = true) => wheels.push({ x, r, parts: expressWheelset(r, color, tyre) })
+  // pilot, buffer beam, buffers, coupling, marker lamps
+  T.push(p(B(0.9, 0.55, 2.3), '#c8302a', [X + 0.15, 0.62, 0], [0, 0, -0.55]))
+  T.push(p(B(0.24, 0.5, 2.7), '#c8302a', [X - 0.15, 1.15, 0]))
+  for (const s of [-1, 1]) T.push(p(Cy(0.13, 0.13, 0.4, 8), C.black, [X + 0.1, 1.15, s * 0.85], alongX), p(Cy(0.22, 0.22, 0.05, 12), '#8a8f98', [X + 0.31, 1.15, s * 0.85], alongX))
+  for (const s of [-1, 1]) T.push(p(B(0.2, 0.24, 0.2), C.black, [X - 0.1, 1.58, s * 0.95]), g(Cy(0.07, 0.07, 0.03, 8), '#fff2d0', [X + 0.01, 1.58, s * 0.95], 3, alongX))
+  // frame, running board with a valance in the body colour and brass lining
+  T.push(p(B(8.2, 0.5, 1.15), C.black, [X - 4.3, 1.1, 0]))
+  T.push(p(B(7.6, 0.08, 2.6), C.black, [X - 4.4, 1.62, 0]))
+  for (const s of [-1, 1]) {
+    L.push(p(B(7.6, 0.22, 0.05), body, [X - 4.4, 1.5, s * 1.28]))
+    T.push(p(B(7.6, 0.03, 0.02), C.brass, [X - 4.4, 1.42, s * 1.31]))
+  }
+  // smokebox, door, saddle, chimney with a copper cap, headlamp
+  T.push(p(Cy(0.88, 0.88, 1.3, 20), C.smokebox, [X - 1.1, 2.45, 0], alongX), p(Cy(0.78, 0.78, 0.08, 20), '#302f36', [X - 0.42, 2.45, 0], alongX))
+  T.push(p(Cy(0.05, 0.05, 0.3, 6), C.brass, [X - 0.34, 2.45, 0], alongX), p(B(0.04, 0.05, 1.2), '#4a4a52', [X - 0.37, 2.75, 0]), p(B(0.04, 0.05, 1.2), '#4a4a52', [X - 0.37, 2.15, 0]))
+  T.push(p(B(1.2, 0.6, 1.4), C.black, [X - 1.1, 1.75, 0]))
+  T.push(p(Cy(0.26, 0.31, 1.0, 12), C.black, [X - 1.1, 3.75, 0]), p(Cy(0.4, 0.26, 0.3, 12), C.black, [X - 1.1, 4.38, 0]), p(Cy(0.41, 0.41, 0.06, 12), C.copper, [X - 1.1, 4.53, 0]))
+  T.push(p(B(0.42, 0.42, 0.42), C.black, [X - 0.62, 3.45, 0]), p(Co(0.3, 0.2, 4), C.black, [X - 0.62, 3.76, 0], [0, Math.PI / 4, 0]))
+  T.push(g(Cy(0.15, 0.15, 0.04, 12), '#fff2c0', [X - 0.4, 3.45, 0], 3.4, alongX))
+  // boiler with brass bands, dome, sandbox, bell, safety valves, whistle, handrails
+  const bx0 = X - 7.1, bx1 = X - 1.75
+  L.push(p(Cy(0.82, 0.82, bx1 - bx0, 20), body, [(bx0 + bx1) / 2, 2.45, 0], alongX))
+  for (const x of [X - 6.0, X - 4.5, X - 3.0]) T.push(p(Cy(0.835, 0.835, 0.07, 20), C.brass, [x, 2.45, 0], alongX))
+  T.push(p(Cy(0.32, 0.36, 0.45, 14), C.brass, [X - 4.8, 3.42, 0]), p(Dome(0.32, 14, 6), C.brass, [X - 4.8, 3.64, 0], [0, 0, 0], [1, 0.7, 1]))
+  L.push(p(Cy(0.26, 0.3, 0.38, 12), body, [X - 3.2, 3.38, 0]))
+  T.push(p(Dome(0.26, 12, 5), C.brass, [X - 3.2, 3.57, 0], [0, 0, 0], [1, 0.6, 1]))
+  T.push(p(Cy(0.17, 0.12, 0.24, 10), C.brass, [X - 2.3, 3.42, 0]), p(B(0.04, 0.3, 0.3), C.black, [X - 2.3, 3.4, 0]))
+  for (const s of [-1, 1]) T.push(p(Cy(0.06, 0.06, 0.3, 6), C.brass, [X - 6.6, 3.38, s * 0.12]))
+  T.push(p(Cy(0.05, 0.05, 0.38, 6), C.brass, [X - 6.85, 3.5, 0]), p(Cy(0.08, 0.05, 0.1, 6), C.brass, [X - 6.85, 3.72, 0]))
+  for (const s of [-1, 1]) T.push(p(Cy(0.02, 0.02, 5.0, 4), C.brass, [X - 4.4, 2.95, s * 0.87], alongX))
+  // cylinders, steam chests, rods
+  for (const s of [-1, 1]) {
+    T.push(p(Cy(0.32, 0.32, 1.2, 12), C.black, [X - 1.6, 1.2, s * 1.05], alongX), p(B(1.0, 0.4, 0.3), C.black, [X - 1.6, 1.62, s * 1.05]))
+    for (const x of [X - 2.2, X - 1.0]) T.push(p(Cy(0.335, 0.335, 0.06, 12), C.brass, [x, 1.2, s * 1.05], alongX))
+    rods.push(p(B(1.95, 0.1, 0.06), '#9aa0a8', [X - 5.05, axle(0.75) + 0.05, s * 0.88]), p(B(2.3, 0.09, 0.05), '#9aa0a8', [X - 3.05, axle(0.75) + 0.08, s * 0.94], [0, 0, -0.04]))
+  }
+  // wheels: a leading bogie and two big drivers under splashers in the body colour
+  wheel(X - 1.0, 0.42, '#2b2a2e', false)
+  wheel(X - 2.2, 0.42, '#2b2a2e', false)
+  for (const x of [X - 4.1, X - 6.0]) {
+    wheel(x, 0.75, C.wheel)
+    for (const s of [-1, 1]) {
+      L.push(p(new THREE.CylinderGeometry(0.84, 0.84, 0.16, 16, 1, false, Math.PI / 2, Math.PI), body, [x, axle(0.75), s * 0.72], alongZ))
+      T.push(p(new THREE.CylinderGeometry(0.86, 0.86, 0.04, 16, 1, false, Math.PI / 2, Math.PI), C.brass, [x, axle(0.75), s * 0.81], alongZ))
+    }
+  }
+  // the cab: open doorways on both sides behind short front panels, open to the tender
+  const { x0: k0, x1: k1, floor, roof: roofY } = EXPRESS_CAB
+  const kc = (k0 + k1) / 2
+  T.push(p(B(k1 - k0, 0.12, 2.5), '#6b5040', [kc, floor - 0.06, 0]))
+  L.push(p(B(0.1, roofY - floor, 2.6), body, [k1 - 0.05, (floor + roofY) / 2, 0]))
+  for (const s of [-1, 1]) {
+    T.push(p(Cy(0.17, 0.17, 0.04, 12), '#2a3440', [k1 + 0.01, 3.4, s * 0.6], alongX), p(new THREE.TorusGeometry(0.18, 0.03, 4, 12), C.brass, [k1 + 0.02, 3.4, s * 0.6], [0, Math.PI / 2, 0]))
+    L.push(p(B(0.7, 1.0, 0.08), body, [k1 - 0.35, floor + 0.5, s * 1.27]), p(B(0.45, roofY - floor - 1.0, 0.08), body, [k1 - 0.22, floor + 1.0 + (roofY - floor - 1.0) / 2, s * 1.27]))
+    T.push(p(B(0.72, 0.04, 0.02), C.brass, [k1 - 0.35, floor + 1.0, s * 1.31]))
+    T.push(p(B(0.6, 0.05, 0.28), C.black, [kc - 0.3, 0.98, s * 1.32]), p(B(0.04, 0.5, 0.04), C.black, [kc - 0.55, 1.2, s * 1.42]), p(B(0.04, 0.5, 0.04), C.black, [kc - 0.05, 1.2, s * 1.42]))
+  }
+  T.push(p(B(k1 - k0 + 0.4, 0.12, 2.75), C.black, [kc, roofY + 0.06, 0]), p(B(k1 - k0 + 0.42, 0.06, 2.4), '#3a3a40', [kc, roofY + 0.14, 0]))
+  T.push(p(B(0.05, 1.1, 1.4), '#2b2a2e', [k1 - 0.12, 2.1, 0]), p(Cy(0.09, 0.09, 0.04, 10), C.brass, [k1 - 0.14, 3.0, 0.35], alongX), p(Cy(0.09, 0.09, 0.04, 10), C.brass, [k1 - 0.14, 3.0, -0.35], alongX))
+  T.push(g(B(0.04, 0.36, 0.52), '#ff8a3a', [k1 - 0.16, 1.95, 0], 3.2), g(Cy(0.06, 0.06, 0.02, 8), '#f6ecd2', [k1 - 0.17, 3.0, 0.35], 1.4, alongX), g(Cy(0.06, 0.06, 0.02, 8), '#f6ecd2', [k1 - 0.17, 3.0, -0.35], 1.4, alongX))
+  T.push(p(B(0.06, 0.06, 0.5), C.brass, [k1 - 0.2, 2.75, 0.1], [0.4, 0, 0]))
+  T.push(p(B(0.08, 0.5, 0.08), '#5a4434', [k0 + 0.35, floor + 0.3, -0.85], [0, 0, 0.35]), p(B(0.22, 0.04, 0.26), '#3a3a40', [k0 + 0.5, floor + 0.02, -0.85]))
+  box(X - 3.4, 1.85, 0, 3.75, 1.45, 1.3)
+  cyl(X - 1.1, 4.0, 0, 0.42, 0.6)
+  box(kc, floor - 0.1, 0, (k1 - k0) / 2, 0.1, 1.25)
+  box(k1 - 0.05, (floor + roofY) / 2, 0, 0.05, (roofY - floor) / 2, 1.3)
+  for (const s of [-1, 1]) box(k1 - 0.35, floor + 0.5, s * 1.27, 0.35, 0.5, 0.04)
+  box(kc, roofY + 0.06, 0, (k1 - k0) / 2 + 0.2, 0.06, 1.38)
+  steam.push({ x: X - 1.1, y: 4.65, z: 0, n: 9, rise: 7.5, size: 0.82, speed: 0.2, dx: -0.42, dz: -0.18 })
+  for (const s of [-1, 1]) steam.push({ x: X - 0.9, y: 0.85, z: s * 1.3, n: 4, rise: 0.9, size: 0.21, speed: 0.5, dx: 0.6, dz: s * 1.1 })
+  steam.push({ x: X - 6.6, y: 3.6, z: 0, n: 3, rise: 2.6, size: 0.3, speed: 0.45, dx: -0.2, dz: -0.1 })
+  // a wreath on the smokebox door
+  const props: ExpressCar['props'] = [{ prop: WREATH, pos: [X - 0.33, 2.45, 0], ry: Math.PI / 2, s: 1.5 }]
+  return { length: 9.6, livery: L, fixed: T, wheels, rods, props, colliders, steam }
+}
+
+/** The tender, 5.4 m (x -2.7 … 2.7, rear buffers to -3.0): the tank in the body colour, coal, a tool box, three
+ * axles. */
+export function expressTender(body: string = C.crimson): ExpressCar {
+  const T: Part[] = [], L: Part[] = [], wheels: ExpressCar['wheels'] = []
+  const t0 = -2.7, t1 = 2.7, tc = 0
+  T.push(p(B(t1 - t0 - 0.2, 0.4, 1.2), C.black, [tc, 1.0, 0]))
+  L.push(p(B(t1 - t0, 1.6, 2.6), body, [tc, 2.15, 0]))
+  T.push(p(B(t1 - t0 + 0.04, 0.12, 2.64), C.black, [tc, 2.98, 0]), p(B(t1 - t0 + 0.02, 0.04, 2.62), C.brass, [tc, 2.4, 0]))
+  T.push(p(Rock(1, 33, 0.14, 2.2, 2), '#1d1d22', [tc + 0.8, 3.0, 0], [0, 0, 0], [1.9, 0.42, 1.08]))
+  L.push(p(B(1.5, 0.22, 2.4), body, [t0 + 0.8, 3.08, 0]))
+  T.push(p(Cy(0.24, 0.24, 0.16, 10), C.black, [t0 + 0.6, 3.25, 0.4]), p(B(0.7, 0.3, 0.35), C.black, [t0 + 1.3, 3.25, -0.7]))
+  for (const x of [t0 + 1.0, tc, t1 - 1.0]) wheels.push({ x, r: 0.42, parts: expressWheelset(0.42, '#2b2a2e', false) })
+  for (const s of [-1, 1]) T.push(p(B(t1 - t0 - 0.4, 0.3, 0.12), C.black, [tc, 0.95, s * 1.0]))
+  for (const s of [-1, 1]) T.push(p(Cy(0.12, 0.12, 0.35, 8), C.black, [t0 - 0.1, 1.15, s * 0.85], alongX), p(Cy(0.2, 0.2, 0.05, 10), '#8a8f98', [t0 - 0.28, 1.15, s * 0.85], alongX))
+  T.push(p(B(0.2, 0.45, 2.6), C.black, [t0 + 0.05, 1.15, 0]))
+  return { length: t1 - t0, livery: L, fixed: T, wheels, rods: [], props: [], colliders: [{ box: [(t1 - t0) / 2, 1.3, 1.3], pos: [tc, 1.7, 0] }], steam: [] }
+}
+
+/** A coach, 10 m: lower panels and upper band in the body colour, a cream window band with six lit windows a
+ * side, end doors, gold lining, the clerestory roof; the last one carries a tail lamp and a wreath. */
+export function expressCoach(body: string, last: boolean): ExpressCoach {
+  const Lc = 10, c = 0
+  const T: Part[] = [], L: Part[] = [], chassis: Part[] = [], roof: Part[] = [], wheels: ExpressCar['wheels'] = [], props: ExpressCar['props'] = []
+  chassis.push(p(B(Lc - 0.4, 0.32, 2.2), C.black, [c, 1.18, 0]), p(B(1.6, 0.35, 0.5), C.black, [c, 0.98, 0.55]), p(B(1.2, 0.3, 0.4), C.black, [c - 2.2, 0.98, -0.5]))
+  for (const bx of [c - 3.4, c + 3.4]) {
+    chassis.push(p(B(2.4, 0.3, 2.0), '#2e2b2b', [bx, 0.95, 0]))
+    for (const wx of [bx - 0.8, bx + 0.8]) {
+      for (const s of [-1, 1]) chassis.push(p(B(0.25, 0.22, 0.12), C.black, [wx, axle(0.42), s * 0.92]))
+      wheels.push({ x: wx, r: 0.42, parts: expressWheelset(0.42, '#2b2a2e', false, false) })
+    }
+  }
+  L.push(p(B(Lc, 1.15, 2.7), body, [c, 1.9, 0]))
+  T.push(p(B(Lc, 0.95, 2.7), '#efe2c4', [c, 2.95, 0]))
+  L.push(p(B(Lc, 0.35, 2.7), body, [c, 3.6, 0]))
+  roof.push(p(Cy(1.42, 1.42, Lc + 0.2, 16), '#3a3a40', [c, 3.775, 0], alongX, [0.24, 1, 1]))
+  for (let i = 0; i < 4; i++) roof.push(p(Cy(0.1, 0.12, 0.16, 8), '#2b2a2e', [c - 3 + i * 2, 4.15, 0]))
+  for (const s of [-1, 1]) {
+    for (let i = 0; i < 6; i++) T.push(g(B(0.95, 0.6, 0.03), C.warm, [c - 3.75 + i * 1.5, 3.0, s * 1.36], 1.9))
+    for (const ex of [c - 4.55, c + 4.55]) {
+      L.push(p(B(0.7, 1.95, 0.03), shade(body, 0.8), [ex, 2.4, s * 1.365]))
+      T.push(p(Sp(0.04, 5, 4), C.brass, [ex + 0.22, 2.3, s * 1.39]))
+      T.push(g(B(0.4, 0.42, 0.03), C.warm, [ex, 3.0, s * 1.38], 1.7))
+    }
+    T.push(p(B(Lc, 0.03, 0.02), C.brass, [c, 2.475, s * 1.36]), p(B(Lc, 0.03, 0.02), C.brass, [c, 3.425, s * 1.36]))
+    chassis.push(p(B(Lc - 1.0, 0.05, 0.25), C.black, [c, 1.22, s * 1.45]))
+  }
+  for (const ex of [c - Lc / 2, c + Lc / 2]) {
+    chassis.push(p(B(0.4, 2.2, 1.1), C.black, [ex, 2.5, 0]))
+    for (const s of [-1, 1]) chassis.push(p(Cy(0.12, 0.12, 0.35, 8), C.black, [ex + Math.sign(ex - c) * 0.1, 1.18, s * 0.85], alongX), p(Cy(0.2, 0.2, 0.05, 10), '#8a8f98', [ex + Math.sign(ex - c) * 0.28, 1.18, s * 0.85], alongX))
+  }
+  if (last) {
+    T.push(p(B(0.2, 0.24, 0.2), C.black, [c - Lc / 2 - 0.12, 1.75, 0.6]))
+    T.push(g(Cy(0.08, 0.08, 0.03, 8), '#ff3020', [c - Lc / 2 - 0.23, 1.75, 0.6], 3.2, alongX))
+    props.push({ prop: WREATH, pos: [c - Lc / 2 - 0.22, 2.9, 0], ry: -Math.PI / 2, s: 1.3 })
+  }
+  const colliders: PoiCollider[] = [{ box: [Lc / 2, 1.45, 1.35], pos: [c, 2.0, 0] }]
+  return { length: Lc, livery: L, fixed: [...chassis, ...roof, ...T], wheels, rods: [], props, colliders, steam: [], chassis, roof }
+}
+
+// ---------------------------------------------------------------------------------------------------------
 // The builder
 
 export function buildStationPoi(): StationPoi {
@@ -351,7 +555,7 @@ export function buildStationPoi(): StationPoi {
   const wisp = (x: number, y: number, z: number) => steam.push({ x, y, z, n: 3, rise: 1.5, size: 0.17, speed: 0.2, dx: 0.14, dz: -0.3 })
   const clocks: ClockFace[] = []
   type Bk = keyof typeof buckets
-  const BIG = buckets.big, BARE = buckets.bare, DET = buckets.detail, COACH = buckets.coaches
+  const BIG = buckets.big, BARE = buckets.bare, DET = buckets.detail
 
   const box = (x: number, y: number, z: number, hx: number, hy: number, hz: number, rot?: V3) => colliders.push({ box: [hx, hy, hz], pos: [x, y, z], rot })
   const cyl = (x: number, y: number, z: number, r: number, hh: number) => colliders.push({ cyl: [hh, r], pos: [x, y, z] })
@@ -865,134 +1069,24 @@ export function buildStationPoi(): StationPoi {
   }
 
   // ------------------------------------------------------------------------------------------------------
-  // the North Pole Express: a crimson 4-4-0 with brass bands (in steam, so no snow on it), tender and coaches
+  // the North Pole Express standing at platform 1, from the car builders below (in steam, so the engine and
+  // tender take no snow; the coaches do)
 
   {
-    const T = BARE
-    const X = TRAIN_X
-    const axle = (r: number) => RAIL_TOP + r
-    const wheel = (x: number, r: number, color: string, tyre = true) => {
-      for (const s of [-1, 1]) {
-        if (tyre) T.push(p(Cy(r, r, 0.12, 16), '#1e1d22', [x, axle(r), s * 0.72], alongZ), p(Cy(r * 0.86, r * 0.86, 0.14, 16), color, [x, axle(r), s * 0.72], alongZ))
-        else T.push(p(Cy(r, r, 0.12, 12), color, [x, axle(r), s * 0.72], alongZ))
-        T.push(p(Cy(0.11, 0.11, 0.18, 8), '#1e1d22', [x, axle(r), s * 0.8], alongZ))
+    const car = (k: ExpressCar, ox: number, b: Bk) => {
+      const at = (q: Part, dx: number, dy = 0): Part => {
+        const [x, y, z] = q.pos ?? [0, 0, 0]
+        return { ...q, pos: [x + dx, y + dy, z] }
       }
-      T.push(p(Cy(0.06, 0.06, 1.44, 6), '#3a3a40', [x, axle(r), 0], alongZ))
+      for (const q of [...k.livery, ...k.fixed, ...k.rods]) buckets[b].push(at(q, ox))
+      for (const w of k.wheels) for (const q of w.parts) buckets[b].push(at(q, ox + w.x, RAIL_TOP + w.r))
+      for (const q of k.props) put(b, q.prop, q.pos[0] + ox, q.pos[1], q.pos[2], q.ry, q.s)
+      for (const c of k.colliders) colliders.push({ ...c, pos: [c.pos[0] + ox, c.pos[1], c.pos[2]] })
+      for (const q of k.steam) steam.push({ ...q, x: q.x + ox })
     }
-    // pilot, buffer beam, buffers, coupling, marker lamps
-    T.push(p(B(0.9, 0.55, 2.3), '#c8302a', [X + 0.15, 0.62, 0], [0, 0, -0.55]))
-    T.push(p(B(0.24, 0.5, 2.7), '#c8302a', [X - 0.15, 1.15, 0]))
-    for (const s of [-1, 1]) T.push(p(Cy(0.13, 0.13, 0.4, 8), C.black, [X + 0.1, 1.15, s * 0.85], alongX), p(Cy(0.22, 0.22, 0.05, 12), '#8a8f98', [X + 0.31, 1.15, s * 0.85], alongX))
-    for (const s of [-1, 1]) T.push(p(B(0.2, 0.24, 0.2), C.black, [X - 0.1, 1.58, s * 0.95]), g(Cy(0.07, 0.07, 0.03, 8), '#fff2d0', [X + 0.01, 1.58, s * 0.95], 3, alongX))
-    // frame, running board with crimson valance and brass lining
-    T.push(p(B(8.2, 0.5, 1.15), C.black, [X - 4.3, 1.1, 0]))
-    T.push(p(B(7.6, 0.08, 2.6), C.black, [X - 4.4, 1.62, 0]))
-    for (const s of [-1, 1]) T.push(p(B(7.6, 0.22, 0.05), C.crimson, [X - 4.4, 1.5, s * 1.28]), p(B(7.6, 0.03, 0.02), C.brass, [X - 4.4, 1.42, s * 1.31]))
-    // smokebox, door, saddle, chimney with a copper cap, headlamp
-    T.push(p(Cy(0.88, 0.88, 1.3, 20), C.smokebox, [X - 1.1, 2.45, 0], alongX), p(Cy(0.78, 0.78, 0.08, 20), '#302f36', [X - 0.42, 2.45, 0], alongX))
-    T.push(p(Cy(0.05, 0.05, 0.3, 6), C.brass, [X - 0.34, 2.45, 0], alongX), p(B(0.04, 0.05, 1.2), '#4a4a52', [X - 0.37, 2.75, 0]), p(B(0.04, 0.05, 1.2), '#4a4a52', [X - 0.37, 2.15, 0]))
-    T.push(p(B(1.2, 0.6, 1.4), C.black, [X - 1.1, 1.75, 0]))
-    T.push(p(Cy(0.26, 0.31, 1.0, 12), C.black, [X - 1.1, 3.75, 0]), p(Cy(0.4, 0.26, 0.3, 12), C.black, [X - 1.1, 4.38, 0]), p(Cy(0.41, 0.41, 0.06, 12), C.copper, [X - 1.1, 4.53, 0]))
-    T.push(p(B(0.42, 0.42, 0.42), C.black, [X - 0.62, 3.45, 0]), p(Co(0.3, 0.2, 4), C.black, [X - 0.62, 3.76, 0], [0, Math.PI / 4, 0]))
-    T.push(g(Cy(0.15, 0.15, 0.04, 12), '#fff2c0', [X - 0.4, 3.45, 0], 3.4, alongX))
-    // boiler with brass bands, dome, sandbox, bell, safety valves, whistle, handrails
-    const bx0 = X - 7.1, bx1 = X - 1.75
-    T.push(p(Cy(0.82, 0.82, bx1 - bx0, 20), C.crimson, [(bx0 + bx1) / 2, 2.45, 0], alongX))
-    for (const x of [X - 6.0, X - 4.5, X - 3.0]) T.push(p(Cy(0.835, 0.835, 0.07, 20), C.brass, [x, 2.45, 0], alongX))
-    T.push(p(Cy(0.32, 0.36, 0.45, 14), C.brass, [X - 4.8, 3.42, 0]), p(Dome(0.32, 14, 6), C.brass, [X - 4.8, 3.64, 0], [0, 0, 0], [1, 0.7, 1]))
-    T.push(p(Cy(0.26, 0.3, 0.38, 12), C.crimson, [X - 3.2, 3.38, 0]), p(Dome(0.26, 12, 5), C.brass, [X - 3.2, 3.57, 0], [0, 0, 0], [1, 0.6, 1]))
-    T.push(p(Cy(0.17, 0.12, 0.24, 10), C.brass, [X - 2.3, 3.42, 0]), p(B(0.04, 0.3, 0.3), C.black, [X - 2.3, 3.4, 0]))
-    for (const s of [-1, 1]) T.push(p(Cy(0.06, 0.06, 0.3, 6), C.brass, [X - 6.6, 3.38, s * 0.12]))
-    T.push(p(Cy(0.05, 0.05, 0.38, 6), C.brass, [X - 6.85, 3.5, 0]), p(Cy(0.08, 0.05, 0.1, 6), C.brass, [X - 6.85, 3.72, 0]))
-    for (const s of [-1, 1]) T.push(p(Cy(0.02, 0.02, 5.0, 4), C.brass, [X - 4.4, 2.95, s * 0.87], alongX))
-    // cylinders, steam chests, rods
-    for (const s of [-1, 1]) {
-      T.push(p(Cy(0.32, 0.32, 1.2, 12), C.black, [X - 1.6, 1.2, s * 1.05], alongX), p(B(1.0, 0.4, 0.3), C.black, [X - 1.6, 1.62, s * 1.05]))
-      for (const x of [X - 2.2, X - 1.0]) T.push(p(Cy(0.335, 0.335, 0.06, 12), C.brass, [x, 1.2, s * 1.05], alongX))
-      T.push(p(B(1.95, 0.1, 0.06), '#9aa0a8', [X - 5.05, axle(0.75) + 0.05, s * 0.88]), p(B(2.3, 0.09, 0.05), '#9aa0a8', [X - 3.05, axle(0.75) + 0.08, s * 0.94], [0, 0, -0.04]))
-    }
-    // wheels: a leading bogie and two big crimson drivers under splashers
-    wheel(X - 1.0, 0.42, '#2b2a2e', false)
-    wheel(X - 2.2, 0.42, '#2b2a2e', false)
-    for (const x of [X - 4.1, X - 6.0]) {
-      wheel(x, 0.75, C.wheel)
-      for (const s of [-1, 1]) T.push(p(new THREE.CylinderGeometry(0.84, 0.84, 0.16, 16, 1, false, Math.PI / 2, Math.PI), C.crimson, [x, axle(0.75), s * 0.72], alongZ), p(new THREE.CylinderGeometry(0.86, 0.86, 0.04, 16, 1, false, Math.PI / 2, Math.PI), C.brass, [x, axle(0.75), s * 0.81], alongZ))
-    }
-    // a wreath on the smokebox door
-    put('bare', WREATH, X - 0.33, 2.45, 0, Math.PI / 2, 1.5)
-    // the cab: open doorways on both sides behind short front panels, open to the tender
-    const k0 = X - 9.3, k1 = X - 7.1, kc = (k0 + k1) / 2, floor = 1.45, roofY = 3.97
-    T.push(p(B(k1 - k0, 0.12, 2.5), '#6b5040', [kc, floor - 0.06, 0]))
-    T.push(p(B(0.1, roofY - floor, 2.6), C.crimson, [k1 - 0.05, (floor + roofY) / 2, 0]))
-    for (const s of [-1, 1]) {
-      T.push(p(Cy(0.17, 0.17, 0.04, 12), '#2a3440', [k1 + 0.01, 3.4, s * 0.6], alongX), p(new THREE.TorusGeometry(0.18, 0.03, 4, 12), C.brass, [k1 + 0.02, 3.4, s * 0.6], [0, Math.PI / 2, 0]))
-      T.push(p(B(0.7, 1.0, 0.08), C.crimson, [k1 - 0.35, floor + 0.5, s * 1.27]), p(B(0.45, roofY - floor - 1.0, 0.08), C.crimson, [k1 - 0.22, floor + 1.0 + (roofY - floor - 1.0) / 2, s * 1.27]))
-      T.push(p(B(0.72, 0.04, 0.02), C.brass, [k1 - 0.35, floor + 1.0, s * 1.31]))
-      T.push(p(B(0.6, 0.05, 0.28), C.black, [kc - 0.3, 0.98, s * 1.32]), p(B(0.04, 0.5, 0.04), C.black, [kc - 0.55, 1.2, s * 1.42]), p(B(0.04, 0.5, 0.04), C.black, [kc - 0.05, 1.2, s * 1.42]))
-    }
-    T.push(p(B(k1 - k0 + 0.4, 0.12, 2.75), C.black, [kc, roofY + 0.06, 0]), p(B(k1 - k0 + 0.42, 0.06, 2.4), '#3a3a40', [kc, roofY + 0.14, 0]))
-    T.push(p(B(0.05, 1.1, 1.4), '#2b2a2e', [k1 - 0.12, 2.1, 0]), p(Cy(0.09, 0.09, 0.04, 10), C.brass, [k1 - 0.14, 3.0, 0.35], alongX), p(Cy(0.09, 0.09, 0.04, 10), C.brass, [k1 - 0.14, 3.0, -0.35], alongX))
-    T.push(g(B(0.04, 0.36, 0.52), '#ff8a3a', [k1 - 0.16, 1.95, 0], 3.2), g(Cy(0.06, 0.06, 0.02, 8), '#f6ecd2', [k1 - 0.17, 3.0, 0.35], 1.4, alongX), g(Cy(0.06, 0.06, 0.02, 8), '#f6ecd2', [k1 - 0.17, 3.0, -0.35], 1.4, alongX))
-    T.push(p(B(0.06, 0.06, 0.5), C.brass, [k1 - 0.2, 2.75, 0.1], [0.4, 0, 0]))
-    T.push(p(B(0.08, 0.5, 0.08), '#5a4434', [k0 + 0.35, floor + 0.3, -0.85], [0, 0, 0.35]), p(B(0.22, 0.04, 0.26), '#3a3a40', [k0 + 0.5, floor + 0.02, -0.85]))
-    // the tender: crimson tank, coal, tool box, three axles, buffers
-    const t0 = X - 15.0, t1 = X - 9.6, tc = (t0 + t1) / 2
-    T.push(p(B(t1 - t0 - 0.2, 0.4, 1.2), C.black, [tc, 1.0, 0]))
-    T.push(p(B(t1 - t0, 1.6, 2.6), C.crimson, [tc, 2.15, 0]), p(B(t1 - t0 + 0.04, 0.12, 2.64), C.black, [tc, 2.98, 0]), p(B(t1 - t0 + 0.02, 0.04, 2.62), C.brass, [tc, 2.4, 0]))
-    T.push(p(Rock(1, 33, 0.14, 2.2, 2), '#1d1d22', [tc + 0.8, 3.0, 0], [0, 0, 0], [1.9, 0.42, 1.08]))
-    T.push(p(B(1.5, 0.22, 2.4), C.crimson, [t0 + 0.8, 3.08, 0]), p(Cy(0.24, 0.24, 0.16, 10), C.black, [t0 + 0.6, 3.25, 0.4]), p(B(0.7, 0.3, 0.35), C.black, [t0 + 1.3, 3.25, -0.7]))
-    for (const x of [t0 + 1.0, tc, t1 - 1.0]) wheel(x, 0.42, '#2b2a2e', false)
-    for (const s of [-1, 1]) T.push(p(B(t1 - t0 - 0.4, 0.3, 0.12), C.black, [tc, 0.95, s * 1.0]))
-    for (const s of [-1, 1]) T.push(p(Cy(0.12, 0.12, 0.35, 8), C.black, [t0 - 0.1, 1.15, s * 0.85], alongX), p(Cy(0.2, 0.2, 0.05, 10), '#8a8f98', [t0 - 0.28, 1.15, s * 0.85], alongX))
-    T.push(p(B(0.2, 0.45, 2.6), C.black, [t0 + 0.05, 1.15, 0]))
-    box(X - 3.4, 1.85, 0, 3.75, 1.45, 1.3)
-    cyl(X - 1.1, 4.0, 0, 0.42, 0.6)
-    box(kc, floor - 0.1, 0, (k1 - k0) / 2, 0.1, 1.25)
-    box(k1 - 0.05, (floor + roofY) / 2, 0, 0.05, (roofY - floor) / 2, 1.3)
-    for (const s of [-1, 1]) box(k1 - 0.35, floor + 0.5, s * 1.27, 0.35, 0.5, 0.04)
-    box(kc, roofY + 0.06, 0, (k1 - k0) / 2 + 0.2, 0.06, 1.38)
-    box(tc, 1.7, 0, (t1 - t0) / 2, 1.3, 1.3)
-    steam.push({ x: X - 1.1, y: 4.65, z: 0, n: 9, rise: 7.5, size: 0.82, speed: 0.2, dx: -0.42, dz: -0.18 })
-    for (const s of [-1, 1]) steam.push({ x: X - 0.9, y: 0.85, z: s * 1.3, n: 4, rise: 0.9, size: 0.21, speed: 0.5, dx: 0.6, dz: s * 1.1 })
-    steam.push({ x: X - 6.6, y: 3.6, z: 0, n: 3, rise: 2.6, size: 0.3, speed: 0.45, dx: -0.2, dz: -0.1 })
-
-    // three coaches: green, maroon, green, with cream window bands, gold lining and lit windows
-    const coach = (front: number, body: string, last: boolean) => {
-      const L = 10, c = front - L / 2
-      COACH.push(p(B(L - 0.4, 0.32, 2.2), C.black, [c, 1.18, 0]), p(B(1.6, 0.35, 0.5), C.black, [c, 0.98, 0.55]), p(B(1.2, 0.3, 0.4), C.black, [c - 2.2, 0.98, -0.5]))
-      for (const bx of [c - 3.4, c + 3.4]) {
-        COACH.push(p(B(2.4, 0.3, 2.0), '#2e2b2b', [bx, 0.95, 0]))
-        for (const wx of [bx - 0.8, bx + 0.8]) {
-          for (const s of [-1, 1]) COACH.push(p(Cy(0.42, 0.42, 0.12, 12), '#2b2a2e', [wx, axle(0.42), s * 0.72], alongZ), p(B(0.25, 0.22, 0.12), C.black, [wx, axle(0.42), s * 0.92]))
-          COACH.push(p(Cy(0.06, 0.06, 1.44, 6), '#3a3a40', [wx, axle(0.42), 0], alongZ))
-        }
-      }
-      COACH.push(p(B(L, 1.15, 2.7), body, [c, 1.9, 0]), p(B(L, 0.95, 2.7), '#efe2c4', [c, 2.95, 0]), p(B(L, 0.35, 2.7), body, [c, 3.6, 0]))
-      COACH.push(p(Cy(1.42, 1.42, L + 0.2, 16), '#3a3a40', [c, 3.775, 0], alongX, [0.24, 1, 1]))
-      for (let i = 0; i < 4; i++) COACH.push(p(Cy(0.1, 0.12, 0.16, 8), '#2b2a2e', [c - 3 + i * 2, 4.15, 0]))
-      for (const s of [-1, 1]) {
-        for (let i = 0; i < 6; i++) COACH.push(g(B(0.95, 0.6, 0.03), C.warm, [c - 3.75 + i * 1.5, 3.0, s * 1.36], 1.9))
-        for (const ex of [c - 4.55, c + 4.55]) {
-          COACH.push(p(B(0.7, 1.95, 0.03), shade(body, 0.8), [ex, 2.4, s * 1.365]), p(Sp(0.04, 5, 4), C.brass, [ex + 0.22, 2.3, s * 1.39]))
-          COACH.push(g(B(0.4, 0.42, 0.03), C.warm, [ex, 3.0, s * 1.38], 1.7))
-        }
-        COACH.push(p(B(L, 0.03, 0.02), C.brass, [c, 2.475, s * 1.36]), p(B(L, 0.03, 0.02), C.brass, [c, 3.425, s * 1.36]))
-        COACH.push(p(B(L - 1.0, 0.05, 0.25), C.black, [c, 1.22, s * 1.45]))
-      }
-      for (const ex of [c - L / 2, c + L / 2]) {
-        COACH.push(p(B(0.4, 2.2, 1.1), C.black, [ex, 2.5, 0]))
-        for (const s of [-1, 1]) COACH.push(p(Cy(0.12, 0.12, 0.35, 8), C.black, [ex + Math.sign(ex - c) * 0.1, 1.18, s * 0.85], alongX), p(Cy(0.2, 0.2, 0.05, 10), '#8a8f98', [ex + Math.sign(ex - c) * 0.28, 1.18, s * 0.85], alongX))
-      }
-      if (last) {
-        COACH.push(p(B(0.2, 0.24, 0.2), C.black, [c - L / 2 - 0.12, 1.75, 0.6]))
-        buckets.coaches.push(g(Cy(0.08, 0.08, 0.03, 8), '#ff3020', [c - L / 2 - 0.23, 1.75, 0.6], 3.2, alongX))
-        put('coaches', WREATH, c - L / 2 - 0.22, 2.9, 0, -Math.PI / 2, 1.3)
-      }
-      box(c, 2.0, 0, L / 2, 1.45, 1.35)
-    }
-    coach(t0 - 0.6, C.green, false)
-    coach(t0 - 11.2, C.maroon, false)
-    coach(t0 - 21.8, C.green, true)
+    car(expressEngine(), TRAIN_X - EXPRESS_CARS.engine, 'bare')
+    car(expressTender(), TRAIN_X - EXPRESS_CARS.tender, 'bare')
+    EXPRESS_CARS.coaches.forEach((x, i) => car(expressCoach(i === 1 ? C.maroon : C.green, i === 2), TRAIN_X - x, 'coaches'))
   }
 
   // ------------------------------------------------------------------------------------------------------
@@ -1148,92 +1242,8 @@ export function buildStationPoi(): StationPoi {
     put('detail', PIGEON, 6.0, 0, -22.6, -1.2)
   }
 
-  // ------------------------------------------------------------------------------------------------------
-  // the level crossing on the spoke path, the turnout lever, the crossing keeper's cottage
-
-  {
-    // planks between and beside the rails where the path crosses (flush with the rail tops)
-    const half = 2.9 / Math.sin(Math.atan2(RC, RS)) + 0.6
-    for (const [z0, z1] of [
-      [-1.4, -0.8],
-      [-0.64, 0.64],
-      [0.8, 1.4],
-    ] as const) {
-      const n = Math.max(1, Math.round((z1 - z0) / 0.3))
-      for (let i = 0; i < n; i++) {
-        const z = z0 + ((i + 0.5) * (z1 - z0)) / n
-        BARE.push(p(B(half * 2, 0.08, (z1 - z0) / n - 0.03), i % 2 ? '#7a6a58' : '#6e604f', [PATH_X, RAIL_TOP - 0.04, z]))
-      }
-    }
-    // gates (raised booms) and crossbucks either side, outside the path
-    const boom = (x: number, z: number, flip: number) => {
-      const ry = Math.atan2(PATH_DIR[0], PATH_DIR[1]) + flip
-      const parts: Part[] = [
-        p(Cy(0.13, 0.16, 1.3, 8), '#f1ede4', [0, 0.65, 0]),
-        p(B(0.36, 0.36, 0.3), C.iron, [0, 1.3, 0]),
-        p(B(0.5, 0.42, 0.22), '#5a5552', [0, 0.92, -0.32]),
-        g(Sp(0.09, 8, 6), '#ff4030', [0, 1.6, 0.18], 3),
-      ]
-      for (let k = 0; k < 6; k++) parts.push(p(B(0.12, 0.85, 0.12), k % 2 ? '#f4f1ea' : '#c8302a', [0, 1.75 + k * 0.85, 0.12]))
-      DET.push(...place(parts, x, 0, z, ry))
-      cyl(x, 0.7, z, 0.22, 0.7)
-    }
-    // (the path band is 4.04 m either side of its centre line, measured along x at a given z)
-    boom(-21.8, 3.6, Math.PI)
-    boom(-24.1, -3.6, 0)
-    for (const [x, z, face] of [
-      [-32.8, 3.6, Math.PI],
-      [-12.4, -4.2, 0],
-    ] as const) {
-      put('detail', CROSSBUCK, x, 0, z, Math.atan2(PATH_DIR[0], PATH_DIR[1]) + face)
-      cyl(x, 1.5, z, 0.12, 1.5)
-    }
-    lamp(BIG, -24.8, 0, 6.0, true)
-    lamp(BIG, -20.6, 0, -6.5, true)
-    // the turnout's lever frame and a point lamp
-    put('detail', LEVER_FRAME, -11.6, 0, -2.2, 0)
-    DET.push(p(B(0.3, 0.6, 0.3), C.iron, [-15.8, 0.3, -1.75]), g(Cy(0.08, 0.08, 0.03, 8), '#fff2d0', [-15.8, 0.55, -1.59], 2.6, alongZ))
-    // the keeper's cottage (front door toward the path)
-    const kx = -33.5, kz = -11.5, kry = Math.PI / 2 + 0.25
-    const cot: Part[] = [
-      p(B(5.2, 2.7, 4.0), C.brick, [0, 1.35, 0]),
-      p(B(5.3, 0.45, 4.1), C.brickDark, [0, 0.22, 0]),
-      ...gable(5.2, 4.0, 2.45, 0.68, C.slate, 0.35, 0.18),
-      ...gableEnds(5.2, 4.0, 2.45 + 0.35 * Math.tan(0.68) - 0.1, 0.68, C.brick),
-      p(B(0.6, 1.9, 0.55), C.brick, [1.6, 4.3, 0]),
-      p(B(0.7, 0.12, 0.65), C.stone, [1.6, 5.28, 0]),
-      p(Cy(0.11, 0.13, 0.4, 8), '#a8603a', [1.6, 5.5, 0]),
-      ...place(doorParts(0.95, 2.0, C.green), -0.9, 0, 2.0),
-      ...place(windowParts(0.9, 0.85), 1.2, 1.55, 2.0),
-      ...place(windowParts(0.9, 0.85), -1.0, 1.55, -2.0, Math.PI),
-      ...place(windowParts(0.7, 0.7), 2.6, 1.55, 0, Math.PI / 2),
-      ...place(WALL_LANTERN, -0.1, 2.1, 2.0),
-      // a little porch roof over the door
-      p(B(1.5, 0.08, 0.8), C.slateDark, [-0.9, 2.35, 2.35], [0.25, 0, 0]),
-    ]
-    BIG.push(...place(cot, kx, 0, kz, kry))
-    const [ccx, ccz] = [kx + Math.cos(kry) * 1.6, kz - Math.sin(kry) * 1.6]
-    smoke(ccx, 5.75, ccz, 0.95, 0.07)
-    box(kx, 1.35, kz, 2.6, 1.35, 2.0, [0, kry, 0])
-    // its garden: a picket fence, a woodpile, a water butt, a holly bush
-    for (const [lx, lz, r] of [
-      [-1.4, 3.6, 0],
-      [1.4, 3.6, 0],
-    ] as const) {
-      const c = Math.cos(kry), s = Math.sin(kry)
-      put('detail', PICKET, kx + lx * c + lz * s, 0, kz - lx * s + lz * c, kry + r)
-    }
-    {
-      const c = Math.cos(kry), s = Math.sin(kry)
-      const at = (lx: number, lz: number): [number, number] => [kx + lx * c + lz * s, kz - lx * s + lz * c]
-      const [wx, wz] = at(-2.9, -0.8)
-      DET.push(...place(WOODPILE, wx, 0, wz, kry + Math.PI / 2))
-      const [bx, bz] = at(2.9, 1.4)
-      DET.push(...place(BUTT, bx, 0, bz))
-      const [hx, hz] = at(-3.2, 2.6)
-      put('detail', HOLLY, hx, 0, hz)
-    }
-  }
+  // (the level crossing on the spoke path, its turnout lever and the crossing keeper's cottage were taken out
+  // for the ring railway and Codemas Central: train.md §4.6)
 
   // ------------------------------------------------------------------------------------------------------
   // the tree side behind platform 2: birches, holly, a snowman with a sledge
@@ -1267,8 +1277,6 @@ export function buildStationPoi(): StationPoi {
 
   const pines: StationPoi['pines'] = []
   {
-    const upPath = Math.atan2(TT[0], TT[1])
-    const facePath = Math.atan2(-EAST[0], -EAST[1])
     /** a point given in the local frame of something at (ox, oz) turned ry */
     const loc = (ox: number, oz: number, ry: number, lx: number, lz: number): [number, number] => [ox + lx * Math.cos(ry) + lz * Math.sin(ry), oz - lx * Math.sin(ry) + lz * Math.cos(ry)]
     const lbox = (ox: number, oz: number, ry: number, lx: number, y: number, lz: number, hx: number, hy: number, hz: number) => {
@@ -1276,9 +1284,9 @@ export function buildStationPoi(): StationPoi {
       box(x, y, z, hx, hy, hz, [0, ry, 0])
     }
 
-    // lamps alternating up the path (another stands by the crossing), a fingerpost, a bench
+    // lamps alternating up the path and a fingerpost (the lamp at d 17 and the bench at d 23 stood on the ring
+    // line: train.md §4.6)
     for (const [d, lat] of [
-      [17, -3.7],
       [29, 3.7],
       [41, -3.7],
     ] as const) {
@@ -1291,11 +1299,6 @@ export function buildStationPoi(): StationPoi {
       const dirs: [number, number][] = [[PATH_DIR[0], PATH_DIR[1]], TT, EAST]
       dirs.forEach(([dx, dz], i) => DET.push(...place(FINGER, x, 2.62 - i * 0.34, z, Math.atan2(-dz, dx))))
       cyl(x, 1.45, z, 0.12, 1.45)
-    }
-    {
-      const [x, z] = pathAt(23, 3.9)
-      put('detail', BENCH, x, 0, z, facePath)
-      box(x, 0.45, z, 0.9, 0.45, 0.3, [0, facePath, 0])
     }
 
     // the junction signal box beside the line west of the crossing, its windows toward the tracks
@@ -1349,73 +1352,8 @@ export function buildStationPoi(): StationPoi {
       DET.push(...place(ROBIN, ox + 1.0, 0.52, oz - 6.1, 2.6))
     }
 
-    // the Christmas tree sellers between the path and the lane: rows of cut firs on stands inside a rail
-    // fence strung with coloured bulbs, a hut with a stove, a brazier, a sledge, firs bundled against a rack
-    {
-      const [ox, oz] = LOT_AT
-      const ry = upPath
-      const hw = 3.6, hl = 5.8
-      const lot: Part[] = []
-      const lotGlow: Part[] = []
-      const BULBS = ['#ff5a48', '#ffd060', '#70c8ff', '#80ff90', '#ff90e0']
-      // the fence: posts and two rails, a gate gap facing the path (-x), bulbs along the top rail
-      const rail = (x0: number, z0: number, x1: number, z1: number) => {
-        const L = Math.hypot(x1 - x0, z1 - z0), a = Math.atan2(-(z1 - z0), x1 - x0)
-        for (const y of [0.45, 0.9]) lot.push(p(B(L, 0.07, 0.06), C.wood, [(x0 + x1) / 2, y, (z0 + z1) / 2], [0, a, 0]))
-        const nb = Math.round(L / 0.42)
-        for (let k = 0; k <= nb; k++) lotGlow.push(g(Sp(0.05, 5, 4), BULBS[(k + Math.round(x0 * 3 + z0 * 7)) % 5], [x0 + ((x1 - x0) * k) / nb, 0.99, z0 + ((z1 - z0) * k) / nb], 3.2))
-      }
-      rail(-hw, -hl, hw, -hl)
-      rail(hw, -hl, hw, hl)
-      rail(hw, hl, -hw, hl)
-      rail(-hw, hl, -hw, 1.3)
-      rail(-hw, -1.3, -hw, -hl)
-      for (const [x, z] of [
-        [-hw, -hl],
-        [0, -hl],
-        [hw, -hl],
-        [hw, -hl / 3],
-        [hw, hl / 3],
-        [hw, hl],
-        [0, hl],
-        [-hw, hl],
-        [-hw, hl / 2 + 0.6],
-        [-hw, -hl / 2 - 0.6],
-      ] as const)
-        lot.push(p(B(0.12, 1.1, 0.12), C.woodDark, [x, 0.55, z]))
-      // the gate: two tall posts and an arch of bulbs with a red board
-      for (const z of [-1.3, 1.3]) lot.push(p(B(0.14, 2.6, 0.14), C.woodDark, [-hw, 1.3, z]))
-      lot.push(p(B(0.1, 0.42, 1.6), C.red, [-hw, 2.75, 0]), p(B(0.12, 0.06, 1.7), '#e8c547', [-hw, 2.98, 0]))
-      for (let k = 0; k <= 10; k++) {
-        const t = k / 10, z = -1.3 + 2.6 * t
-        lotGlow.push(g(Sp(0.055, 5, 4), BULBS[k % 5], [-hw - 0.05, 2.45 + Math.sin(t * Math.PI) * 0.5, z], 3.4))
-      }
-      // three rows of cut firs on cross stands
-      const greens = ['#2f5a3e', '#2a5038', '#356445', '#28483a']
-      const rr = rng(77)
-      for (const x of [-1.9, 0, 1.9])
-        for (let k = 0; k < 6; k++) {
-          const z = -4.6 + k * 1.84 + (rr() - 0.5) * 0.3
-          const h = 1.3 + rr() * 1.0
-          lot.push(...place(cutFir(h, greens[Math.floor(rr() * 4)], rr() < 0.22), x + (rr() - 0.5) * 0.3, 0, z, rr() * 6))
-        }
-      // firs leaning on a rack along the back fence
-      lot.push(p(B(0.08, 0.08, 4.4), C.wood, [hw - 0.55, 1.25, 1.0]), ...[-1.1, 3.1].flatMap((z) => [-1, 1].map((s) => p(B(0.07, 1.4, 0.07), C.woodDark, [hw - 0.55 + s * 0.3, 0.65, z], [0, 0, s * 0.22]))))
-      for (let k = 0; k < 6; k++) lot.push(...place(cutFir(1.7 + (k % 3) * 0.25, greens[k % 4], k % 2 === 0, 0.38), hw - 1.25, 0, -0.9 + k * 0.75, Math.PI / 2))
-      // the sellers' hut just outside the far end, facing the path, a tiny lit fir on its roof
-      lot.push(...place(SELLER_HUT, -2.0, 0, hl + 1.4))
-      lot.push(...place(BRAZIER_PARTS, -2.3, 0, hl - 0.9))
-      lot.push(...place(SLEDGE_TREE, -2.4, 0, -hl + 1.0, 0.3))
-      DET.push(...place(lot.filter((q) => !q.glow), ox, 0, oz, ry))
-      DET.push(...place([...lot.filter((q) => q.glow), ...lotGlow], ox, 0, oz, ry))
-      for (const x of [-1.9, 0, 1.9]) lbox(ox, oz, ry, x, 1.0, 0, 0.45, 1.0, 5.0)
-      lbox(ox, oz, ry, hw - 0.9, 0.9, 1.0, 0.7, 0.9, 2.3)
-      lbox(ox, oz, ry, -2.0, 1.2, hl + 1.4, 1.15, 1.2, 1.0)
-      const [sx, sz] = loc(ox, oz, ry, -2.0 + 0.7, hl + 1.4 - 0.45)
-      wisp(sx, 3.1, sz)
-      const [bx, bz] = loc(ox, oz, ry, -2.3, hl - 0.9)
-      wisp(bx, 1.0, bz)
-    }
+    // (the Christmas tree sellers' lot, the platelayers' hut and their woodyard stood on the ring line's corridor and
+    // are not built: train.md §4.6; their art stays below for central to re-place)
 
     // the Railway Inn across the field from platform 2: whitewashed, slate roof, lit bay windows, a fascia
     // with a little gold engine, benches and tables out front, barrels, a snowman
@@ -1516,56 +1454,8 @@ export function buildStationPoi(): StationPoi {
       }
     }
 
-    // the platelayers' hut by the junction: a stove going, a bench, sleepers and rails stacked ready
-    {
-      const [ox, oz] = HUT_AT, ry = Math.PI
-      BIG.push(...place(PLATELAYERS_HUT, ox, 0, oz, ry))
-      box(ox, 1.3, oz, 1.7, 1.3, 1.3)
-      const [cx, cz] = loc(ox, oz, ry, 1.0, -0.6)
-      smoke(cx, 4.2, cz, 0.6, 0.09)
-      const [bx, bz] = loc(ox, oz, ry, -0.4, 1.9)
-      put('detail', BENCH, bx, 0, bz, ry)
-      const [sx, sz] = loc(ox, oz, ry, 3.8, 0.4)
-      put('detail', SLEEPER_STACK, sx, 0, sz, ry + 0.1)
-      box(sx, 0.38, sz, 1.3, 0.38, 1.3, [0, ry + 0.1, 0])
-      put('detail', RAIL_STACK, ox, 0, oz + 3.8, 0)
-      box(ox, 0.3, oz + 3.8, 4.5, 0.3, 0.6)
-    }
-
-    // the platelayers' woodyard beside the path: a log store, a sawhorse and chopping block, a barrow, holly
-    {
-      const [ox, oz] = WOODYARD_AT
-      DET.push(...place(WOODPILE, ox - 0.6, 0, oz - 2.2, 0.2))
-      box(ox - 0.6, 0.65, oz - 2.2, 1.2, 0.65, 0.65, [0, 0.2, 0])
-      put('detail', SAWHORSE, ox + 1.6, 0, oz - 0.8, 0.4)
-      box(ox + 1.6, 0.5, oz - 0.8, 1.0, 0.5, 0.35, [0, 0.4, 0])
-      DET.push(...place(BARROW, ox + 1.3, 0, oz + 2.2, 2.3))
-      put('detail', HOLLY, ox - 2.1, 0, oz + 2.6, 1.1)
-      DET.push(...place(ROBIN, ox - 0.62, 1.4, oz - 2.05, 0.6))
-    }
-
-    // a snow fort by the lane: a ring of snow blocks with a flag, a pile of snowballs ready, two sledges
-    {
-      const [ox, oz] = FORT_AT
-      for (let k = 0; k < 11; k++) {
-        const a = 0.5 + (k / 11) * Math.PI * 1.75
-        DET.push(p(B(0.86, 0.45, 0.5), ['#f4f7fd', '#e6ecf6', '#eef2fa'][k % 3], [ox + Math.cos(a) * 1.9, 0.22, oz + Math.sin(a) * 1.9], [0, Math.PI / 2 - a + (k % 2 ? 0.08 : -0.06), 0]))
-        if (k % 2 === 0) DET.push(p(B(0.6, 0.4, 0.45), '#eef2fa', [ox + Math.cos(a) * 1.9, 0.64, oz + Math.sin(a) * 1.9], [0, Math.PI / 2 - a, 0]))
-      }
-      DET.push(p(Cy(0.025, 0.025, 1.8, 4), C.woodDark, [ox + 0.6, 0.9, oz - 0.3]), p(B(0.5, 0.32, 0.02), '#c8302a', [ox + 0.85, 1.6, oz - 0.3]))
-      for (const [dx, dy, dz] of [
-        [-0.13, 0.12, -0.13],
-        [0.13, 0.12, -0.13],
-        [-0.13, 0.12, 0.13],
-        [0.13, 0.12, 0.13],
-        [0, 0.33, 0],
-        [0.5, 0.12, 0.3],
-        [-0.3, 0.12, 0.55],
-      ] as const)
-        DET.push(p(Sp(0.13, 6, 4), '#f6f8fd', [ox - 0.4 + dx, dy, oz + 0.4 + dz]))
-      put('detail', SLEDGE, ox + 2.8, 0, oz + 1.2, 0.8)
-      put('detail', SLEDGE, ox - 2.6, 0, oz - 1.6, 2.2)
-    }
+    // (the snow fort by the lane, at FORT_AT, came within 5.2 m of the ring line and is not built: train.md §4.6;
+    // its keep-out in POI_KEEP stays)
 
     // a family of snow people by the lane: a gentleman in a top hat, a lady in a bonnet, their child
     {
@@ -1588,9 +1478,10 @@ export function buildStationPoi(): StationPoi {
         [3.4, 31.5],
         [24.9, 29.1],
       ]
+      // (the run at x -31.5 … -24.5 crossed the ring line, and the first bush of the next, from x -22, stood 4.7 m
+      // from it: train.md §4.6)
       const runs: [number, number][] = [
-        [-31.5, -24.5],
-        [-22, -15.5],
+        [-18.75, -15.5],
         [-14, -5],
         [-1.5, 10.5],
       ]
@@ -1614,6 +1505,7 @@ export function buildStationPoi(): StationPoi {
 
     // big pines round the edge of the pad, framing the views
     for (const [x, z, sc] of PINE_SPOTS) {
+      if (PINES_CUT.some(([cx, cz]) => cx === x && cz === z)) continue
       pines.push({ x, z, s: sc, ry: x * 1.7 })
       cyl(x, 3 * sc, z, 0.6 * sc, 3 * sc)
     }
@@ -1710,7 +1602,7 @@ function signalBoxParts(): Part[] {
 const WREATH_PARTS: Part[] = [p(new THREE.TorusGeometry(0.2, 0.07, 5, 12), '#24492f', [0, 0, 0.03]), p(B(0.14, 0.09, 0.05), '#c8302a', [0, -0.2, 0.08]), ...[0.7, 2.3, 4.1].map((a) => p(Sp(0.03, 5, 4), '#d02a2a', [Math.cos(a) * 0.2, Math.sin(a) * 0.2, 0.09]))]
 
 /** a cut fir `h` tall on a cross stand, or tipped `tilt` radians toward +z without one; `net` draws it netted */
-function cutFir(h: number, color: string, net = false, tilt = 0): Part[] {
+export function cutFir(h: number, color: string, net = false, tilt = 0): Part[] {
   const k = (h / 1.8) * (net ? 0.62 : 1)
   const c = net ? shade(color, 1.35) : color
   const out: Part[] = [
@@ -1735,7 +1627,7 @@ function tiltX(q: Part, a: number): Part {
 
 /** the Christmas tree sellers' hut (front +z): red boards, a lit hatch with a counter, a striped awning, a
  * stovepipe, a tiny lit fir on the roof */
-const SELLER_HUT: Part[] = [
+export const SELLER_HUT: Part[] = [
   p(B(2.2, 2.1, 1.8), '#a8443a', [0, 1.05, 0]),
   p(B(2.3, 0.2, 1.9), '#7e3a30', [0, 0.1, 0]),
   ...[-1, 1].flatMap((s) => [p(B(0.08, 2.1, 0.08), '#f2efe8', [s * 1.1, 1.05, 0.9]), p(B(0.08, 2.1, 0.08), '#f2efe8', [s * 1.1, 1.05, -0.9])]),
@@ -1753,14 +1645,14 @@ const SELLER_HUT: Part[] = [
 ]
 
 /** a brazier on three legs (coals glowing) */
-const BRAZIER_PARTS: Part[] = [
+export const BRAZIER_PARTS: Part[] = [
   p(Cy(0.3, 0.22, 0.32, 8), '#2f3036', [0, 0.72, 0]),
   g(Sp(0.22, 7, 4), '#ff8a3a', [0, 0.84, 0], 2.8, [0, 0, 0], [1, 0.4, 1]),
   ...[0, 2.1, 4.2].map((a) => p(Cy(0.025, 0.025, 0.62, 4), '#2f3036', [Math.cos(a) * 0.2, 0.3, Math.sin(a) * 0.2], [Math.sin(a) * 0.25, 0, -Math.cos(a) * 0.25])),
 ]
 
 /** a sledge with a netted fir tied on it */
-const SLEDGE_TREE: Part[] = [
+export const SLEDGE_TREE: Part[] = [
   ...[-0.32, 0.32].map((x) => p(B(0.06, 0.08, 1.7), '#8a6a48', [x, 0.06, 0])),
   ...[-0.32, 0.32].map((x) => p(Cy(0.12, 0.12, 0.06, 8), '#8a6a48', [x, 0.16, 0.85], [0, 0, Math.PI / 2])),
   p(B(0.75, 0.06, 1.4), '#c8302a', [0, 0.26, 0]),
@@ -1942,7 +1834,7 @@ const DRAY: Part[] = [
 ]
 
 /** a wheelbarrow with its tray full of snow, wheel toward +z */
-const BARROW: Part[] = [
+export const BARROW: Part[] = [
   p(B(0.62, 0.3, 0.8), '#4e7286', [0, 0.56, 0.05]),
   p(B(0.5, 0.06, 0.68), '#3e5e70', [0, 0.4, 0.05]),
   p(Cy(0.2, 0.2, 0.07, 10), '#3a3a40', [0, 0.2, 0.55], alongX),
@@ -2032,7 +1924,7 @@ function houseParts(): Part[] {
 }
 
 /** the platelayers' hut (front +z): brick, a slate roof, a stove chimney, a door and a window, tools */
-const PLATELAYERS_HUT: Part[] = [
+export const PLATELAYERS_HUT: Part[] = [
   p(B(3.2, 2.4, 2.4), C.brick, [0, 1.2, 0]),
   p(B(3.3, 0.3, 2.5), C.brickDark, [0, 0.15, 0]),
   ...gable(3.2, 2.4, 2.32, 0.6, C.slate, 0.25, 0.14),
@@ -2211,7 +2103,7 @@ const STALL: Part[] = (() => {
 const BUTT: Part[] = [p(Cy(0.34, 0.31, 0.95, 10), '#7a5a40', [0, 0.475, 0]), ...[0.12, 0.48, 0.84].map((y) => p(Cy(0.355, 0.355, 0.06, 10), '#3a3a40', [0, y, 0]))]
 
 /** a stack of split logs under a little lean-to roof (long side along x) */
-const WOODPILE: Part[] = (() => {
+export const WOODPILE: Part[] = (() => {
   const out: Part[] = []
   for (let r = 0; r < 4; r++) for (let i = 0; i < 7 - r; i++) out.push(p(Cy(0.13, 0.13, 0.9, 6), i % 2 ? '#7a5a44' : '#6b5040', [-0.8 + i * 0.27 + r * 0.13, 0.13 + r * 0.24, 0], alongZ))
   out.push(p(B(2.3, 0.06, 1.2), C.slateDark, [0, 1.25, 0], [0.15, 0, 0]), ...[-1.05, 1.05].map((x) => p(B(0.08, 1.25, 0.08), C.woodDark, [x, 0.62, -0.4])))

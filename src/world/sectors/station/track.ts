@@ -25,6 +25,25 @@ export function visiblePts(tr: Track): Pt[] {
   return pts.map((p) => ({ x: p.x, z: p.z, y: bedY(p), dx: p.dx * flip, dz: p.dz * flip }))
 }
 
+/** The laid runs of a track: its visible points split wherever it was taken up (TrackPt.cut) or runs in the
+ * tunnel, each run with at least two points; headings follow the point order. */
+export function visibleRuns(tr: Track): Pt[][] {
+  const P = tr.pts
+  const flip = P.length > 1 && (P[1].x - P[0].x) * P[0].dx + (P[1].z - P[0].z) * P[0].dz < 0 ? -1 : 1
+  const runs: Pt[][] = []
+  let cur: Pt[] = []
+  for (const p of P) {
+    if (p.tunnel || p.cut) {
+      if (cur.length > 1) runs.push(cur)
+      cur = []
+      continue
+    }
+    cur.push({ x: p.x, z: p.z, y: bedY(p), dx: p.dx * flip, dz: p.dz * flip })
+  }
+  if (cur.length > 1) runs.push(cur)
+  return runs
+}
+
 export type TrackSample = { x: number; z: number; y: number; dx: number; dz: number; u: number; v: number }
 export const trackLen = (tr: Track) => tr.pts[tr.pts.length - 1].s
 

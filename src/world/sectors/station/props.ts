@@ -210,17 +210,22 @@ function semaphore(clear: boolean): Prop {
 export const SIGNAL_RED = semaphore(false)
 export const SIGNAL_GREEN = semaphore(true)
 
-/** A buffer stop at the end of a track; the buffers face local +Z (along the track it ends). */
-export const BUFFER_STOP: Prop = buildProp([
+/** A buffer stop's parts; the buffers face local +Z (along the track it ends), a heap of ballast behind it. */
+const bufferStopParts = (heap: boolean): Part[] => [
   ...[-0.72, 0.72].flatMap((x) => [p(B(0.09, 0.12, 2.0), '#5e5552', [x, 0.75, -0.95], [-0.62, 0, 0]), p(B(0.09, 1.3, 0.09), '#5e5552', [x, 0.75, 0])]),
   p(B(2.7, 0.5, 0.36), '#b8322a', [0, 1.25, 0.05]),
   p(B(2.72, 0.1, 0.38), '#f2efe8', [0, 1.36, 0.05]),
   ...[-0.85, 0.85].map((x) => p(Cy(0.2, 0.2, 0.4, 10), '#2b2a2e', [x, 1.22, 0.4], alongZ)),
   ...[-0.85, 0.85].map((x) => p(Cy(0.27, 0.27, 0.06, 10), '#3a3a40', [x, 1.22, 0.62], alongZ)),
-  p(Rock(1, 9, 0.1, 2), '#6d655c', [0, 0.05, -1.5], [0, 0, 0], [1.8, 0.55, 1.1]),
+  ...(heap ? [p(Rock(1, 9, 0.1, 2), '#6d655c', [0, 0.05, -1.5], [0, 0, 0], [1.8, 0.55, 1.1])] : []),
   g(Sp(0.1, 8, 6), PAL.red, [0, 1.6, 0.05], 3),
   p(B(0.2, 0.24, 0.2), PAL.soot, [0, 1.48, 0.05]),
-])
+]
+/** A buffer stop at the end of a track; the buffers face local +Z (along the track it ends). */
+export const BUFFER_STOP: Prop = buildProp(bufferStopParts(true))
+/** The same without the ballast heap, 1.8 m from its buffers to the back of its stays: the heritage platform's two,
+ * between the standing Express and Codemas Central's stair tower (layout.ts) */
+export const BUFFER_STOP_PLAIN: Prop = buildProp(bufferStopParts(false))
 
 export const LEVER_FRAME: Prop = buildProp([
   p(B(1.4, 0.35, 0.5), PAL.woodDark, [0, 0.18, 0]),

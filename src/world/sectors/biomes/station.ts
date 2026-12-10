@@ -42,6 +42,9 @@ export type TrackPt = {
   bridge: boolean
   /** true past the tunnel portal (inside the hill, not drawn) */
   tunnel: boolean
+  /** true where the track was taken up for the ring railway and Codemas Central (train.md §4.6): not drawn, but
+   * kept so every distance along the track, the rail-bed field and the ground it shaped stay as they were */
+  cut: boolean
 }
 export type Track = { id: string; pts: TrackPt[]; gauge: number; corridor: boolean; ballast: boolean }
 
@@ -88,7 +91,7 @@ function param(t0: number, t1: number, f: (t: number) => [number, number], step 
   return out
 }
 
-function finish(id: string, raw: { u: number; v: number; phi: number }[], prof: (u: number, v: number, s: number) => number, o: { gauge?: number; corridor?: boolean; ballast?: boolean; bridge?: (u: number, s: number) => boolean; tunnel?: (u: number, s: number) => boolean } = {}): Track {
+function finish(id: string, raw: { u: number; v: number; phi: number }[], prof: (u: number, v: number, s: number) => number, o: { gauge?: number; corridor?: boolean; ballast?: boolean; bridge?: (u: number, s: number) => boolean; tunnel?: (u: number, s: number) => boolean; cut?: (u: number, s: number, i: number) => boolean } = {}): Track {
   let s = 0
   const pts: TrackPt[] = raw.map((p, i) => {
     if (i > 0) s += Math.hypot(p.u - raw[i - 1].u, p.v - raw[i - 1].v)
@@ -104,6 +107,7 @@ function finish(id: string, raw: { u: number; v: number; phi: number }[], prof: 
       y: prof(p.u, p.v, s),
       bridge: o.bridge?.(p.u, s) ?? false,
       tunnel: o.tunnel?.(p.u, s) ?? false,
+      cut: o.cut?.(p.u, s, i) ?? false,
     }
   })
   return { id, pts, gauge: o.gauge ?? 1.435, corridor: o.corridor ?? true, ballast: o.ballast ?? true }
@@ -131,24 +135,50 @@ export const MINE = { u: 528, v: -86, terraceU: 518, terraceV: -76, terraceY: 8.
 export const TURNTABLE = { u: STATION.u0 - 42 * Math.cos(STATION.phi), v: STATION.v0 - 42 * Math.sin(STATION.phi), r: 6 }
 export const STALLS = [200, 223, 246, 269].map((d) => d * DEG)
 
+const SH = { hu: Math.cos(STATION.phi), hv: Math.sin(STATION.phi) }
+/** distance along the station straight from its start to the foot of the old POI's centre (r 330 on the spoke):
+ * the station POI's S frame has x = 0 there (station/poi.ts) */
+const T_POI = (330 - STATION.u0) * SH.hu + (0 - STATION.v0) * SH.hv
+
+/**
+ * The ring railway's cut (train.md §4.6): the yard road ends at a buffer stop at u 226, short of Central's portico,
+ * and the heritage platform's tracks begin beyond Central's footprint (u 306); between them MAIN (the r 80 curve and
+ * the station straight's inner end), the loop's inner end and the whole turntable spur are taken up. HERITAGE_X is
+ * where each is laid from in the POI's S frame (x along track 1; the straight's points stand 1 m apart, at S x ≈ k −
+ * 0.97): MAIN from S x −12.97 (u 307.7), the loop from S x −7.97, where it has opened out to 4.4 m from track 1.
+ * MAIN's buffer stop stands at S x −12.7 (MAIN_CUT.stop), against the buffers of the standing Express's last coach
+ * (S x −12.1), its stays ending at u 306, where Central's stair tower begins (central-notes 13).
+ */
+export const YARD_END_U = 226
+export const HERITAGE_X = { main: -13.2, loop: -8 }
+/** where MAIN's heritage buffer stop stands, in S x */
+const HERITAGE_STOP_X = -12.7
+/** MAIN's distance along where it is taken up (s0 … s1) and at the centre of its heritage buffer stop */
+export const MAIN_CUT = {
+  s0: YARD_END_U - 172,
+  s1: 61.3 + 80 * 40 * DEG + T_POI + HERITAGE_X.main,
+  stop: 61.3 + 80 * 40 * DEG + T_POI + HERITAGE_STOP_X,
+}
+
 const mainRaw = turtle(172, YARD_V, 0, [{ s: 61.3 }, { r: 80, deg: 40 }, { s: STATION.len }, { r: 110, deg: -40 }, { s: 190.7 }])
 const MAIN = finish('main', mainRaw, (u) => mainY(u), {
   bridge: (u, s) => s > 250 && u > VIADUCT.u0 && u < VIADUCT.u1,
   tunnel: (u, s) => s > 250 && u > PORTAL_U,
+  cut: (_u, s) => s > MAIN_CUT.s0 + 0.3 && s < MAIN_CUT.s1 - 0.3,
 })
 
-const SH = { hu: Math.cos(STATION.phi), hv: Math.sin(STATION.phi) }
 /** +Z of the station frame (toward the arriving side, track 2) in (u, v) */
 export const STATION_N = { nu: -SH.hv, nv: SH.hu }
 /** a point on track 1 of the station straight, t metres from its start, offset `o` m toward track 2 */
 export const stationUV = (t: number, o = 0): [number, number] => [STATION.u0 + SH.hu * t + STATION_N.nu * o, STATION.v0 + SH.hv * t + STATION_N.nv * o]
 
 const loopOff = (t: number) => 4.6 * smoothstep(25, 37, t) * (1 - smoothstep(76, 88, t))
-const LOOP = finish('loop', param(25, 88, (t) => stationUV(t, loopOff(t))), () => 0)
+// (sampled every metre of t from 25: point i stands at t = 25 + i)
+const LOOP = finish('loop', param(25, 88, (t) => stationUV(t, loopOff(t))), () => 0, { cut: (_u, _s, i) => 25 + i < T_POI + HERITAGE_X.loop - 0.3 })
 
 const sidingA = finish('sidingA', param(226, 176, (u) => [u, YARD_V + 7.8 * smoothstep(226, 211, u)]), () => 0)
 const sidingB = finish('sidingB', param(206, 180, (u) => [u, YARD_V + 7.8 + 7.8 * smoothstep(206, 191, u)]), () => 0)
-const spur = finish('spur', param(0, 42 - TURNTABLE.r - 0.3, (t) => [STATION.u0 - SH.hu * t, STATION.v0 - SH.hv * t]), () => 0)
+const spur = finish('spur', param(0, 42 - TURNTABLE.r - 0.3, (t) => [STATION.u0 - SH.hu * t, STATION.v0 - SH.hv * t]), () => 0, { cut: () => true })
 const stalls = STALLS.map((a, i) => finish(`stall${i}`, param(TURNTABLE.r + 0.4, 19.5, (t) => [TURNTABLE.u + Math.cos(a) * t, TURNTABLE.v + Math.sin(a) * t]), () => 0))
 
 const branchY0 = mainY(JUNCTION_U)
@@ -520,6 +550,24 @@ export const KEEP_CLEAR: [number, number, number][] = [
   [509.5, -85.0, 9.0], [511.5, -14.0, 6.8], [512.2, 70.7, 4.2], [515.2, 60.2, 5.2], [519.1, -33.3, 4.6], [523.2, -54.8, 17.4],
   [531.0, -92.0, 4.6], [536.0, 84.5, 5.3], [552.4, 73.6, 5.0],
 ]
+/**
+ * The set pieces the ring railway moved out of Codemas Central's footprint (train.md §4.6): the first railway cottage
+ * (its centre; it faces -v, its garden toward Central) and the allotments (shifted whole by this much in u and v).
+ * KEEP_CLEAR_MOVED keeps the shared pines and boulders off them through the biome's pineVeto, after every draw is made,
+ * so the rest of the forest stays exactly as it was; KEEP_CLEAR still lists where they stood (it shapes the density,
+ * and a change there would re-roll every pine after it).
+ */
+export const COTTAGE_1: [number, number] = [238.8, 48.2]
+export const ALLOTMENTS_SHIFT: [number, number] = [11, 21.5]
+export const KEEP_CLEAR_MOVED: [number, number, number][] = [
+  [COTTAGE_1[0], COTTAGE_1[1] - 1.2, 10],
+  [244 + ALLOTMENTS_SHIFT[0], 27 + ALLOTMENTS_SHIFT[1], 13.5],
+]
+const movedClear = (x: number, z: number) => {
+  const u = uOf(x, z), v = vOf(x, z)
+  return KEEP_CLEAR_MOVED.some(([ku, kv, kr]) => (u - ku) ** 2 + (v - kv) ** 2 < kr * kr)
+}
+
 const keepClear = (u: number, v: number) => {
   for (const k of KEEP_CLEAR) {
     const du = u - k[0], dv = v - k[1]
@@ -568,4 +616,4 @@ function rocks(x: number, z: number, _r: number, _off: number) {
   return 0.45
 }
 
-export const BIOME: Biome = { pines, rocks, pineTint: '#f2f0ec', height, color }
+export const BIOME: Biome = { pines, rocks, pineTint: '#f2f0ec', pineVeto: movedClear, height, color }

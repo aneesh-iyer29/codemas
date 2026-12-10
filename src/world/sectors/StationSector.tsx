@@ -17,7 +17,7 @@ import { groundHeight } from '../shape'
 import { glowMaterial, InstancedProps, type Item, PropInstances, PropMesh, propMaterial, propMaterialBare, StaticColliders, type Prop } from './scatter'
 import { OX, OZ, PX, PZ, STALLS, STATION, TRACKS } from './biomes/station'
 import { FONT_DISPLAY } from '../places/kit'
-import { ballastGeometry, railGeometry, SLEEPER_H, visiblePts } from './station/track'
+import { ballastGeometry, railGeometry, SLEEPER_H, visibleRuns } from './station/track'
 import * as P from './station/props'
 import { CROW, CROW_FLY, PIGEON, PUFF, RABBIT } from './station/critters'
 import { DOE, FALLEN_LOG, FOX, HEDGE, JUNIPER, REEDS, SHEEP, SHEEP_GRAZING, SLEDGE, SNOWMAN, STAG } from './station/more'
@@ -132,7 +132,8 @@ function mats() {
 
 function Tracks({ L, sleeperRef }: { L: Layout; sleeperRef: RefObject<THREE.Group | null> }) {
   const data = useMemo(() => {
-    const tracks = [...TRACKS.map((t) => ({ pts: visiblePts(t), gauge: t.gauge })), ...L.stubs.map((pts) => ({ pts, gauge: 1.435 }))]
+    // (laid runs only: the stretches taken up for the ring railway are not drawn, biomes/station.ts MAIN_CUT)
+    const tracks = [...TRACKS.flatMap((t) => visibleRuns(t).map((pts) => ({ pts, gauge: t.gauge }))), ...L.stubs.map((pts) => ({ pts, gauge: 1.435 }))]
     const ng = L.narrow.map((pts) => ({ pts, gauge: 0.6 }))
     return {
       ballast: ballastGeometry(tracks.map((t) => t.pts)),
