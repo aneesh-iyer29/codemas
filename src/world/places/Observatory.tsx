@@ -108,10 +108,12 @@ export function Observatory() {
         <Merged name="obs-interior" prop={b.inside} mat={propMaterialBare()} shadow={false} />
       </Detail>
       <instancedMesh ref={smoke} name="air-smoke" args={[ICO1, smokeMaterial(), PUFFS]} frustumCulled={false} />
+      {/* at 0.4 the title's ink stays within 1.2 m of the sign's centre, inside its posts (inner faces 1.35 m out,
+          standing 0.12 m proud of the lettering), so the posts don't clip it from the ramp foot or the walk */}
       <Text
         name="obs-sign-text"
         font={FONT_DISPLAY}
-        fontSize={0.5}
+        fontSize={0.4}
         color="#ffe7a8"
         outlineWidth={0.012}
         outlineColor="#0e1630"
