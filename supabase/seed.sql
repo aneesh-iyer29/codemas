@@ -1,12 +1,13 @@
--- Placeholder questions: one per day, released at noon US Eastern, Dec 14 to Dec 25 2026.
--- As each puzzle is written, edit its row in the Supabase dashboard (Table editor -> questions) and add its answer
--- (Table editor -> answers: one row per day, with day and answer).
+-- The beta's placeholder questions (schema public): one per day, released at noon US Eastern, Dec 14 to Dec 25 2026.
+-- The real event's own placeholders are in live.questions (0003_live_edition.sql); real puzzles are written there, as
+-- README.md "Writing a day's puzzle" says. A rehearsal moves these rows' release_at by its VITE_SCHEDULE_SHIFT_DAYS.
 --   clue     : what the present under the tree says. It should point players to where the gift is hidden
 --   hide     : where the locked gift lies, as a named spot: {"poi": "library", "spot": "armchair"}. See the
 --              "Hiding spots" table in README.md. Optional x/y/z nudge it in metres (+z toward the tree)
 --   prompt   : the question, shown in the pop-up once the gift is found
 --   pdf_path : optional printable version, uploaded to the private `questions` storage bucket
---              (Storage -> questions -> upload 'day-01.pdf', then put 'day-01.pdf' here)
+-- 0003 locks the beta's questions and answers against edits (beta_puzzles_locked); this session unlocks them.
+set codemas.edit_beta = 'on';
 insert into public.questions (day, title, clue, hide, prompt, release_at)
 select d,
        'Day ' || d,
