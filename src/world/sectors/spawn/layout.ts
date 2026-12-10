@@ -9,6 +9,7 @@
  * already placed, and the lanes. Rejected placements are counted in `rejects` (for the dev harness).
  */
 import * as THREE from 'three'
+import { itemBox, itemClear, railClear } from '../../rail/clear'
 import { railBlocked, trackCoords } from '../../rail/route'
 import { groundHeight, rng } from '../../shape'
 import type { Item, Shape } from '../scatter'
@@ -133,6 +134,32 @@ export function buildLayout(): Layout {
   const cats: Critters['cats'] = []
   const runs: V3[][] = []
   const rej = (k: string) => (rejects[k] = (rejects[k] ?? 0) + 1)
+  /**
+   * What the railway takes up (see THE RAILWAY, near the end): items, shapes, pieces, lanes and smoke still laid out
+   * where they stood before the line came, so that everything placed after them is unchanged, and dropped at the end.
+   * `mark()` before a stretch of layout and `dropSince(mark)` after it takes up all that stretch added.
+   */
+  const dropped = new Set<object>()
+  type Mark = { items: Map<string, number>; shapes: number; pieces: number; lanes: number; smoke: number }
+  const mark = (): Mark => ({
+    items: new Map(Object.entries(items).map(([f, l]) => [f, l!.length])),
+    shapes: shapes.length,
+    pieces: pieces.length,
+    lanes: lanes.length,
+    smoke: smoke.length,
+  })
+  const since = (m: Mark) => {
+    const out: object[] = []
+    for (const [f, l] of Object.entries(items)) for (let i = m.items.get(f) ?? 0; i < l!.length; i++) out.push(l![i])
+    for (let i = m.shapes; i < shapes.length; i++) out.push(shapes[i])
+    for (let i = m.pieces; i < pieces.length; i++) out.push(pieces[i])
+    for (let i = m.lanes; i < lanes.length; i++) out.push(lanes[i])
+    for (let i = m.smoke; i < smoke.length; i++) out.push(smoke[i])
+    return out
+  }
+  const dropSince = (m: Mark) => {
+    for (const o of since(m)) dropped.add(o)
+  }
 
   // ---- occupancy: footprints of what's placed (oriented rectangles, world space) and lanes (sector space)
   type Foot = { x: number; z: number; c: number; s: number; hx: number; hz: number }
@@ -302,9 +329,10 @@ export function buildLayout(): Layout {
     }
     return Math.min(lo + 0.85, Math.max(hi - 0.45, lo + 0.55 * (hi - lo))) - 0.04
   }
-  const house = (f: Fam, u: number, v: number, yaw: number): number | null => {
+  /** a cottage with its collider and chimney smoke (`force`: whatever footprints already stand there) */
+  const house = (f: Fam, u: number, v: number, yaw: number, force = false): number | null => {
     const bb = famBox(f)
-    for (const [lx, lz] of [[0, 0], [bb.min.x, bb.min.z], [bb.max.x, bb.min.z], [bb.min.x, bb.max.z], [bb.max.x, bb.max.z]]) {
+    for (const [lx, lz] of force ? [] : [[0, 0], [bb.min.x, bb.min.z], [bb.max.x, bb.min.z], [bb.min.x, bb.max.z], [bb.max.x, bb.max.z]]) {
       const [cu, cv] = toUV(u, v, yaw, lx * 0.85, lz * 0.85)
       if (hits(cu, cv, 0.4)) return rej(`${f}:occupied`), null
     }
@@ -514,6 +542,18 @@ export function buildLayout(): Layout {
       ;(items['air-lanterns'] ??= []).push({ x: (tx + sx) / 2, y: (ty + sy) / 2 + 0.35, z: (tz + sz) / 2, ry: Math.atan2(-dz, dx), rz: Math.atan2(sy - ty, len), sx: Math.hypot(len, sy - ty) / 10, sy: 0.6, sz: 1 })
     }
   }
+  /** the sleigh carriage: a horse and a red sleigh at (cu, cv), facing the tree */
+  const sleighCarriage = (cu: number, cv: number) => {
+    const cyaw = yawDir(-1, 0)
+    const y = levelY(cu, cv, cyaw, -1, 1, -2, 4)
+    const a = new Asm()
+    L.sleigh(a)
+    pieces.push({ group: 'market-row', built: a.build(), x: -cv, y, z: cu, yaw: cyaw, s: 0.9 })
+    const [hu, hv] = toUV(cu, cv, cyaw, 0, 3.9)
+    put('horses', hu, hv, cyaw, { free: true })
+    colBox(cu, cv, cyaw, y, 0, 1.0, 0.8, 1.0, 1.0, 3.6)
+    occupy(cu, cv, cyaw, 1.6, 4.4, 0, 1.4)
+  }
   // Market Row: four shops in an arc facing the plaza, with the horse-drawn sleigh by the post office
   {
     const kinds = ['bakery', 'toys', 'sweets', 'post'] as const
@@ -530,29 +570,24 @@ export function buildLayout(): Layout {
         smoke.push([x, y + c[1], z])
       }
     })
-    // the sleigh carriage (a horse and a red sleigh) parked along the lane toward the tree
-    const cu = 299.5, cv = 53.5, cyaw = yawDir(-1, 0)
-    const y = levelY(cu, cv, cyaw, -1, 1, -2, 4)
-    const sleighBuilt = (() => {
-      const a = new Asm()
-      L.sleigh(a)
-      return a.build()
-    })()
-    pieces.push({ group: 'market-row', built: sleighBuilt, x: -cv, y, z: cu, yaw: cyaw, s: 0.9 })
-    const [hu, hv] = toUV(cu, cv, cyaw, 0, 3.9)
-    put('horses', hu, hv, cyaw, { free: true })
-    colBox(cu, cv, cyaw, y, 0, 1.0, 0.8, 1.0, 1.0, 3.6)
-    occupy(cu, cv, cyaw, 1.6, 4.4, 0, 1.4)
+    // the sleigh carriage parked along the lane toward the tree (rebuilt 2.8 m on in THE RAILWAY, out of the way of
+    // cottage-e, which the halt moves outward)
+    const m = mark()
+    sleighCarriage(299.5, 53.5)
+    dropSince(m)
   }
 
   // =========================================================================================================
   // THE GRAND AVENUE (the sightline corridor: nothing taller than 1 m)
 
-  type RowHouse = { f: Fam; u: number; side: 1 | -1; y: number; v: number; yaw: number; front: number; back: number }
+  /** a row house; `to`: where the railway moved it (it stands here in the layout, and is rebuilt there at the end) */
+  type RowHouse = { f: Fam; u: number; side: 1 | -1; y: number; v: number; yaw: number; front: number; back: number; to?: number }
   const rowHouses: RowHouse[] = []
-  const ROW: [Fam, number, 1 | -1][] = [
-    ['cottage-a', 146, 1], ['cottage-d', 163.5, 1], ['cottage-c', 175.5, 1], ['cottage-b', 239, 1], ['cottage-e', 290, 1],
-    ['cottage-c', 144, -1], ['cottage-a', 163, -1], ['cottage-e', 174.5, -1], ['cottage-b', 240, -1], ['cottage-d', 258, -1], ['cottage-a', 276, -1],
+  // (the line crosses the avenue at u 277.5: cottage-a at 276 stood on it and goes to 290, past it; cottage-e's lean-to
+  // reached into Hollyberry halt's reserve, so it goes 2.5 m outward)
+  const ROW: [Fam, number, 1 | -1, number?][] = [
+    ['cottage-a', 146, 1], ['cottage-d', 163.5, 1], ['cottage-c', 175.5, 1], ['cottage-b', 239, 1], ['cottage-e', 290, 1, 292.5],
+    ['cottage-c', 144, -1], ['cottage-a', 163, -1], ['cottage-e', 174.5, -1], ['cottage-b', 240, -1], ['cottage-d', 258, -1], ['cottage-a', 276, -1, 290],
   ]
   // where garden paths and lanes cross the avenue's borders (per side): the doors of the row houses, the chapel and inn lanes
   const crossAt = (side: number) => [
@@ -620,10 +655,10 @@ export function buildLayout(): Layout {
   // =========================================================================================================
   // STRIP COTTAGES lining the avenue (front gardens inside the corridor are all low)
 
-  for (const [f, u, side] of ROW) {
+  /** a row house at u on a side, slid out from the corridor edge until its whole footprint (eaves, porch, lights) clears it by 0.7 m */
+  const rowHouse = (f: Fam, u: number, side: 1 | -1, force = false): RowHouse | null => {
     const bb = famBox(f)
     const yaw = side > 0 ? Math.PI / 2 : -Math.PI / 2
-    // slide it out from the corridor edge until its whole footprint (eaves, porch, lights) clears it by 0.7 m
     let av = sightHalf(u) - 2
     const clear = (a: number) => {
       for (const [lx, lz] of [[bb.min.x, bb.max.z], [bb.max.x, bb.max.z], [bb.min.x, bb.min.z], [bb.max.x, bb.min.z]]) {
@@ -634,14 +669,21 @@ export function buildLayout(): Layout {
     }
     while (!clear(av) && av < 120) av += 0.25
     const v = side * av
-    const y = house(f, u, v, yaw)
-    if (y === null) continue
-    rowHouses.push({ f, u, side, y, v, yaw, front: av - bb.max.z, back: av - bb.min.z })
+    const y = house(f, u, v, yaw, force)
+    return y === null ? null : { f, u, side, y, v, yaw, front: av - bb.max.z, back: av - bb.min.z }
+  }
+  for (const [f, u, side, to] of ROW) {
+    const m = mark()
+    const h = rowHouse(f, u, side)
+    if (to !== undefined) dropSince(m)
+    if (h) rowHouses.push({ ...h, to })
   }
 
-  // front gardens: a picket fence with a gate, a garden path, low bushes, a little snowman, lanterns
-  const gardenR = rng(61)
-  for (const h of rowHouses) {
+  /**
+   * A row house's front garden: a picket fence with a gate, a garden path, low bushes, a little snowman, lanterns. The
+   * path runs on to the avenue, or (`toRing`, for the houses past the line) to the ring lane round the plaza.
+   */
+  const garden = (h: RowHouse, r: () => number, toRing = false) => {
     const hd = HOUSE[h.f]!
     const bb = famBox(h.f)
     const doorU = toUV(h.u, h.v, h.yaw, hd.door, 0)[0]
@@ -665,19 +707,26 @@ export function buildLayout(): Layout {
       for (let dv = 1; dv <= 5.2; dv += 2) sides.push(put('pickets', h.u + e * half, s * (fv + dv), 0, { free: true, sink: 0.03, sx: 1 }) ? lastOf('pickets') : null)
       runCols(sides, 0, 1, 0.06, 0.96, 1.11, 0.12)
     }
-    // the garden path from the door to the gate and on to the avenue
-    lane([[doorU, s * (h.front - 0.2)], [doorU, s * fv], [doorU + (h.u > doorU ? 0.6 : -0.6), s * 3.2]], 1.4, '#ddd0b5', 0.1, false)
-    segs.push({ au: doorU, av: s * h.front, bu: doorU, bv: s * 3.2, hw: 0.8 })
+    // the garden path from the door to the gate and on to the avenue (or the ring lane)
+    const ev = toRing ? Math.sqrt(41.5 ** 2 - (PLAZA.u - doorU) ** 2) : 3.2
+    lane([[doorU, s * (h.front - 0.2)], [doorU, s * fv], [doorU + (h.u > doorU ? 0.6 : -0.6), s * ev]], 1.4, '#ddd0b5', 0.1, false)
+    segs.push({ au: doorU, av: s * h.front, bu: doorU, bv: s * ev, hw: 0.8 })
     // inside the garden: lanterns by the gate, bushes, a little snowman, sometimes presents or a wreath bed
     put('snow-lanterns', doorU - 1.3, s * (fv + 0.6), 0, { free: true })
     put('snow-lanterns', doorU + 1.3, s * (fv + 0.6), 0, { free: true })
     const other = h.u + (doorU > h.u - 0.1 ? -1 : 1) * (half * 0.55)
-    put('snowmen-small', other, s * (fv + 2.6), yawDir(0, -s) + (gardenR() - 0.5), { s: 0.85, free: true })
+    put('snowmen-small', other, s * (fv + 2.6), yawDir(0, -s) + (r() - 0.5), { s: 0.85, free: true })
     put('red-bushes', h.u - half + 1.0, s * (h.front - 0.8), 0, { free: true })
     put('red-bushes', h.u + half - 1.0, s * (h.front - 0.8), 1, { free: true })
-    if (gardenR() < 0.5) put('gift-piles', other + 1.2, s * (fv + 1.4), gardenR() * 6, { free: true })
-    else put('holly-bushes', other + 1.4, s * (fv + 1.2), gardenR() * 6, { s: 0.85, free: true })
+    if (r() < 0.5) put('gift-piles', other + 1.2, s * (fv + 1.4), r() * 6, { free: true })
+    else put('holly-bushes', other + 1.4, s * (fv + 1.2), r() * 6, { s: 0.85, free: true })
     occupy(h.u, s * (fv + 2.9), 0, 3.1, half)
+  }
+  const gardenR = rng(61)
+  for (const h of rowHouses) {
+    const m = mark()
+    garden(h, gardenR)
+    if (h.to !== undefined) dropSince(m)
   }
   // the crashed sled: a picket knocked askew with a sled nose-down in it, at the − side cottage by u 163
   {
@@ -998,6 +1047,16 @@ export function buildLayout(): Layout {
       }
     }
     const BED: [Fam, number][] = [['red-bushes', 1], ['holly-bushes', 0.9], ['gift-piles', 0.85], ['gumdrops', 1.0], ['snowballs', 1], ['wreath-beds', 0.5], ['red-bushes', 1.1]]
+    /** whether the railway's 4.5 m keep reaches into a room: the line runs through it, and it is taken up whole */
+    const onLine = (u0: number, u1: number, a: number, b: number) => {
+      for (let i = 0; i <= 8; i++)
+        for (let j = 0; j <= 8; j++) {
+          const u = u0 + ((u1 - u0) * i) / 8, v = a + ((b - a) * j) / 8
+          trackCoords(-v, u, tc)
+          if (Math.abs(tc.d) < 4.5) return true
+        }
+      return false
+    }
     for (const side of [1, -1] as const) {
       for (let k = 0; k < 12; k++) {
         for (let col = 0; col < 2; col++) {
@@ -1008,6 +1067,7 @@ export function buildLayout(): Layout {
             while (b - a >= 8 && blocked(u0, u1, side * a, side * b)) b -= 1
             if (b - a < 8 || blocked(u0, u1, side * a, side * b)) continue
             const uc = (u0 + u1) / 2, vc = (a + b) / 2
+            const m = mark()
             hedgeLine([u0, side * a], [u1, side * a], [[0.5, 2.4]])
             hedgeLine([u0, side * b], [u1, side * b], [[0.5, 2.0]])
             hedgeLine([u0, side * (a + 0.7)], [u0, side * (b - 0.7)], [[0.5, 2.0]])
@@ -1021,6 +1081,7 @@ export function buildLayout(): Layout {
               put(bf, uc + du * (u1 - u0) * 0.3, side * (vc + dv * (b - a) * 0.3), gr() * 6, { free: true, s: bs, sink: 0.03 })
             }
             occupy(uc, side * vc, 0, (b - a) / 2 + 0.4, (u1 - u0) / 2 + 0.4)
+            if (onLine(u0, u1, side * a, side * b)) dropSince(m)
             break
           }
         }
@@ -1965,6 +2026,83 @@ export function buildLayout(): Layout {
         }
       }
     }
+  }
+
+  // =========================================================================================================
+  // THE RAILWAY (train.md §4.4, §4.7, §4.8). The ring line crosses the avenue at u 277.5 (θ 180) and Hollyberry halt
+  // stands beside it at θ 188.96–196.14, d +1.7…+8. Everything above is laid out as it stood before the line came, so
+  // that nothing else in the village moves (each pass draws from its own stream and steers round what is already
+  // placed), and the line takes its corridor here:
+  // - the two cottages it displaced are rebuilt off it with their gardens (cottage-a 14 m on, past the line; cottage-e
+  //   2.5 m out, its lean-to clear of the halt's reserve), and the sleigh carriage beside cottage-e 2.8 m on;
+  // - the lane from the halt's ramp foot to the ring lane round the plaza;
+  // - whatever those new footprints and lanes cover goes;
+  // - then whatever stands within 6 m of the line or in the halt's reserve (out to d 11 behind the platform) goes, as
+  //   the two garden rooms the line runs through went above.
+  // The crossing on the avenue (flush deck, ground lamps, bollards) and the halt itself are the rail feature's.
+  {
+    const f0 = feet.length, s0 = segs.length
+    const m = mark()
+    sleighCarriage(302.3, 53.5)
+    rowHouses.forEach((h, i) => {
+      if (h.to === undefined) return
+      const nh = rowHouse(h.f, h.to, h.side, true)
+      if (nh) garden(nh, rng(2770 + i), true)
+    })
+    const HALT_LANE: V2[] = [[281, 45], [294.5, 29.2]]
+    lane(HALT_LANE, 2.6, '#e2d6bd', 0.08, false)
+    segs.push({ au: HALT_LANE[0][0], av: HALT_LANE[0][1], bu: HALT_LANE[1][0], bv: HALT_LANE[1][1], hw: 1.3 })
+    const fresh = new Set(since(m))
+    const newFeet = feet.slice(f0), newSegs = segs.slice(s0)
+    /** whether a circle of radius r round world (x, z) reaches the new footprints or lanes */
+    const under = (x: number, z: number, r: number) => {
+      for (const f of newFeet) {
+        const dx = x - f.x, dz = z - f.z
+        if (Math.abs(dx * f.c - dz * f.s) < f.hx + r && Math.abs(dx * f.s + dz * f.c) < f.hz + r) return true
+      }
+      const u = z, v = -x
+      for (const g of newSegs) {
+        const du = g.bu - g.au, dv = g.bv - g.av, l2 = du * du + dv * dv || 1
+        const t = Math.max(0, Math.min(1, ((u - g.au) * du + (v - g.av) * dv) / l2))
+        if ((g.au + du * t - u) ** 2 + (g.av + dv * t - v) ** 2 < (g.hw + r) ** 2) return true
+      }
+      return false
+    }
+    // (the world boxes of the items that go: a collider standing inside one goes with it)
+    const goneBoxes: [number, number, number, number][] = []
+    for (const [f, list] of Object.entries(items) as [Fam, Item[]][]) {
+      const b = famBox(f)
+      const lb = [b.min.x, b.max.x, b.min.z, b.max.z] as const
+      for (const it of list) {
+        if (dropped.has(it)) continue
+        const sx = it.sx ?? it.s ?? 1, sz = it.sz ?? it.s ?? 1
+        // (its footprint's box in world space, a little over for tilts, sampled as the rail's conflict check samples it)
+        if ((!fresh.has(it) && under(it.x, it.z, Math.max(b.max.x - b.min.x, b.max.z - b.min.z) * 0.5 * Math.max(sx, sz))) || !itemClear(it, lb)) {
+          dropped.add(it)
+          goneBoxes.push(itemBox(it, lb))
+        }
+      }
+    }
+    for (const sh of shapes) {
+      if (dropped.has(sh)) continue
+      const ext = sh.kind === 'box' ? Math.hypot(sh.hx, sh.hz) : sh.r
+      if (!fresh.has(sh) && under(sh.x, sh.z, ext)) dropped.add(sh)
+      else if (goneBoxes.some(([x0, z0, x1, z1]) => sh.x >= x0 && sh.x <= x1 && sh.z >= z0 && sh.z <= z1)) dropped.add(sh)
+    }
+    for (const p of smoke) if (!railClear(p[0], p[2])) dropped.add(p)
+    const keep = <T,>(a: T[]) => {
+      let j = 0
+      for (const o of a) if (!dropped.has(o as object)) a[j++] = o
+      a.length = j
+    }
+    for (const [f, list] of Object.entries(items) as [Fam, Item[]][]) {
+      keep(list)
+      if (!list.length) delete items[f]
+    }
+    keep(shapes)
+    keep(pieces)
+    keep(lanes)
+    keep(smoke)
   }
 
   // =========================================================================================================

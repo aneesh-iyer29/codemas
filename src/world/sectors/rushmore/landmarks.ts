@@ -443,8 +443,12 @@ function scaleModel(a: Asm, pos: V3) {
 export function sculptorsCamp() {
   const a = new Asm()
   const cols: LShape[] = []
-  // workshop shed at the back
-  a.at([0, 0, -7], 0, () => {
+  // The ring line passes 11 m behind the camp's middle (its line in this frame: x + z = -15.6), so the shed and the tall
+  // scaffold, which stood at the back, stand clear of it (train.md §4.8): the shed at the front left, turned to face
+  // the camp, and the tall scaffold where the shed's right end was
+  const SHED: [number, number, number] = [-6.5, 6.5, (3 * Math.PI) / 4]
+  // workshop shed
+  a.at([SHED[0], 0, SHED[1]], SHED[2], () => {
     a.box(7.0, 3.2, 4.4, PAL.timberLt, [0, 1.6, 0])
     for (let i = 0; i < 9; i++) a.box(0.05, 3.1, 0.04, PAL.timber, [-3.2 + i * 0.8, 1.55, 2.21])
     for (const s of [-1, 1]) a.box(7.8, 0.2, 2.9, PAL.timberDk, [0, 3.85, s * 1.2], [s * 0.5, 0, 0])
@@ -457,11 +461,11 @@ export function sculptorsCamp() {
     a.cyl(0.17, 0.17, 2.4, PAL.ironDk, [2.6, 4.6, -0.8], 0, 8)
     a.box(3.0, 0.5, 0.1, PAL.weathered, [0, 3.1, 2.3])
   })
-  cols.push(box(0, 1.6, -7, 3.5, 1.6, 2.2))
+  cols.push(box(SHED[0], 1.6, SHED[1], 3.5, 1.6, 2.2, SHED[2]))
   // two scaffold towers
-  a.at([-7.5, 0, -3], 0.3, () => scaffold(a, 10))
+  a.at([4.2, 0, -6.6], 0.3, () => scaffold(a, 10))
   a.at([7.8, 0, -2.5], -0.25, () => scaffold(a, 8))
-  cols.push(box(-7.5, 5, -3, 1.7, 5, 1.7, 0.3), box(7.8, 4, -2.5, 1.7, 4, 1.7, -0.25))
+  cols.push(box(4.2, 5, -6.6, 1.7, 5, 1.7, 0.3), box(7.8, 4, -2.5, 1.7, 4, 1.7, -0.25))
   // long trestle table with the scale model, facing the mountain (+z)
   a.at([0, 0, 1.5], 0, () => {
     a.box(4.6, 0.12, 1.5, PAL.timberLt, [0, 0.92, 0])

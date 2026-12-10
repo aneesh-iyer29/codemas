@@ -9,10 +9,12 @@
  *  - the garden: bamboo groves, maples, snowy pines and boulders round the pad edge, ferns and moss between
  */
 import * as THREE from 'three'
+import { faceTreeYaw } from '../../../lib/config'
+import { itemClear, type LocalBox } from '../../rail/clear'
 import { rng } from '../../shape'
 import { buildProp, type Item, type Part, type Prop } from '../scatter'
 import { basaltCapGeo, basaltGeo, box, C, cyl, gableGeo, mergeAll, paint, rockGeo, rod, sph } from './kit'
-import { POI_POOLS, POI_RYOKAN, POI_STALL, POI_TUB, stallToPoi } from './poi'
+import { POI_HOUR, POI_POOLS, POI_RYOKAN, POI_STALL, POI_TUB, poiToWorld, stallToPoi } from './poi'
 import { buildPools } from './pools'
 
 type V3 = [number, number, number]
@@ -580,5 +582,22 @@ export function garden() {
       if (ferns.length < 84) ferns.push(it(x, z, rand() * 6, 0.8 + rand() * 0.6, -0.05))
     } else if (moss.length < 64) moss.push(it(x, z, rand() * 6, 0.8 + rand() * 0.8, -0.08))
   }
-  return { bamboo: bamboo.map((l) => keep(l, 0)), maples: maples.map((l) => keep(l, 0)), pines: keep(pines, 0), boulders: keep(boulders, 0), ferns, moss }
+  // and off the railway: Steam Hollow halt's reserve reaches the garden's arrival side (train.md §4.8). The props'
+  // geometry boxes (local x0, x1, z0, z1 at scale 1), turned into the world with the POI:
+  const yaw = faceTreeYaw(POI_HOUR)
+  const rail = <T extends Item>(list: T[], b: LocalBox) =>
+    list.filter((i) => {
+      const [x, z] = poiToWorld(i.x, i.z)
+      return itemClear({ ...i, x, z, ry: (i.ry ?? 0) + yaw }, b)
+    })
+  const BAMBOO: LocalBox[] = [[-2.64, 2.46, -2.16, 2.04], [-2.58, 2.04, -2.72, 2.16], [-2.27, 2.58, -2.29, 2.47]]
+  const MAPLE: LocalBox[] = [[-4.45, 4.26, -3.96, 3.96], [-3.99, 4.65, -4.14, 3.66]]
+  return {
+    bamboo: bamboo.map((l, i) => rail(keep(l, 0), BAMBOO[i])),
+    maples: maples.map((l, i) => rail(keep(l, 0), MAPLE[i])),
+    pines: rail(keep(pines, 0), [-3.89, 3.85, -3.9, 3.87]),
+    boulders: rail(keep(boulders, 0), [-1.09, 1.1, -1.06, 1.01]),
+    ferns: rail(ferns, [-0.81, 0.82, -0.73, 0.72]),
+    moss: rail(moss, [-0.85, 1.05, -0.75, 0.75]),
+  }
 }

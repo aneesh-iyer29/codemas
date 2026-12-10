@@ -26,8 +26,14 @@ export type Ctx = {
   flames: Item[]
   items: Record<string, Item[]>
   perches: { x: number; y: number; z: number; ry: number }[]
+  /** each item with the number of shapes there were when it came (the layout's railway pass takes an item's colliders,
+   * the ones made for it right after it, with the item) */
+  added?: [Item, number][]
 }
-export const push = (cx: Ctx, fam: string, it: Item) => (cx.items[fam] ??= []).push(it)
+export const push = (cx: Ctx, fam: string, it: Item) => {
+  ;(cx.added ??= []).push([it, cx.shapes.length])
+  return (cx.items[fam] ??= []).push(it)
+}
 
 const _c = new THREE.Color()
 const _tip = new THREE.Vector3()

@@ -331,8 +331,9 @@ export function crown(cx: Ctx) {
 /** A treasure chest frozen into the floor of the second crevasse (seen from the rim). */
 export function frozenChest(cx: Ctx) {
   const c = CREVASSES[1]
-  // just past the ramp into the crevasse, so it is seen from the ramp and the near rim
-  const p = crevassePoint(c, 0.27)
+  // at the foot of the ramp into the crevasse, so it is seen from the ramp and the near rim (and 6 m clear of the
+  // ring line, which bridges the crevasse a few metres on: train.md §4.8)
+  const p = crevassePoint(c, 0.21)
   const y = meshY(p.x, p.z)
   const yaw = Math.atan2(p.dx, p.dz) + 0.4
   cx.snowy.at(p.x, y - 0.25, p.z, yaw, () => {

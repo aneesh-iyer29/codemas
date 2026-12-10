@@ -18,9 +18,10 @@ import {
 import { noise, ridged, smoothstep } from '../biomes/util'
 import { Asm } from './asm'
 import type { LShape } from './landmarks'
-import { inPoi } from './poi'
+import { CLIFF_X, CLIFF_Z, inPoi, SITE_RAIL_MOVES } from './poi'
 import { spireColumn } from './props'
-import { railBlocked } from '../../rail/route'
+import { railBlocked, trackCoords } from '../../rail/route'
+import { itemBox, itemClear, type LocalBox } from '../../rail/clear'
 import { meshY } from '../castle/util'
 
 export const HOUR = 12
@@ -917,7 +918,8 @@ export const L = (() => {
       if (cols) C.push({ kind: 'box', x, y: gh(x, z) + 1, z, hx: 1.0, hy: 1, hz: 1.7, ry: yaw })
     }
     put(spur, 1, 0.35, out.flatcars)
-    put(spur, 2, 0.55, out.flatcars)
+    // (it stood on the ring line's diamond, at 0.55: train.md §4.8)
+    put(spur, 2, 0.31, out.flatcars)
     put(tram, 0, 0.75, out.carts)
     put(tram, 1, 0.6, out.carts)
   }
@@ -949,14 +951,15 @@ export const L = (() => {
   }
 
   // --- the sculptors' camp: blocks waiting to be carved, crates, buckets, rope ---------------------------
+  // (the shed now stands at the front left, clear of the ring line: two blocks, the barrel and a lantern make room)
   {
     const c = SITES.sculptors
-    for (const [lx, lz, kind] of [[-6, 6, 'blk'], [-7.4, 7.2, 'blk'], [6.5, 6.5, 'blk'], [-2.5, 6.2, 'k'], [-2, 6.9, 'k'], [2.8, 6.6, 'r'], [9.5, 1, 'c'], [9.8, 2.2, 'c'], [-9.6, 2, 'b']] as [number, number, string][]) {
+    for (const [lx, lz, kind] of [[-3.0, 10.6, 'blk'], [-1.8, 10.8, 'blk'], [6.5, 6.5, 'blk'], [-2.5, 6.2, 'k'], [-2, 6.9, 'k'], [2.8, 6.6, 'r'], [9.5, 1, 'c'], [9.8, 2.2, 'c'], [-7.6, 1.2, 'b']] as [number, number, string][]) {
       const [x, z] = toWorld(lx, lz, c.x, c.z, c.yaw)
       const target = kind === 'blk' ? out.blocks : kind === 'k' ? out.buckets : kind === 'r' ? out.ropes : kind === 'c' ? out.crates : out.barrels
       target.push(it(x, z, kind === 'blk' ? 0.9 : 1, c.yaw + lx * 0.2, 0.02))
     }
-    for (const [lx, lz] of [[-10, 5], [10, 6]]) {
+    for (const [lx, lz] of [[-11.5, 7.5], [10, 6]]) {
       const [x, z] = toWorld(lx, lz, c.x, c.z, c.yaw)
       out.lanterns.push(it(x, z, 1, c.yaw, 0.05))
     }
@@ -1066,6 +1069,126 @@ export const L = (() => {
     const rr = 12 + p.t * 12
     out.domes.push({ x: p.x, y: p.y - 2.2, z: p.z, sx: rr, sy: rr * (0.6 + p.u * 0.35), sz: rr * (0.8 + p.t * 0.3), ry: p.u * TAU })
   })
+
+  // --- the ring railway (train.md §4.8) -----------------------------------------------------------------
+  // The line crosses the sector at r 281: over the quarry spur at the diamond (θ 352.8), across the avenue to the
+  // monument (θ 0), with Granite Gap's platform on its outer side (θ 0.88-8.06). Everything above is laid out as
+  // before, so every scatter draws the same numbers; the props it left on the corridor (closer than 6 m, or in the
+  // halt's keep-out) are dealt with here. Trees, snags, spires, and boulders, slabs and junipers from scale 1 slide
+  // straight away from the line, 0.5 m at a time, to the first place clear of it where they land on nothing solid;
+  // the rest are dropped, and so are the spur's sleepers within 3 m of the line (the diamond takes their place). A
+  // collider at a prop's own feet goes with it, and a raven with its snag; small things under a moved prop are
+  // cleared, and under the site pines and stone beds the monument now plants clear of the line (poi.ts).
+  {
+    const SPIRE: LocalBox = [-1.4, 1.35, -1.35, 1.4], STACK: LocalBox = [-0.83, 0.93, -0.66, 0.63]
+    // geometry boxes (local x0, x1, z0, z1 at scale 1; a family drawn with two or three props takes the box round all)
+    const BOX: Record<string, LocalBox> = {
+      pinesTall: [-4.3, 4.99, -3.97, 4.32], pinesYoung: [-1.92, 1.74, -1.78, 1.9], snags: [-1.84, 1.59, -1.46, 2.03],
+      junipers: [-1.64, 1.77, -1.69, 1.84], spiresA: SPIRE, spiresB: SPIRE, spiresC: SPIRE, boulders: [-0.98, 1.06, -0.97, 0.95],
+      slabs: [-1.58, 1.57, -1.07, 1.08], hoodoos: [-0.72, 0.96, -0.76, 0.79], cliffs: [-0.61, 0.61, -0.38, 0.27],
+      fallen: [-5.15, 4.52, -0.75, 0.75], cairns: [-0.4, 0.37, -0.49, 0.41], fence: [-1.58, 1.55, -0.09, 0.09],
+      crates: [-0.46, 0.46, -0.32, 0.32], tnt: [-0.39, 0.39, -0.24, 0.24], barrels: [-0.29, 0.29, -0.31, 0.31],
+      lanterns: [-0.08, 0.71, -0.16, 0.16], signs: [-0.73, 1.01, -0.69, 0.87], blocks: [-0.8, 0.8, -0.55, 0.56],
+      stacks2: STACK, stacks3: STACK, carts: [-0.58, 0.58, -0.62, 0.62], flatcars: [-1, 1, -1.7, 1.7],
+      hitch: [-1.3, 1.9, -0.08, 0.5], logs: [-0.61, 0.61, -1.21, 1.21], stumps: [-0.75, 0.75, -0.75, 0.75],
+      sage: [-0.63, 0.67, -0.79, 0.74], grass: [-0.21, 0.22, -0.19, 0.18], scree: [-0.93, 0.93, -0.79, 0.79],
+      tumbleweeds: [-0.58, 0.52, -0.59, 0.5], burrows: [-0.98, 0.98, -0.94, 1], shards: [-1.32, 1.18, -0.89, 1.36],
+      yuccas: [-0.62, 0.42, -0.46, 0.58], pears: [-0.3, 0.32, -0.27, 0.33], skulls: [-0.37, 0.37, -0.26, 0.38],
+      buckets: [-0.19, 0.19, -0.19, 0.19], ropes: [-0.31, 0.31, -0.3, 0.3],
+    }
+    // what a moved prop may stand over (and clears away); the minimum scale of the families that move
+    const SMALL = new Set(['sage', 'grass', 'scree', 'tumbleweeds', 'burrows', 'shards', 'yuccas', 'pears', 'skulls', 'buckets', 'ropes'])
+    const MOVE: Record<string, number> = { pinesTall: 0, pinesYoung: 0, snags: 0, spiresA: 0, spiresB: 0, spiresC: 0, boulders: 1, slabs: 1, junipers: 1 }
+    const TREE = new Set(['pinesTall', 'pinesYoung', 'snags'])
+    const lists = out as unknown as Record<string, Item[]>
+    const tc = { s: 0, d: 0 }
+    const key = (x: number, z: number) => `${x.toFixed(3)},${z.toFixed(3)}`
+    const feet = new Map<string, Shape[]>()
+    for (const c of C) {
+      const l = feet.get(key(c.x, c.z))
+      if (l) l.push(c)
+      else feet.set(key(c.x, c.z), [c])
+    }
+    // what a prop stands on: a tree its trunk, anything else its box
+    const foot = (k: string, it: { x: number; z: number; ry?: number; s?: number; sx?: number; sz?: number }) =>
+      TREE.has(k) ? ([it.x - 1, it.z - 1, it.x + 1, it.z + 1] as [number, number, number, number]) : itemBox(it, BOX[k], 0)
+    const solid: [number, number, number, number][] = []
+    const hits = (b: number[]) => solid.some((o) => b[0] < o[2] && b[2] > o[0] && b[1] < o[3] && b[3] > o[1])
+    const dropped = new Set<Item>()
+    const movers: [string, Item][] = []
+    for (const [k, b] of Object.entries(BOX)) {
+      for (const it of lists[k]) {
+        if (itemClear(it, b)) {
+          if (!SMALL.has(k)) solid.push(foot(k, it))
+        } else if (k in MOVE && (it.s ?? 1) >= MOVE[k]) movers.push([k, it])
+        else dropped.add(it)
+      }
+    }
+    // the spur's sleepers within 3 m of the line make way for the diamond; the rest are solid
+    out.sleepers = out.sleepers.filter((sl) => {
+      trackCoords(sl.x, sl.z, tc)
+      if (Math.abs(tc.d) >= 3) solid.push(itemBox(sl, [-1, 1, -0.13, 0.13], 0))
+      return Math.abs(tc.d) >= 3
+    })
+    // the site pines and stone beds the monument plants clear of the line
+    const sites = SITE_RAIL_MOVES.map(([, , bx, bz]) => [CLIFF_X + bx, CLIFF_Z + bz] as const)
+    for (const [x, z] of sites) solid.push([x - 2.5, z - 2.5, x + 2.5, z + 2.5])
+    const fits = new Map(spires.map((f) => [f[0], f] as const))
+    const placed: [number, number, number, number][] = []
+    for (const [k, it] of movers) {
+      trackCoords(it.x, it.z, tc)
+      const r = Math.hypot(it.x, it.z), sg = tc.d >= 0 ? 1 : -1
+      const ux = (it.x / r) * sg, uz = (it.z / r) * sg
+      const reach = TREE.has(k) || k.startsWith('spires') ? 12 : 9
+      let to: { x: number; z: number; ry?: number; s?: number; sx?: number; sz?: number } | null = null
+      for (let st = 0.5; st <= reach && !to; st += 0.5) {
+        const p = { x: it.x + ux * st, z: it.z + uz * st, ry: it.ry, s: it.s, sx: it.sx, sz: it.sz }
+        if (!itemClear(p, BOX[k]) || hits(foot(k, p))) continue
+        if (inPoi(p.x, p.z, 1) || kept(p.x, p.z, 1) || onRamp(p.x, p.z, 2) || !offPath(p.x, p.z, 0.5) || sightline(p.x, p.z) || slopeAt(p.x, p.z) > 24) continue
+        to = p
+      }
+      if (!to) {
+        dropped.add(it)
+        continue
+      }
+      const dg = gh(to.x, to.z) - gh(it.x, it.z)
+      const own = feet.get(key(it.x, it.z)) ?? []
+      for (const c of own) {
+        c.x += to.x - it.x
+        c.z += to.z - it.z
+        c.y += dg
+      }
+      // a boulder whose ball the corridor had kept away gets it now (boulderBall)
+      if (k === 'boulders' && !own.length && (it.s ?? 1) >= 1) C.push({ kind: 'ball', x: to.x, y: gh(to.x, to.z) - 0.14 * (it.s ?? 1), z: to.z, r: 0.8 * (it.s ?? 1) })
+      for (const rv of out.ravens) if (rv.x === it.x && rv.z === it.z) Object.assign(rv, { x: to.x, y: rv.y + dg, z: to.z })
+      if (out.nest.x === it.x && out.nest.z === it.z) Object.assign(out.nest, { x: to.x, y: out.nest.y + dg, z: to.z })
+      const old = fits.get(it)?.[2]
+      if (old) Object.assign(old, { x: to.x, y: old.y + dg, z: to.z })
+      Object.assign(it, { x: to.x, y: it.y + dg, z: to.z })
+      const f = foot(k, it)
+      solid.push(f)
+      placed.push(f)
+    }
+    // small things under a moved prop go, and anything under a site pine or stone bed
+    const under = (it: Item, boxes: [number, number, number, number][]) => boxes.some((o) => it.x > o[0] && it.x < o[2] && it.z > o[1] && it.z < o[3])
+    const siteBoxes = sites.map(([x, z]) => [x - 2.5, z - 2.5, x + 2.5, z + 2.5] as [number, number, number, number])
+    for (const k of Object.keys(BOX)) for (const it of lists[k]) if ((SMALL.has(k) && under(it, placed)) || under(it, siteBoxes)) dropped.add(it)
+    const gone = new Set<Shape>()
+    for (const it of dropped) for (const c of feet.get(key(it.x, it.z)) ?? []) gone.add(c)
+    for (const k of Object.keys(BOX)) {
+      const keep = lists[k].filter((it) => !dropped.has(it))
+      lists[k].length = 0
+      lists[k].push(...keep)
+    }
+    const fitKeep = spires.filter(([sp]) => !dropped.has(sp))
+    spires.length = 0
+    spires.push(...fitKeep)
+    const keepC = C.filter((c) => !gone.has(c))
+    C.length = 0
+    C.push(...keepC)
+    out.ravens = out.ravens.filter((rv) => !out.snags.every((sn) => sn.x !== rv.x || sn.z !== rv.z))
+    out.sheep = out.sheep.filter((sh) => sh.ledge || itemClear({ x: sh.x, z: sh.z, ry: sh.yaw, s: sh.s }, [-0.36, 0.36, -0.71, 0.7]))
+  }
 
   // --- solid props: outcrop slabs from scale 1.2 up, crates, barrels and lantern posts ---------------------
   // a slab (props.slab: a 3 x 2 plate under a 2 x 1.4 block turned 0.4 and set 0.4 along, 0.62-0.67 per unit over the
@@ -1188,6 +1311,7 @@ export function buildDecals() {
 }
 
 /** Iron rails along the spur and the tramway (one merged mesh). */
+const _tc = { s: 0, d: 0 }
 export function buildRails() {
   const a = new Asm()
   const lines: [number, number][][] = []
@@ -1205,6 +1329,11 @@ export function buildRails() {
       const n = Math.max(1, Math.ceil(len / 2))
       for (let k = 0; k < n; k++) {
         const t0 = (k / n) * len, t1 = ((k + 1) / n) * len
+        // (the spur's rails stop 3.2 m short of the ring line, where the diamond's take over: train.md §4.5, §4.8)
+        trackCoords(ax + dx * t0, az + dz * t0, _tc)
+        const d0 = Math.abs(_tc.d)
+        trackCoords(ax + dx * t1, az + dz * t1, _tc)
+        if (Math.min(d0, Math.abs(_tc.d)) < 3.2) continue
         for (const side of [-0.55, 0.55]) {
           const x0 = ax + dx * t0 - dz * side, z0 = az + dz * t0 + dx * side
           const x1 = ax + dx * t1 - dz * side, z1 = az + dz * t1 + dx * side

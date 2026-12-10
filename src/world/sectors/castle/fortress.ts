@@ -24,6 +24,7 @@ import { OUT, rng, uv } from './util'
 import { WIND } from '../biomes/castle'
 import { POI_RING } from '../../../lib/config'
 import { railBlocked } from '../../rail/route'
+import { railClear } from '../../rail/clear'
 import { crystalCrown, crystalWall, Facets, frozenShip, hipRoof, PAL2, pileFace, shaft, snowflake, snowPillar, spire } from './palace'
 import { crystalCore } from './landmarks'
 
@@ -818,6 +819,12 @@ export function buildFortress() {
       const k = r2(), v = r2(), w = r2()
       if (onPath(x, z) || sign(x, z) || nearSpikes(x, z)) continue
       if (yard && (inCastle(x, z, -1.5) || d > CASTLE.MOAT0 - 2.8)) continue
+      // the railway (train.md §4.8): the green's outer ring runs past Glacier halt, so whatever would reach within 6 m
+      // of the line or into the halt's reserve is left out, after every draw, and the rest stand as they were. Each
+      // prop's reach is its geometry's farthest xz corner at scale 1 (props.ts): crystals 1.14, flowers 0.95, drifts
+      // 3.22, shards 0.94
+      const reach = k < 0.3 ? 1.14 * (0.7 + w * 0.8) : k < 0.58 ? 0.95 : k < 0.82 ? 3.22 * (0.5 + w * 0.5) : 0.94 * (0.7 + w * 0.8)
+      if (!railClear(...uv(POI_RING - z, x), reach)) continue
       if (k < 0.3) {
         // (from s 1 up a cluster stands 1.4 m or more: its main crystal is solid)
         const s = 0.7 + w * 0.8

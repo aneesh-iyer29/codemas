@@ -12,7 +12,7 @@ import { roughen } from '../../materials'
 import { groundHeight } from '../../shape'
 import { Asm, C, rand, rockGeo, type Built, type ColorFn } from './asm'
 import * as P from './props'
-import { SITE_PINES, SITE_STONES } from './poi'
+import { SITE_PINES, SITE_STONES, siteAt } from './poi'
 
 export type Frame = { x: number; y: number; z: number; yaw: number }
 export type MCol =
@@ -532,11 +532,15 @@ export function buildMonument(f: Frame): Monument {
   }
   for (const [x, z] of [[T.x0 + 0.4, T.z0 + 0.4], [T.x1 - 0.4, T.z0 + 0.4], [T.x0 + 0.4, T.z1 - 0.4], [T.x1 - 0.4, T.z1 - 0.4]]) lamp(x, T.top + 0.8, z)
 
-  // the Avenue of Flags: swept paving between granite pillars, each with a flagpole
+  // the Avenue of Flags: swept paving between granite pillars, each with a flagpole. The ring line crosses it at
+  // z 67 (r 281), with Granite Gap's platform on its outer side: the pillar pairs and benches within 7 m of the line
+  // stand down, as on the castle's avenue, and the lamps by the crossing move to the avenue's end (train.md §4.8)
+  const RAIL_Z = 67
   const flags: Monument['flags'] = []
   const FLAG_COLS = ['#b9483f', '#46619e', '#d2ad4e', '#4b8560', '#e3ddd2', '#c4703f', '#6f5596', '#3f8e9c', '#a84a44', '#3f5c94', '#cfa64a', '#4f7f5c']
   let fi = 0
   for (const z of [47, 52, 57, 62, 67, 72]) {
+    if (Math.abs(z - RAIL_Z) < 7) continue
     for (const s of [-1, 1]) {
       const x = s * 5.8, y = gy(x, z)
       b.box(1.0, 1.6, 1.0, granite, [x, y + 0.6, z])
@@ -547,8 +551,8 @@ export function buildMonument(f: Frame): Monument {
       cols.push({ kind: 'box', x, y: y + 0.8, z, hx: 0.55, hy: 0.8, hz: 0.55 })
     }
   }
-  for (const z of [54.5, 64.5]) for (const s of [-1, 1]) bench(s * 8.4, gy(s * 8.4, z), z, (s * Math.PI) / 2)
-  for (const [x, z] of [[-7.2, 49.5], [7.2, 49.5], [-7.2, 69.5], [7.2, 69.5]]) lamp(x, gy(x, z), z)
+  for (const z of [54.5, 64.5]) if (Math.abs(z - RAIL_Z) >= 7) for (const s of [-1, 1]) bench(s * 8.4, gy(s * 8.4, z), z, (s * Math.PI) / 2)
+  for (const [x, z] of [[-7.2, 49.5], [7.2, 49.5], [-7.2, 74.5], [7.2, 74.5]]) lamp(x, gy(x, z), z)
   const avenue = buildAvenue(gy)
 
   // visitor kiosk (west of the avenue, its window toward the avenue)
@@ -638,13 +642,15 @@ export function buildMonument(f: Frame): Monument {
 
   // pines and boulders framing the plaza (and filling the ground either side of the avenue)
   const siteExtras: { b: Built; m: THREE.Matrix4 }[] = []
-  SITE_PINES.forEach(([x, z, s], i) => {
+  SITE_PINES.forEach(([x0, z0, s], i) => {
+    const [x, z] = siteAt(x0, z0)
     const y = gy(x, z)
     _q.setFromAxisAngle(UP, i * 2.3)
     siteExtras.push({ b: i % 3 === 2 ? P.ponderosaYoung(600 + i) : P.ponderosa(600 + i), m: new THREE.Matrix4().compose(_v.set(x, y - 0.1, z), _q, _s.set(s, s, s)) })
     cols.push({ kind: 'cyl', x, y: y + 2.5, z, r: 0.45 * s, hh: 2.5 })
   })
-  SITE_STONES.forEach(([x, z, s], i) => {
+  SITE_STONES.forEach(([x0, z0, s], i) => {
+    const [x, z] = siteAt(x0, z0)
     const y = gy(x, z)
     b.add(rockGeo(2 + i, 1), rockCol, { pos: [x, y + s * 0.25, z], rot: [0, i * 1.9, 0], scale: [s * 1.3, s * 0.8, s] })
     for (let k = 0; k < 3; k++) b.add(rockGeo(5 + k, 1), rockCol, { pos: [x + Math.cos(k * 2.1 + i) * s * 1.6, y + 0.1, z + Math.sin(k * 2.1 + i) * s * 1.6], scale: s * 0.35 })

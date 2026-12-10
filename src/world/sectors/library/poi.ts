@@ -1741,7 +1741,7 @@ function plants(trees: Pack, near: Pack, ground: Pack, cols: PCol[]) {
   const moss = (x: number, z: number, R: number) => ground.add(fan(x, z, R, 0, TAU, 20, 0.025, 0.2, x * 0.3 + z), r() < 0.5 ? '#7d9a6b' : '#6f8f62')
   const young: [number, number, number][] = [
     [-24, 37, 1.25], [-36, 24, 1.35], [-38.5, 7, 1.2], [-35, -12, 1.3], [28, 35, 1.3], [37.5, 16, 1.2],
-    [39, -3, 1.35], [12, -35, 1.3], [-12, -36, 1.2], [24, -38.5, 1.15], [-22, -38, 1.2], [-16, 40, 1.1],
+    [39, -3, 1.35], [12, -35, 1.3], [-12, -36, 1.2], [24, -38.5, 1.15], [-22, -38, 1.2], [-16, 38.5, 1.1], // 1.5 m back off the Lantern Wood halt's reserve
   ]
   young.forEach(([x, z, s], i) => {
     trees.stamp(youngTree(500 + i * 7), [x, 0, z], r() * TAU, s)

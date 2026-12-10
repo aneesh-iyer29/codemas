@@ -13,6 +13,7 @@ import { blocked } from '../frame'
 import { noise } from '../biomes/util'
 import { CREV_WALL, crevasseQuery, CREVASSES, CW, FLATS, MOUNDS, OUT, rampAt, riserR, riserW, SITES, TERRACE, VALLEY, valleyHalf, valleyOff, WIND } from '../biomes/castle'
 import { CLEARING_RADIUS, clockPos } from '../../../lib/config'
+import { itemClear, type LocalBox, railClear } from '../../rail/clear'
 import { railBlocked } from '../../rail/route'
 import { bridges, crystalCore, type Ctx, crystalSpireCluster, frozenCourt, greatArch, labyrinth, PILLAR_FLAME_Y, push } from './landmarks'
 import { crown, frozenChest, frozenPicnic, skatingLane, sleigh, swordInIce, workbench } from './vignettes'
@@ -462,6 +463,7 @@ export function layout() {
   {
     const rand = rng(3131)
     const nearBridge = (x: number, z: number) => brs.some((q) => segDist(x, z, { ax: q.ax, az: q.az, bx: q.bx, bz: q.bz, r: 0 }) < 3.4)
+    const railSink = bag()
     for (const c of CREVASSES) {
       for (let s = 2.5; s < c.len - 2.5; s += 1.3 + rand() * 1.1) {
         let rem = s
@@ -485,6 +487,11 @@ export function layout() {
           const L = big ? 2.4 + rand() * 1.2 : 0.9 + rand() * 1.4, Hh = (big ? 3.2 + rand() * 1.0 : 1.6 + rand() * 1.6) * (0.55 + 0.45 * ends), T = 0.45 + rand() * 0.5
           const y = meshY(x, z) - 1.35 * (0.6 + 0.4 * ends)
           const navy = rand() < 0.5, rz = (rand() - 0.5) * 0.3, glacierTop = rand() < 0.5
+          // (a slab the ring line's crevasse bridge would pass through, its lean out over the chasm included, is laid
+          // into a bag that is never drawn, so that every draw is made as before: train.md §4.8)
+          const lip = T / 2 + Hh * Math.abs(Math.sin(lean))
+          const railSlab = !itemClear({ x, z, ry: yaw }, [-L / 2, L / 2, -lip, lip])
+          const ob = railSlab ? railSink : cx.iceOuter
           // where the slab stands 0.8 m or more proud, upright boxes inside it (up to 2.4 m over the ground at its
           // foot), each on the plate's mid-plane half-way up its share: the plate leans tan(lean) per metre toward the
           // chasm and drifts along by rz, so a box is only as deep as fits inside the leaning plate (at least 0.2 m,
@@ -506,11 +513,11 @@ export function layout() {
               const inward = h * Math.tan(a), along = (-h * Math.tan(rz)) / Math.cos(a)
               const bx = x - side * Math.sin(yaw) * inward + Math.cos(yaw) * along
               const bz = z - side * Math.cos(yaw) * inward - Math.sin(yaw) * along
-              if (offRail(bx, bz, hx)) shapes.push({ kind: 'box', x: bx, y: lo + hb / 2, z: bz, hx, hy: hb / 2, hz, ry: yaw })
+              if (!railSlab && offRail(bx, bz, hx)) shapes.push({ kind: 'box', x: bx, y: lo + hb / 2, z: bz, hx, hy: hb / 2, hz, ry: yaw })
             }
           }
-          cx.iceOuter.at(x, y, z, yaw, () => {
-            cx.iceOuter.add(block(1, 1, 1), navy ? PAL.navy : PAL.deep, { scale: [L, Hh, T], rot: [0, 0, rz], top: glacierTop ? PAL.glacier : PAL.ice, flat: true })
+          ob.at(x, y, z, yaw, () => {
+            ob.add(block(1, 1, 1), navy ? PAL.navy : PAL.deep, { scale: [L, Hh, T], rot: [0, 0, rz], top: glacierTop ? PAL.glacier : PAL.ice, flat: true })
             if (big || rand() < 0.3) {
               // icicles hanging from the overhanging edge (the slab leans out over the chasm)
               const n = 2 + Math.floor(rand() * 3)
@@ -519,7 +526,7 @@ export function layout() {
                 // (counter-rotated by the lean so they hang plumb)
                 const hx = (rand() - 0.5) * L * 0.8, hy = Hh - 0.12, hz = -side * T * 0.5
                 const cy = Math.cos(lean), sy = Math.sin(lean)
-                cx.iceOuter.add(cone(1, 1, 5), PAL.iceLite, { pos: [hx, hy + (-len / 2) * cy, hz + (len / 2) * sy], rot: [Math.PI - lean, rand() * 3, 0], scale: [0.07 + rand() * 0.06, len, 0.07], top: PAL.white })
+                ob.add(cone(1, 1, 5), PAL.iceLite, { pos: [hx, hy + (-len / 2) * cy, hz + (len / 2) * sy], rot: [Math.PI - lean, rand() * 3, 0], scale: [0.07 + rand() * 0.06, len, 0.07], top: PAL.white })
               }
             }
           }, 1, lean)
@@ -934,6 +941,75 @@ export function layout() {
   }
   satin.push(disc(toe.pool[0], toe.pool[1], 9, (rn, _a, _x, _z, out) => out.set('#2f6fae').lerp(new THREE.Color('#7fb9e2'), rn * 0.9).lerp(new THREE.Color('#d2eaf8'), Math.max(0, rn - 0.82) * 5), { seg: 28, rings: 5, lift: 0.08, wobble: 0.2, seed: 3 }))
   const glacier = mergeGeometries([glacierSheet(), ...satin.map((g) => (g.index ? g.toNonIndexed() : g))], false)!
+
+  // ---- the railway (train.md §4.8) -------------------------------------------------------------------------------
+  // The ring line crosses the spoke path at θ 330 (r 282) and the crevasse at θ 339.3 on its own bridge; Glacier halt
+  // stands counter-clockwise of the crossing (θ 318.94–326.08). Everything above is laid out as it stood before the
+  // line came, so that nothing else moves. Here the footpath lanterns at θ 318–320 and the frost oaks the line ran
+  // through move straight away from it to the first spot clear of the corridor, and whatever else stands within 6 m of
+  // the line or in the halt's reserve goes, with its colliders, its flames and its perches: among them the Avenue's
+  // last pillar pair (r 282) and banner pair (r 278). The landmarks (the labyrinth, the court, the arch, the bridges)
+  // stand clear as they are. Each family's footprint is its own prop's, at the item's scale and turn.
+  {
+    const boxes = new Map<string, LocalBox | null>()
+    const boxOf = (fam: string) => {
+      if (!boxes.has(fam)) {
+        const pr = FAMS[fam]?.prop()
+        let b: LocalBox | null = null
+        for (const g of [pr?.solid, pr?.glow]) {
+          if (!g) continue
+          g.computeBoundingBox()
+          const bb = g.boundingBox!
+          b = b ? [Math.min(b[0], bb.min.x), Math.max(b[1], bb.max.x), Math.min(b[2], bb.min.z), Math.max(b[3], bb.max.z)] : [bb.min.x, bb.max.x, bb.min.z, bb.max.z]
+        }
+        boxes.set(fam, b)
+      }
+      return boxes.get(fam)!
+    }
+    const owner = new Map<Shape, Item>()
+    const added = cx.added ?? []
+    added.forEach(([it, n0], k) => {
+      const n1 = k + 1 < added.length ? added[k + 1][1] : shapes.length
+      for (let i = n0; i < n1; i++) if (Math.hypot(shapes[i].x - it.x, shapes[i].z - it.z) < 2) owner.set(shapes[i], it)
+    })
+    // the moves: straight out from the line (inward or outward, whichever is nearer clear), 0.5 m at a time
+    for (const fam of ['lantern', 'frostOak']) {
+      const b = boxOf(fam)
+      if (!b) continue
+      for (const it of items[fam] ?? []) {
+        if (itemClear(it, b)) continue
+        const r0 = Math.hypot(it.x, it.z), ux = it.x / r0, uz = it.z / r0
+        let to: [number, number] | null = null
+        for (let k = 1; k <= 48 && !to; k++)
+          for (const sgn of [1, -1]) {
+            const x = it.x + ux * sgn * k * 0.5, z = it.z + uz * sgn * k * 0.5
+            if (itemClear({ ...it, x, z }, b) && !blocked(x, z, 0)) {
+              to = [x, z]
+              break
+            }
+          }
+        if (!to) continue
+        const dy = meshY(to[0], to[1]) - meshY(it.x, it.z)
+        for (const [sh, o] of owner) if (o === it) Object.assign(sh, { x: sh.x + to[0] - it.x, y: sh.y + dy, z: sh.z + to[1] - it.z })
+        Object.assign(it, { x: to[0], y: it.y + dy, z: to[1] })
+      }
+    }
+    // the rest of the corridor
+    const gone = new Set<Item>()
+    for (const [fam, list] of Object.entries(items)) {
+      const b = boxOf(fam)
+      if (!b) continue
+      const kept = list.filter((it) => itemClear(it, b) || (gone.add(it), false))
+      list.splice(0, list.length, ...kept)
+    }
+    // (a collider goes with its item: the landmarks' own stay with them)
+    const solid = shapes.filter((sh) => !gone.has(owner.get(sh)!))
+    shapes.splice(0, shapes.length, ...solid)
+    const lit = cx.flames.filter((f) => railClear(f.x, f.z, 0.4))
+    cx.flames.splice(0, cx.flames.length, ...lit)
+    const perched = cx.perches.filter((p) => railClear(p.x, p.z, 0.4))
+    cx.perches.splice(0, cx.perches.length, ...perched)
+  }
 
   // hand-placed families go into the landmark meshes (solid parts with the ice or the snowy material, glows
   // with the other glows)

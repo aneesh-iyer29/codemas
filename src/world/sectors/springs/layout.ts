@@ -3,6 +3,7 @@
  * along the centre line, v = metres toward the 8 o'clock side) and converted to world coordinates here, on
  * the real ground. Deterministic (seeded); computed once on first use.
  */
+import { itemClear, keepItems, type LocalBox } from '../../rail/clear'
 import { railBlocked } from '../../rail/route'
 import { groundHeight, pathMask, rng } from '../../shape'
 import { blocked } from '../frame'
@@ -214,7 +215,8 @@ function build() {
   // torii over the path (and a small one at the trail to the bridge)
   const torii: Item[] = [
     ...[114, 128, 142].map((u) => ({ ...P(u, 0, -0.05), ry: YAW_IN, s: 1 })),
-    { ...P(279, 0, -0.05), ry: YAW_IN, s: 1.22 },
+    // (the big one by the POI stood 6 m inside the railway: it stands at r 275 now, train.md §4.8)
+    { ...P(275, 0, -0.05), ry: YAW_IN, s: 1.22 },
     { ...P(160, -4.9, -0.05), ry: yawUV(0, 1), s: 0.62 },
     { ...P(171, -27.4, -0.05), ry: shrine.ry, s: 0.3 },
     { ...P(251, -51.6, -0.05), ry: gazebo.ry, s: 0.42 },
@@ -1138,6 +1140,39 @@ function build() {
     ...STREAM.filter((_, i) => i % 3 === 1).map(([u, v]) => ({ ...P(u, v, -0.25), size: 3.6, rise: 4, speed: 0.13 })),
     { x: bath.x + 4.6 * Math.cos(bath.ry) - 3.6 * Math.sin(bath.ry), y: bath.y + 9.1, z: bath.z - 4.6 * Math.sin(bath.ry) - 3.6 * Math.cos(bath.ry), size: 2.4, rise: 9, speed: 0.12 },
   ]
+
+  // ---- the railway (train.md §4.8): the ring line crosses the path at u 285 (θ 210) and Steam Hollow halt stands
+  // clockwise of it (θ 210.88–217.94). Everything above is laid out as it stood before the line came, so that nothing
+  // else moves; here whatever stands within 6 m of the line or in the halt's reserve goes (the boundary fences and the
+  // bamboo at θ 196–197 gap where it passes). The props' geometry boxes (local x0, x1, z0, z1 at scale 1, from kit.ts):
+  {
+    const BOX: Record<string, LocalBox> = {
+      torii: [-5.7, 5.7, -0.4, 0.4], lantern: [-0.5, 0.5, -0.58, 0.58], maple0: [-4.45, 4.26, -3.96, 3.96], maple1: [-3.99, 4.65, -4.14, 3.66],
+      lava: [-1.09, 1.1, -1.06, 1.01], granite: [-1.15, 1.17, -1.1, 1.0], fern: [-0.81, 0.82, -0.73, 0.72], moss: [-0.85, 1.05, -0.75, 0.75],
+      dune: [-0.26, 0.23, -0.19, 0.31], reeds: [-0.4, 0.4, -0.31, 0.3], stone: [-0.55, 0.55, -0.43, 0.46], cairn: [-0.34, 0.38, -0.37, 0.37],
+      knob: [-0.72, 0.93, -0.74, 0.54], sign: [-0.64, 0.64, -0.12, 0.06], bench: [-0.95, 0.95, -0.27, 0.67],
+    }
+    const BAMBOO: LocalBox[] = [[-2.64, 2.46, -2.16, 2.04], [-2.58, 2.04, -2.72, 2.16], [-2.27, 2.58, -2.29, 2.47]]
+    const keep = <T extends Item>(list: T[], b: LocalBox) => list.splice(0, list.length, ...keepItems(list, b))
+    keep(torii, BOX.torii)
+    keep(lanterns, BOX.lantern)
+    keep(maples, BOX.maple0)
+    keep(maples2, BOX.maple1)
+    bamboo.forEach((list, i) => keep(list, BAMBOO[i]))
+    keep(lava, BOX.lava)
+    keep(granite, BOX.granite)
+    keep(ferns, BOX.fern)
+    keep(moss, BOX.moss)
+    keep(dune, BOX.dune)
+    keep(reeds, BOX.reeds)
+    keep(stones, BOX.stone)
+    keep(cairns, BOX.cairn)
+    keep(knobs, BOX.knob)
+    keep(signs, BOX.sign)
+    keep(benches, BOX.bench)
+    // (a fence segment's rails run along its own z, 1.57 m either side of its middle at 3 m long)
+    fences.splice(0, fences.length, ...fences.filter((g) => itemClear({ x: g.x, z: g.z, ry: g.ry }, [-0.1, 0.1, -0.53 * g.len, 0.53 * g.len])))
+  }
 
   return {
     terraces, spills, pools, stream, pond, lake, spill, geyser, bridge, bath, shrine, gazebo, torii, lanterns,

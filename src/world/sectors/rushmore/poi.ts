@@ -10,6 +10,20 @@ export const CLIFF_Z = -348
 export const SITE_PINES: [number, number, number][] = [[-30, 30, 1.0], [-36, 44, 0.9], [-31, 63, 1.1], [30, 28, 0.95], [37, 42, 1.05], [36, 64, 0.9], [-46, 16, 1.0], [52, 20, 0.95], [-15, 62, 0.8], [-44, 72, 0.9]]
 export const SITE_STONES: [number, number, number][] = [[-26, 36, 1.4], [-24, 47, 0.9], [26, 38, 1.2], [27, 49, 0.8], [-17, 66, 1.0], [18, 61, 1.1], [-40, 54, 1.5], [41, 56, 1.3]]
 
+/**
+ * Site pines and stone beds that stood on the ring line's corridor or on Granite Gap's platform, [x, z] → [x, z]
+ * (local frame; train.md §4.8): the monument plants them at the second place. The keep-outs here stay at the first,
+ * so the sector's scatters draw as before; the sector clears its own dressing from the second.
+ */
+export const SITE_RAIL_MOVES: [number, number, number, number][] = [
+  [-15, 62, -12, 57], [36, 64, 36, 56.5], [-31, 63, -31, 60], [-44, 72, -46, 84], [-17, 66, -13, 52], [18, 61, 13, 53],
+]
+/** Where the monument plants the site pine or stone bed listed at (x, z). */
+export function siteAt(x: number, z: number): [number, number] {
+  for (const [ax, az, bx, bz] of SITE_RAIL_MOVES) if (ax === x && az === z) return [bx, bz]
+  return [x, z]
+}
+
 /** Built-over boxes, local frame: terrace, avenue, kiosk, studio (the massif is tested on its own). */
 const ZONES: [number, number, number, number][] = [
   [-17.5, 17.5, 15, 45],

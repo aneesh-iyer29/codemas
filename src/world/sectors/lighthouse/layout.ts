@@ -14,6 +14,7 @@
 import * as THREE from 'three'
 import { groundHeight, pathMask, rng, smoothstep } from '../../shape'
 import { blocked, sectorAngle, SECTOR_INNER, SECTOR_OUTER } from '../frame'
+import { itemClear, type LocalBox } from '../../rail/clear'
 import { railBlocked } from '../../rail/route'
 import { scatterDisc, scatterWedge, slopeAt, yawToTree, yawToward, type Item, type Part, type Shape } from '../scatter'
 import { arcCross, at, beachAt, distToLine, frontLine, HOUR, polarPath, rayCross, sdAt, seaNormal, SEA_Y, shorePoints, sideLine, xzOf } from './coast'
@@ -65,7 +66,11 @@ function build(): Layout {
   const rand = rng(80808)
   const gy = groundHeight
   const items: Record<string, Item[]> = {}
+  // (each item with the number of shapes there were when it came: the railway pass below takes an item's colliders
+  // with it, the ones made for it right after it)
+  const added: [Item, number][] = []
   const add = (name: string, it: Item) => {
+    added.push([it, shapes.length])
     ;(items[name] ??= []).push(it)
     solid(name, it)
   }
@@ -1004,6 +1009,38 @@ function build(): Layout {
           break
         }
       }
+  }
+
+  // ---- the railway (train.md §4.8): the ring line crosses the spoke path at θ 240 and Beacon Point halt stands
+  // clockwise of it (θ 240.88–248.02). Everything above is laid out as it stood before the line came, so that nothing
+  // else moves; here whatever stands within 6 m of the line or in the halt's reserve goes, with its colliders (on the
+  // approach, the lamp post at r 282 and the walls past r 276 on the halt side; on the moor, the bent pines, junipers
+  // and rocks along the line). The families' geometry boxes (local x0, x1, z0, z1 at scale 1, from props.ts):
+  {
+    const BOX: Record<string, LocalBox> = {
+      barrels: [-0.37, 0.37, -0.35, 0.36], benches: [-0.85, 0.85, -0.27, 0.22], 'bentpines-a': [-2.1, 1.61, -0.37, 2.93],
+      'bentpines-b': [-0.82, 1.14, -0.24, 1.64], blocks: [-0.81, 0.84, -0.65, 0.63], boulders: [-1.27, 1.13, -1.23, 0.96],
+      cairns: [-0.58, 0.58, -0.49, 0.49], 'clutter-a': [-1.44, 1.09, -0.35, 1.31], 'clutter-b': [-1.25, 1.45, -0.38, 1.6],
+      driftwood: [-1.9, 1.6, -0.61, 0.67], dunegrass: [-0.45, 0.65, -0.54, 0.58], heathers: [-1.07, 1.1, -0.88, 0.99],
+      junipers: [-1.15, 1.39, -1.06, 1.16], lanterns: [-0.08, 0.72, -0.14, 0.14], potstacks: [-1.48, 1.42, -0.35, 1.19],
+      rowans: [-1.17, 1.36, -0.65, 1.07], signposts: [-0.73, 1.04, -0.12, 0.22], slabs: [-1.27, 1.13, -1.23, 0.96],
+      stones: [-1.27, 1.13, -1.23, 0.96], tors: [-2.63, 3.2, -1.81, 1.75], walls: [-1.29, 1.3, -0.4, 0.4],
+    }
+    const gone = new Set<Item>()
+    for (const [name, list] of Object.entries(items)) {
+      const b = BOX[name]
+      if (b) items[name] = list.filter((it) => itemClear(it, b) || (gone.add(it), false))
+    }
+    const owner = new Map<Shape, Item>()
+    added.forEach(([it, n0], k) => {
+      const n1 = k + 1 < added.length ? added[k + 1][1] : shapes.length
+      for (let i = n0; i < n1; i++) if (Math.hypot(shapes[i].x - it.x, shapes[i].z - it.z) < 2) owner.set(shapes[i], it)
+    })
+    // (a collider goes with its item: the landmarks' own stay with them)
+    const solidKept = shapes.filter((sh) => !gone.has(owner.get(sh)!))
+    shapes.splice(0, shapes.length, ...solidKept)
+    const sheepKept = sheep.filter((it) => itemClear(it, [-0.54, 0.55, -0.85, 0.96]))
+    sheep.splice(0, sheep.length, ...sheepKept)
   }
 
   return {

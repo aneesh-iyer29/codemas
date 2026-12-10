@@ -10,6 +10,7 @@
  *    lens and the roped-off meteorite on the trail out, tors on knolls, snow fences, the lone chair;
  *  - backdrop 552–860: craggy tors along the ridge line, a second smaller dish array up the slope, skyline cairns.
  */
+import { itemClear, type LocalBox, railClear } from '../../rail/clear'
 import { railBlocked } from '../../rail/route'
 import { groundHeight, pathMask, rng } from '../../shape'
 import { blocked, polar, SECTOR_INNER, SECTOR_OUTER, sectorAngle } from '../frame'
@@ -209,21 +210,24 @@ export function buildLayout() {
     ],
     [],
   ]
-  for (const t of playTors) {
-    if (Math.hypot(t.x, t.z) > 595) continue
+  const torShapes = (t: TorPlaced, out: Shape[]) => {
     const c = Math.cos(t.ry), sn = Math.sin(t.ry)
     const at = (lx: number, lz: number) => [t.x + t.s * (lx * c + lz * sn), t.z + t.s * (lz * c - lx * sn)]
-    // shapes in the rail's keep-out are left out (the small outcrop by the crossing stands on the line: it has none)
+    // shapes in the rail's keep-out are left out
     for (const [lx, lz, r, y0, y1] of TOR_CYL[t.kind]) {
       const [x, z] = at(lx, lz)
       const rr = r * t.s
-      if (!railBlocked(x, z, rr)) colliders.push({ kind: 'cyl', x, y: t.y + (t.s * (y0 + y1)) / 2, z, r: rr, hh: (t.s * (y1 - y0)) / 2 })
+      if (!railBlocked(x, z, rr)) out.push({ kind: 'cyl', x, y: t.y + (t.s * (y0 + y1)) / 2, z, r: rr, hh: (t.s * (y1 - y0)) / 2 })
     }
     for (const [lx, lz, hx, hz, y0, y1, dry] of TOR_BOX[t.kind]) {
       const [x, z] = at(lx, lz)
       const bx = hx * t.s, bz = hz * t.s
-      if (!railBlocked(x, z, Math.hypot(bx, bz))) colliders.push({ kind: 'box', x, y: t.y + (t.s * (y0 + y1)) / 2, z, hx: bx, hy: (t.s * (y1 - y0)) / 2, hz: bz, ry: t.ry + dry })
+      if (!railBlocked(x, z, Math.hypot(bx, bz))) out.push({ kind: 'box', x, y: t.y + (t.s * (y0 + y1)) / 2, z, hx: bx, hy: (t.s * (y1 - y0)) / 2, hz: bz, ry: t.ry + dry })
     }
+  }
+  for (const t of playTors) {
+    if (Math.hypot(t.x, t.z) > 595) continue
+    torShapes(t, colliders)
     keepAdds.push({ x: t.x, z: t.z, r: TOR_R[t.kind] * t.s + 1 })
   }
 
@@ -764,6 +768,123 @@ export function buildLayout() {
   }
 
   const owlTors = playTors.filter((t) => t.kind !== 1 && Math.hypot(t.x, t.z) < 560).slice(0, 6)
+
+  // ---- the railway (train.md §4.8) ---------------------------------------------------------------------------------
+  // The ring line crosses the walk at r 280, and Starwatch Hill halt stands clockwise of it on the observatory's side
+  // (θ 270.90–278.10). Everything above is laid out as it stood before the line came, so that nothing else moves. Here
+  // the props the line ran through that make a place (the furniture and the tall cairn by the crossing, the lamp post
+  // at r 278, the sundials, the big boulders and the small outcrop at θ 283) move inward, straight toward the tree,
+  // to the first spot clear of the corridor, and what stood where they land goes; then whatever else stands within 6 m
+  // of the line or in the halt's reserve goes, with its colliders (every collider this layout gives an item stands on
+  // the item's own foot; a tor's are rebuilt). The keep-outs stay where they were, for the same reason.
+  {
+    // the families' geometry boxes (local x0, x1, z0, z1 at scale 1, from props.ts)
+    const BOX: Record<string, LocalBox> = {
+      benches: [-0.95, 0.95, -0.61, 0.28], boulders: [-1.07, 0.91, -0.97, 1.2], bigBoulders: [-1.04, 1.04, -1.03, 1.03], bracken: [-0.8, 0.64, -0.65, 0.76],
+      cairns: [-0.77, 0.73, -0.73, 0.63], cairnsTall: [-0.9, 0.86, -0.8, 0.75], cotton: [-0.17, 0.3, -0.32, 0.18], crystals0: [-0.73, 0.84, -0.97, 0.71],
+      crystals1: [-0.75, 0.84, -0.7, 1.01], domeHuts: [-2.4, 2.4, -2.4, 2.85], dune: [-0.25, 0.15, -0.22, 0.19], heather: [-0.35, 0.34, -0.39, 0.39],
+      heatherWide: [-0.7, 0.63, -0.58, 0.52], junipers: [-1.07, 2.91, -1.21, 1.48], junipersLow: [-1.41, 2.46, -1.32, 1.11], lamps: [-0.2, 0.2, -0.2, 0.2],
+      lecterns: [-0.39, 0.39, -0.24, 0.26], grass: [-0.43, 0.45, -0.4, 0.42], grassB: [-0.35, 0.35, -0.35, 0.37], rowans: [-1.5, 1.36, -1.61, 1.63],
+      signposts: [-0.72, 1.08, -0.99, 0.96], snags: [-0.44, 1.31, -0.85, 0.62], fences: [-1.5, 1.5, -0.05, 0.11], stones: [-0.43, 0.36, -0.28, 0.25],
+      sugar: [-0.47, 0.47, -0.59, 0.45], sundials: [-0.55, 0.55, -0.55, 0.55], telescopes: [-0.49, 0.51, -0.58, 0.61], walls: [-1.51, 1.52, -0.38, 0.37],
+    }
+    const TOR_BOXES: LocalBox[] = [[-5.12, 5.39, -3.79, 4.59], [-6.06, 6.65, -6.2, 6.6], [-3.75, 5.18, -3.58, 3.29]]
+    const lists: [Item[], LocalBox][] = [
+      [heather[0], BOX.heather], [heather[1], BOX.heatherWide], [boulders, BOX.boulders], [bigBoulders, BOX.bigBoulders], [cairns, BOX.cairns],
+      [cairnsTall, BOX.cairnsTall], [walls, BOX.walls], [fences, BOX.fences], [junipers[0], BOX.junipers], [junipers[1], BOX.junipersLow],
+      [rowans, BOX.rowans], [crystals[0], BOX.crystals0], [crystals[1], BOX.crystals1], [sugar, BOX.sugar], [dune, BOX.dune], [cotton, BOX.cotton],
+      [lamps, BOX.lamps], [signposts, BOX.signposts], [benches, BOX.benches], [lecterns, BOX.lecterns], [sundials, BOX.sundials],
+      [telescopes, BOX.telescopes], [domeHuts, BOX.domeHuts], [grass[0], BOX.grass], [grass[1], BOX.grassB], [bracken, BOX.bracken],
+      [snags, BOX.snags], [stones, BOX.stones],
+    ]
+    const reach = (it: Item, b: LocalBox) => Math.max(-b[0], b[1], -b[2], b[3]) * Math.max(it.s ?? 1, it.sx ?? 0, it.sz ?? 0)
+    const footAt = (x: number, z: number) => colliders.filter((c) => c.x === x && c.z === z)
+    const gone = new Set<object>()
+    const goneCols = new Set<Shape>()
+    // (1) the moves, inward in 0.5 m steps (at most 24 m), keeping each item's sink; its colliders go with it
+    const moved: { x: number; z: number; r: number; it: object }[] = []
+    const slide = (it: { x: number; z: number }, clear: (x: number, z: number) => boolean) => {
+      const r0 = Math.hypot(it.x, it.z), ux = it.x / r0, uz = it.z / r0
+      for (let k = 1; k <= 48; k++) {
+        const x = it.x - ux * k * 0.5, z = it.z - uz * k * 0.5
+        if (clear(x, z)) return [x, z] as const
+      }
+      return null
+    }
+    type Face = ((x: number, z: number) => number) | undefined
+    const rot = (it: Item, face: Face, x: number, z: number) => (face ? face(x, z) : (it.ry ?? 0))
+    const place = (it: Item, b: LocalBox, face: Face, x: number, z: number) => {
+      const dy = groundHeight(x, z) - groundHeight(it.x, it.z), ry = rot(it, face, x, z)
+      for (const c of footAt(it.x, it.z)) {
+        c.x = x
+        c.z = z
+        c.y += dy
+        if (c.kind === 'box') c.ry = (c.ry ?? 0) + ry - (it.ry ?? 0)
+      }
+      Object.assign(it, { x, y: it.y + dy, z, ry })
+      moved.push({ x, z, r: reach(it, b), it })
+    }
+    const towardPoi = (x: number, z: number) => Math.atan2(POI_SITE.x - x, POI_SITE.z - z)
+    const awayPoi = (x: number, z: number) => towardPoi(x, z) + Math.PI
+    const movers: [Item[], LocalBox, Face][] = [
+      [benches, BOX.benches, towardPoi], [lecterns, BOX.lecterns, awayPoi], [cairnsTall, BOX.cairnsTall, undefined],
+      [lamps, BOX.lamps, undefined], [sundials, BOX.sundials, undefined], [bigBoulders, BOX.bigBoulders, undefined],
+    ]
+    // the crossing's own (the front approach's bench, lectern, waymark cairn and boulder, the walk's last lamp and its
+    // sundial) move as one group, all by the same step along the walk, so that they keep their arrangement
+    const C = lat(280, 0), cr = Math.hypot(C.x, C.z)
+    const group: [Item, LocalBox, Face][] = []
+    for (const [list, b, face] of movers) for (const it of list) if (!itemClear(it, b) && Math.hypot(it.x - C.x, it.z - C.z) < 14) group.push([it, b, face])
+    for (let k = 1; k <= 48 && group.length; k++) {
+      const dx = (-C.x / cr) * k * 0.5, dz = (-C.z / cr) * k * 0.5
+      if (!group.every(([it, b, face]) => itemClear({ ...it, x: it.x + dx, z: it.z + dz, ry: rot(it, face, it.x + dx, it.z + dz) }, b))) continue
+      for (const [it, b, face] of group) place(it, b, face, it.x + dx, it.z + dz)
+      break
+    }
+    // the others one by one, each clear of what has moved already
+    for (const [list, b, face] of movers)
+      for (const it of list) {
+        if (itemClear(it, b)) continue
+        const r = reach(it, b)
+        const to = slide(it, (x, z) => itemClear({ ...it, x, z, ry: rot(it, face, x, z) }, b) && moved.every((m) => Math.hypot(x - m.x, z - m.z) >= m.r + r + 0.3))
+        if (to) place(it, b, face, to[0], to[1])
+      }
+    for (const t of playTors) {
+      const b = TOR_BOXES[t.kind]
+      if (itemClear(t, b)) continue
+      const to = slide(t, (x, z) => itemClear({ ...t, x, z }, b))
+      if (!to) continue
+      const old: Shape[] = []
+      torShapes(t, old)
+      for (const c of colliders) if (old.some((o) => o.x === c.x && o.z === c.z && o.y === c.y)) goneCols.add(c)
+      const dy = groundHeight(to[0], to[1]) - groundHeight(t.x, t.z)
+      Object.assign(t, { x: to[0], y: t.y + dy, z: to[1] })
+      torShapes(t, colliders)
+      moved.push({ x: t.x, z: t.z, r: Math.max(-b[0], b[1], -b[2], b[3]) * t.s, it: t })
+    }
+    // what stood where they landed
+    const isMoved = new Set(moved.map((m) => m.it))
+    for (const [list, b] of lists)
+      for (const it of list) if (!isMoved.has(it) && moved.some((m) => Math.hypot(it.x - m.x, it.z - m.z) < m.r + reach(it, b))) gone.add(it)
+    // (2) the rest of the corridor
+    for (const [list, b] of lists) for (const it of list) if (!gone.has(it) && !itemClear(it, b)) gone.add(it)
+    for (const [list] of lists) for (const it of list) if (gone.has(it)) for (const c of footAt(it.x, it.z)) goneCols.add(c)
+    for (const [list] of lists) {
+      const kept = list.filter((it) => !gone.has(it))
+      list.splice(0, list.length, ...kept)
+    }
+    // (a collider goes with its item: the landmarks' own stay with them)
+    const solid = colliders.filter((c) => !goneCols.has(c))
+    colliders.splice(0, colliders.length, ...solid)
+    // the hares run rings round their homes (radius 3.5 + (i % 3) × 1.6 m, ObservatorySector): the home by the
+    // crossing at r 285 moves inward until its ring keeps clear too
+    hareHomes.forEach((h, i) => {
+      const rad = 3.5 + (i % 3) * 1.6 + 0.4
+      if (railClear(h.x, h.z, rad)) return
+      const to = slide(h, (x, z) => railClear(x, z, rad))
+      if (to) Object.assign(h, { x: to[0], y: groundHeight(to[0], to[1]), z: to[1] })
+    })
+  }
 
   return {
     colliders,

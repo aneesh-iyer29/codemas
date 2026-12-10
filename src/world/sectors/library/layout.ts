@@ -6,10 +6,11 @@
  */
 import * as THREE from 'three'
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js'
-import { FAR_BANDS, GIANTS, hollowDepth, OX, OZ, PATH_LANTERN, POND, PX, PZ, RAVINE, ravineU, site, SITES, TRAILS, trailDist, uOf, vOf, vistaHalf, wX, wZ } from '../biomes/library'
+import { FAR_BANDS, GIANTS as BIOME_GIANTS, hollowDepth, OX, OZ, PATH_LANTERN, POND, PX, PZ, RAVINE, ravineU, site, SITES, TRAILS, trailDist, uOf, vOf, vistaHalf, wX, wZ } from '../biomes/library'
 import { groundHeight, rng } from '../../shape'
 import { blocked } from '../frame'
-import { railBlocked } from '../../rail/route'
+import { railBlocked, trackCoords } from '../../rail/route'
+import { keepClear, railClear } from '../../rail/clear'
 import { groundDisc, groundStrip, type Item, scatterDisc, scatterWedge, type Shape, slopeAt } from '../scatter'
 import type { LShape, Landmark } from './landmarks'
 import type { V3 } from './asm'
@@ -17,6 +18,33 @@ import type { V3 } from './asm'
 export const HOUR = 4
 const TAU = Math.PI * 2
 const DEG = Math.PI / 180
+
+/**
+ * The giants as this sector draws them, after the rail corridor (train.md §4.8). A giant's trunk, root flares and low
+ * lantern boughs reach about 10 m round it (times its scale); its crown, from about 12 m up, reaches 17 m and may
+ * hang over the line far above the trains. A giant whose trunk stands within 8 m of the centreline is left out (the
+ * one at θ 107.5 beside the Lantern Wood halt); one whose roots and boughs would come within 6 m of it moves straight
+ * away from the line until they clear (the oak at θ 113.7, 5.3 m toward the tree). The biome's root mounds stay
+ * where they were: the rail bed has flattened most of the two near the line.
+ */
+const GIANTS = (() => {
+  const tc = { s: 0, d: 0 }
+  // i0: the giant's index in the biome's list, which picks its lanterns, owl and moss, so the others keep theirs
+  const out: ((typeof BIOME_GIANTS)[number] & { i0: number })[] = []
+  BIOME_GIANTS.forEach((gt, i0) => {
+    const r = Math.hypot(gt.x, gt.z)
+    if (r < 160 || r > 360) return void out.push({ ...gt, i0 })
+    trackCoords(gt.x, gt.z, tc)
+    const core = 10 * gt.s, ad = Math.abs(tc.d)
+    if (ad - core >= 6) out.push({ ...gt, i0 })
+    else if (ad >= 8) {
+      const k = (r + Math.sign(tc.d) * (core + 6 - ad)) / r
+      const x = gt.x * k, z = gt.z * k
+      out.push({ ...gt, x, z, u: uOf(x, z), v: vOf(x, z), i0 })
+    }
+  })
+  return out
+})()
 
 /** A landmark placed in the world: its site and yaw (local +z → world direction yaw). */
 export type Placed = { x: number; y: number; z: number; yaw: number }
@@ -211,7 +239,10 @@ export function makeLayout(lm: { great: Landmark; ridge: Landmark; gate: Landmar
   const ruins = at(S.ruins.u, S.ruins.v, CW, -0.05)
   // cipher ring: its entrance gap faces the cipher trail's end
   const cipherYaw = yawOf(wX(281, 46) - S.cipher.x, wZ(281, 46) - S.cipher.z)
-  const cipher = at(S.cipher.u, S.cipher.v, cipherYaw, -0.1)
+  // the ring stands 0.8 m farther out than the biome's site, so its stones and their colliders keep 6 m off the
+  // railway, which dips inside it at θ 131.5 (train.md §4.1)
+  const cipherOut = 1 + 0.8 / Math.hypot(S.cipher.u, S.cipher.v)
+  const cipher = at(S.cipher.u * cipherOut, S.cipher.v * cipherOut, cipherYaw, -0.1)
   const great: Placed = { x: S.great.x, y: g(S.great.x, S.great.z) - 0.15, z: S.great.z, yaw: yawOf(-OX, -OZ) }
   const logYaw = yawOf(LOG_DIR[0] * OX + LOG_DIR[1] * PX, LOG_DIR[0] * OZ + LOG_DIR[1] * PZ)
   const logAt = at(S.log.u, S.log.v, logYaw)
@@ -268,7 +299,8 @@ export function makeLayout(lm: { great: Landmark; ridge: Landmark; gate: Landmar
     occ.add(gt.x, gt.z, spec.trunkR * gt.s + 0.6)
   })
   // lanterns hang from the giants that stand by a path or a trail
-  GIANTS.forEach((gt, i) => {
+  GIANTS.forEach((gt) => {
+    const i = gt.i0
     const near = Math.min(trailDist(gt.u, gt.v), gt.u < 320 ? Math.abs(gt.v) : 99)
     if (near > 26) return
     const spec = giantSpecs[gt.kind]
@@ -284,9 +316,10 @@ export function makeLayout(lm: { great: Landmark; ridge: Landmark; gate: Landmar
   const posts: Item[] = []
   // every post gets a collider at the shaft's girth, nearly its full height (none inside the rail's keep-out)
   const post = (x: number, z: number, towardX: number, towardZ: number) => {
+    occ.add(x, z, 0.4)
+    if (!railClear(x, z, 0.95)) return // the lanterns stop short of the railway (train.md §4.8)
     posts.push({ x, y: g(x, z) - 0.05, z, ry: armYaw(towardX - x, towardZ - z) })
     if (!railBlocked(x, z, 0.06)) cols.push({ kind: 'cyl', x, y: g(x, z) + 1.4, z, r: 0.06, hh: 1.45 })
-    occ.add(x, z, 0.4)
   }
   for (let u = PATH_LANTERN.u0, k = 0; u <= PATH_LANTERN.u1; u += PATH_LANTERN.step, k++) {
     const v = k % 2 ? PATH_LANTERN.side : -PATH_LANTERN.side
@@ -330,8 +363,9 @@ export function makeLayout(lm: { great: Landmark; ridge: Landmark; gate: Landmar
   const stake = (pu: number, pv: number, cu: number, cv: number) => {
     const x = wX(pu, pv), z = wZ(pu, pv)
     if (inPad(pu, pv) || occ.hit(x, z, 0.5)) return
-    stakes.push({ x, y: g(x, z) - 0.04, z, ry: armYaw(wX(cu, cv) - x, wZ(cu, cv) - z) })
     occ.add(x, z, 0.25)
+    if (!railClear(x, z, 0.25)) return
+    stakes.push({ x, y: g(x, z) - 0.04, z, ry: armYaw(wX(cu, cv) - x, wZ(cu, cv) - z) })
   }
   for (let u = 121, k = 0; u < 286; u += 5.6, k++) {
     if (Math.abs(u - S.gate.u) < 4) continue
@@ -356,12 +390,17 @@ export function makeLayout(lm: { great: Landmark; ridge: Landmark; gate: Landmar
 
   // ---- benches, books, vignettes (hand-placed) -------------------------------------------------------------
   const benches: Item[] = []
+  /** every bench in order, null where the railway took one, so the book piles stay beside the same benches */
+  const benchAt: (Item | null)[] = []
   const bench = (u: number, v: number, faceU: number, faceV: number) => {
     const x = wX(u, v), z = wZ(u, v)
     const ry = yawOf(wX(faceU, faceV) - x, wZ(faceU, faceV) - z)
-    benches.push({ x, y: g(x, z) - 0.04, z, ry })
-    cols.push({ kind: 'box', x, y: g(x, z) + 0.55, z, hx: 0.95, hy: 0.55, hz: 0.32, ry })
     occ.add(x, z, 1.1)
+    if (!railClear(x, z, 1.05)) return void benchAt.push(null)
+    const it: Item = { x, y: g(x, z) - 0.04, z, ry }
+    benches.push(it)
+    benchAt.push(it)
+    cols.push({ kind: 'box', x, y: g(x, z) + 0.55, z, hx: 0.95, hy: 0.55, hz: 0.32, ry })
   }
   // Poetry Glade: a ring of benches round a reading circle (the nook sits at the far side)
   for (let i = 0; i < 6; i++) {
@@ -391,8 +430,8 @@ export function makeLayout(lm: { great: Landmark; ridge: Landmark; gate: Landmar
     bookPiles.push({ x, y: g(x, z) - 0.02, z, ry: rand() * TAU, s: 0.9 + rand() * 0.3 })
     occ.add(x, z, 0.4)
   }
-  benches.forEach((b, i) => {
-    if (i % 2) return
+  benchAt.forEach((b, i) => {
+    if (!b || i % 2) return
     const c = Math.cos(b.ry ?? 0), s = Math.sin(b.ry ?? 0)
     pile(b.x + c * 1.35, b.z - s * 1.35)
   })
@@ -442,10 +481,12 @@ export function makeLayout(lm: { great: Landmark; ridge: Landmark; gate: Landmar
     const kk = k === 1 ? 1 : 0
     const sy = k === 2 ? 0.75 : 0.95 + rand() * 0.15
     const s = 0.9 + rand() * 0.25
-    stacks[kk].push({ x, y: g(x, z) - 0.1, z, ry: rand() * TAU, sx: s, sy: sy * s, sz: s })
-    const h = [3.2, 4.4, 3.2][k] * sy * s
-    cols.push({ kind: 'box', x, y: g(x, z) + h / 2, z, hx: 1.5 * s, hy: h / 2, hz: 1.5 * s, ry: stacks[kk][stacks[kk].length - 1].ry })
+    const ry = rand() * TAU
     occ.add(x, z, 2.2)
+    if (!railClear(x, z, 2.45 * s)) return // the two by the line (θ 116.6 and 123.5) are left out (train.md §4.8)
+    stacks[kk].push({ x, y: g(x, z) - 0.1, z, ry, sx: s, sy: sy * s, sz: s })
+    const h = [3.2, 4.4, 3.2][k] * sy * s
+    cols.push({ kind: 'box', x, y: g(x, z) + h / 2, z, hx: 1.5 * s, hy: h / 2, hz: 1.5 * s, ry })
   }
   stack(122, -12.5, 1)
   stack(124, 12.5, 0)
@@ -465,18 +506,22 @@ export function makeLayout(lm: { great: Landmark; ridge: Landmark; gate: Landmar
   for (const [u, v] of [[160, -22], [200, 26], [246, 30], [228, -44], [300, -40], [366, -36], [366, 50], [440, -58], [482, 30], [508, -12], [425, 95]] as [number, number][]) {
     const x = wX(u, v), z = wZ(u, v)
     if (occ.hit(x, z, 1)) continue
-    owlBoxes.push({ x, y: g(x, z) - 0.05, z, ry: yawOf(-x, -z) + (rand() - 0.5) })
-    cols.push({ kind: 'cyl', x, y: g(x, z) + 1.075, z, r: 0.065, hh: 1.125 })
+    const ry = yawOf(-x, -z) + (rand() - 0.5)
     occ.add(x, z, 0.5)
+    if (!railClear(x, z, 0.5)) continue
+    owlBoxes.push({ x, y: g(x, z) - 0.05, z, ry })
+    cols.push({ kind: 'cyl', x, y: g(x, z) + 1.075, z, r: 0.065, hh: 1.125 })
   }
   const signs: Item[] = []
   // signposts at the trail heads and forks (all outside the library's pad), each at a trail's edge
   for (const [u, v] of [[227.9, -23.5], [263.9, 14.5], [297.9, 61.5], [360.2, 37.8], [364.1, -34.4], [416, -47], [404.9, 2], [456.9, 10], [431.9, 74.5]] as [number, number][]) {
     if (inPad(u, v)) continue
     const x = wX(u, v), z = wZ(u, v)
-    signs.push({ x, y: g(x, z) - 0.05, z, ry: rand() * TAU })
-    cols.push({ kind: 'cyl', x, y: g(x, z) + 1.3, z, r: 0.15, hh: 1.3 })
+    const ry = rand() * TAU
     occ.add(x, z, 0.4)
+    if (!railClear(x, z, 1.6)) continue
+    signs.push({ x, y: g(x, z) - 0.05, z, ry })
+    cols.push({ kind: 'cyl', x, y: g(x, z) + 1.3, z, r: 0.15, hh: 1.3 })
   }
   // the two lettered fingerposts: on the spoke path by the glade trail, and where the trail leaves the
   // library's grounds for the Great Tree
@@ -489,6 +534,10 @@ export function makeLayout(lm: { great: Landmark; ridge: Landmark; gate: Landmar
   for (const [u, v, fu, fv] of [[125, 7.5, 125, 0], [163, 34, 160, 25], [338, 61, 338, 64], [400, -2, 395, 3]] as [number, number, number, number][]) {
     const x = wX(u, v), z = wZ(u, v)
     const y = g(x, z) - 0.05, ry = yawOf(wX(fu, fv) - x, wZ(fu, fv) - z)
+    if (!railClear(x, z, 0.5)) {
+      occ.add(x, z, 0.5)
+      continue
+    }
     freeLibs.push({ x, y, z, ry })
     // the post, and the cabinet on it at head height
     cols.push({ kind: 'cyl', x, y: y + 0.57, z, r: 0.065, hh: 0.57 }, { kind: 'box', x, y: y + 1.465, z, hx: 0.31, hy: 0.315, hz: 0.21, ry })
@@ -499,9 +548,11 @@ export function makeLayout(lm: { great: Landmark; ridge: Landmark; gate: Landmar
     const x = wX(u, v), z = wZ(u, v)
     if (occ.hit(x, z, 0.8)) return
     const sy = k ? 0.55 + rand() * 0.25 : 0.95 + rand() * 0.25
-    pillars.push({ x, y: g(x, z) - 0.1, z, ry: rand() * TAU, sx: 1, sy, sz: 1 })
-    cols.push({ kind: 'cyl', x, y: g(x, z) + 1.95 * sy, z, r: 0.5, hh: 1.95 * sy })
+    const ry = rand() * TAU
     occ.add(x, z, 0.8)
+    if (!railClear(x, z, 1)) return
+    pillars.push({ x, y: g(x, z) - 0.1, z, ry, sx: 1, sy, sz: 1 })
+    cols.push({ kind: 'cyl', x, y: g(x, z) + 1.95 * sy, z, r: 0.5, hh: 1.95 * sy })
   }
   for (const [du, dv, k] of [[-10, -8, 0], [10, -6, 1], [-11, 9, 1], [12, 10, 0], [4, -17, 0], [-6, 17, 1], [16, 2, 1]] as [number, number, number][]) pillar(S.ruins.u + du, S.ruins.v + dv, k)
   for (const [u, v, k] of [[186, -7.2, 0], [200, 7.4, 1], [232, -7.6, 1], [262, -7.4, 0], [S.cipher.u - 4, S.cipher.v + 13.5, 1], [S.cipher.u + 13, S.cipher.v + 3, 0], [452, -8, 1], [470, 36, 0]] as [number, number, number][]) pillar(u, v, k)
@@ -512,9 +563,10 @@ export function makeLayout(lm: { great: Landmark; ridge: Landmark; gate: Landmar
     if (occ.hit(x, z, 0.9) || blocked(x, z)) return
     const sy = 0.8 + rand() * 0.45
     const ry = yawOf(-x, -z) + (rand() - 0.5) * 0.8
+    occ.add(x, z, 0.8)
+    if (!railClear(x, z, 1)) return
     waystones.push({ x, y: g(x, z) - 0.05, z, ry, sx: 1, sy, sz: 1 })
     cols.push({ kind: 'box', x, y: g(x, z) + 1 * sy, z, hx: 0.46, hy: 1 * sy, hz: 0.25, ry })
-    occ.add(x, z, 0.8)
   }
   for (const [u, v] of [[150, -9], [190, 9.5], [224, -10], [256, 9], [300, 9.5], [S.cipher.u + 5, S.cipher.v - 14], [S.well.u - 5, S.well.v - 5], [350, -60], [356, 70], [395, -78], [420, -30], [438, 40], [492, -30], [520, 20], [470, -70], [446, 62]] as [number, number][]) way(u, v)
 
@@ -533,8 +585,9 @@ export function makeLayout(lm: { great: Landmark; ridge: Landmark; gate: Landmar
       const { x, z } = line(r), a = line(r - 3.2), b = line(r + 3.2)
       const ry = armYaw(a.x - b.x, a.z - b.z)
       const it: Item = { x, y: g(x, z) - 0.06, z, ry, rz: 0 }
-      fence.push(it)
       occ.add(x, z, 1)
+      if (!railClear(x, z, 3.25)) continue
+      fence.push(it)
       if (!railBlocked(x, z, 3.2)) cols.push({ kind: 'box', x, y: it.y + 1.11, z, hx: 3.2, hy: 0.045, hz: 0.05, ry })
     }
   }
@@ -565,10 +618,13 @@ export function makeLayout(lm: { great: Landmark; ridge: Landmark; gate: Landmar
       return !nearGiant(x, z, 8.5) && !occ.hit(x, z, 1.2)
     },
   })
-  treeSpots.forEach((p, i) => {
+  treeSpots.forEach((p) => {
     occ.add(p.x, p.z, 0.9)
     const it: Item = { x: p.x, y: p.y - 0.2, z: p.z, s: 0.8 + p.t * 0.45, ry: p.u * TAU }
-    ;(i % 3 === 2 ? bare : young).push(it)
+    // p.i: the point's index before the corridor dropped any, so each tree keeps its model (requests.md)
+    const bareTree = p.i % 3 === 2
+    if (!railClear(p.x, p.z, (bareTree ? 4.5 : 5.6) * it.s!)) return
+    ;(bareTree ? bare : young).push(it)
     cols.push({ kind: 'cyl', x: p.x, y: p.y + 2, z: p.z, r: 0.38 * it.s!, hh: 2 })
   })
   const birchSpots = scatterWedge(HOUR, 4411, 38, {
@@ -580,9 +636,11 @@ export function makeLayout(lm: { great: Landmark; ridge: Landmark; gate: Landmar
     density: (_x, _z, _r, off) => 0.35 + 0.65 * Math.min(1, (off - 6 * DEG) / (6 * DEG)),
   })
   birchSpots.forEach((p) => {
-    birch.push({ x: p.x, y: p.y - 0.15, z: p.z, s: 0.85 + p.t * 0.35, ry: p.u * TAU })
-    cols.push({ kind: 'cyl', x: p.x, y: p.y + 2, z: p.z, r: 0.75, hh: 2 })
     occ.add(p.x, p.z, 1.2)
+    const s = 0.85 + p.t * 0.35
+    if (!railClear(p.x, p.z, 3.7 * s)) return
+    birch.push({ x: p.x, y: p.y - 0.15, z: p.z, s, ry: p.u * TAU })
+    cols.push({ kind: 'cyl', x: p.x, y: p.y + 2, z: p.z, r: 0.75, hh: 2 })
   })
 
   // a frame of young trees and holly round the library's pad edge (the pad itself is the POI's)
@@ -596,9 +654,11 @@ export function makeLayout(lm: { great: Landmark; ridge: Landmark; gate: Landmar
     const x = wX(pu, pv), z = wZ(pu, pv)
     if (occ.hit(x, z, 1.5) || nearGiant(x, z, 7)) continue
     if (i % 2) {
-      young.push({ x, y: g(x, z) - 0.2, z, s: 0.85 + rand() * 0.3, ry: rand() * TAU })
-      cols.push({ kind: 'cyl', x, y: g(x, z) + 2, z, r: 0.35, hh: 2 })
+      const it: Item = { x, y: g(x, z) - 0.2, z, s: 0.85 + rand() * 0.3, ry: rand() * TAU }
       occ.add(x, z, 0.9)
+      if (!railClear(x, z, 5.6 * it.s!)) continue
+      young.push(it)
+      cols.push({ kind: 'cyl', x, y: g(x, z) + 2, z, r: 0.35, hh: 2 })
     } else {
       holly.push({ x, y: g(x, z) - 0.05, z, s: 0.9 + rand() * 0.4, ry: rand() * TAU })
       occ.add(x, z, 0.9)
@@ -615,8 +675,12 @@ export function makeLayout(lm: { great: Landmark; ridge: Landmark; gate: Landmar
     filter: (x, z) => freeGround(x, z, 3) && !occ.hit(x, z, 3) && slopeAt(x, z) < 14,
   }).forEach((p, i) => {
     const ry = p.t * TAU
-    logs.push({ x: p.x, y: p.y - 0.1, z: p.z, ry })
     const L = 5
+    if (!railClear(p.x, p.z, 2.65)) {
+      occ.add(p.x, p.z, L / 2)
+      return
+    }
+    logs.push({ x: p.x, y: p.y - 0.1, z: p.z, ry })
     // a box inside the log, laid along its bend (0.1 back, 0.02 to the side, turned 0.04) and as wide as its round
     // trunk allows at the bark's height (0.5 m across, 0.55 m up from the ground), within 0.3 m of its sides: players
     // step onto it. A wider box would have to sit lower under the curve of the bark, a higher one would stand on it.
@@ -628,6 +692,7 @@ export function makeLayout(lm: { great: Landmark; ridge: Landmark; gate: Landmar
   const stumps: Item[] = []
   // a stump whose cap stands 0.8 m or more (s >= 1.06) is solid: a drum inside the bole, from below the ground to the cap
   const stump = (x: number, y: number, z: number, s: number, ry: number) => {
+    if (!railClear(x, z, 1.85 * s)) return
     stumps.push({ x, y, z, s, ry })
     if (s >= 1.06 && !railBlocked(x, z, 0.55 * s)) cols.push({ kind: 'cyl', x, y: y + 0.3 * s, z, r: 0.55 * s, hh: 0.5 * s })
   }
@@ -651,6 +716,10 @@ export function makeLayout(lm: { great: Landmark; ridge: Landmark; gate: Landmar
     const s = 0.8 + p.t * 0.9
     // a big boulder keeps its whole bulk off the spoke path
     if (uOf(p.x, p.z) < 322 && Math.abs(vOf(p.x, p.z)) < 2.6 + 1.1 * s) return
+    if (!railClear(p.x, p.z, 1.95 * s)) {
+      occ.add(p.x, p.z, 1.4 * s)
+      return
+    }
     boulders.push({ x: p.x, y: p.y - 0.25 * s, z: p.z, s, ry: p.u * TAU })
     // every boulder is solid: a ball inside its main lump, centred at ground level where the lump is widest
     if (!railBlocked(p.x, p.z, 0.92 * s)) cols.push({ kind: 'ball', x: p.x, y: p.y, z: p.z, r: 0.92 * s })
@@ -760,9 +829,11 @@ export function makeLayout(lm: { great: Landmark; ridge: Landmark; gate: Landmar
       return !occ.hit(x, z, 0.7)
     }
     scatterDisc(pc.x, pc.z, 67, 4460, 5, { ignoreBlocked: true, spacing: 9, filter: (x, z) => band(x, z, 50) && !nearGiant(x, z, 7) }).forEach((p) => {
-      young.push({ x: p.x, y: p.y - 0.2, z: p.z, s: 0.75 + p.t * 0.35, ry: p.u * TAU })
-      cols.push({ kind: 'cyl', x: p.x, y: p.y + 2, z: p.z, r: 0.35, hh: 2 })
       occ.add(p.x, p.z, 1)
+      const s = 0.75 + p.t * 0.35
+      if (!railClear(p.x, p.z, 5.6 * s)) return
+      young.push({ x: p.x, y: p.y - 0.2, z: p.z, s, ry: p.u * TAU })
+      cols.push({ kind: 'cyl', x: p.x, y: p.y + 2, z: p.z, r: 0.35, hh: 2 })
     })
     scatterDisc(pc.x, pc.z, 67, 4461, 30, { ignoreBlocked: true, spacing: 4, filter: (x, z) => band(x, z) }).forEach((p, i) => {
       ;(i % 3 === 0 ? holly : snowberry).push({ x: p.x, y: p.y - 0.08, z: p.z, s: 0.8 + p.t * 0.4, ry: p.u * TAU })
@@ -855,7 +926,8 @@ export function makeLayout(lm: { great: Landmark; ridge: Landmark; gate: Landmar
   }
   // a few giants by the trails have an owl on a low bough
   let gOwls = 0
-  GIANTS.forEach((gt, i) => {
+  GIANTS.forEach((gt) => {
+    const i = gt.i0
     if (gOwls >= 5 || i % 4 !== 1) return
     if (trailDist(gt.u, gt.v) > 30 && (gt.u > 320 || Math.abs(gt.v) > 30)) return
     const spec = giantSpecs[gt.kind]
@@ -911,7 +983,8 @@ export function makeLayout(lm: { great: Landmark; ridge: Landmark; gate: Landmar
   const patches: THREE.BufferGeometry[] = []
   const mossC = new THREE.Color('#40704f'), mossD = new THREE.Color('#2f5544'), rustC = new THREE.Color('#9a5a34')
   const patch = (x: number, z: number, r: number, c: THREE.Color, seed: number) => patches.push(featherDisc(x, z, r, c, 0.05 + (seed % 3) * 0.006, 0.38, seed, 14))
-  GIANTS.forEach((gt, i) => {
+  GIANTS.forEach((gt) => {
+    const i = gt.i0
     const ang = gt.yaw + 1.1
     patch(gt.x + Math.cos(ang) * 4.5 * gt.s, gt.z + Math.sin(ang) * 4.5 * gt.s, 3.2 + (i % 3), i % 2 ? mossC : mossD, i)
     if (i % 3 === 0) patch(gt.x - Math.cos(ang) * 6 * gt.s, gt.z - Math.sin(ang) * 6 * gt.s, 2.4, rustC, i + 50)
@@ -934,12 +1007,14 @@ export function makeLayout(lm: { great: Landmark; ridge: Landmark; gate: Landmar
     logAt,
     bridge: { at: bAt, span, deckY: rimY + 0.75, floorY, groundAt },
     giants,
-    lanternsHung,
+    // the families without colliders keep their footprints 6 m off the railway (train.md §4.3); the others are
+    // checked where they are placed, with their colliders
+    lanternsHung: keepClear(lanternsHung, 0.3),
     posts,
     stakes,
     benches,
-    bookPiles,
-    pageItems,
+    bookPiles: keepClear(bookPiles, 0.4),
+    pageItems: keepClear(pageItems, 1.2),
     stacks,
     owlBoxes,
     signs,
@@ -951,22 +1026,22 @@ export function makeLayout(lm: { great: Landmark; ridge: Landmark; gate: Landmar
     young,
     bare,
     birch,
-    holly,
+    holly: keepClear(holly, 1.6),
     logs,
     stumps,
     boulders,
-    snowberry,
-    ferns,
-    mushRed,
-    mushGlow,
-    leafPiles,
-    fairy,
+    snowberry: keepClear(snowberry, 1.55),
+    ferns: keepClear(ferns, 1.75),
+    mushRed: keepClear(mushRed, 0.65),
+    mushGlow: keepClear(mushGlow, 0.7),
+    leafPiles: keepClear(leafPiles, 1.55),
+    fairy: keepClear(fairy, 3.6),
     far,
     farLanterns,
     vig,
-    owls,
+    owls: keepClear(owls, 0.35),
     deer,
-    squirrels,
+    squirrels: keepClear(squirrels, 0.3),
     motes,
     trails,
     stream,
