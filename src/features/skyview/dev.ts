@@ -18,6 +18,7 @@ import { activeId, featureOn } from '../../activity'
 import { devAimAt, devAim as lookoutAim, lookoutState } from './lookout'
 import { worldSec } from '../../lib/worldTime'
 import { devBeam, headingOf } from './beam'
+import { tickCount } from './frame'
 import { devMeteor, nightSkyStats } from './NightSky'
 import { METEOR_SLOT_S, slotMeteor } from './reveal'
 import { beamState, liftNight, sky } from './skyState'
@@ -55,6 +56,8 @@ export function install() {
         nextMeteor: nextMeteor(),
         beam: { mounted: beamState.mounted, yawDeg: Math.round((beamState.yaw * 180) / Math.PI) },
         wink: { on: sky.winkOn, now: r2(sky.wink) },
+        // the parts on skyview's one frame hook
+        ticks: tickCount(),
         lit: [...document.querySelectorAll('.sv-label[data-lit]')].length,
         stargaze: stargazeState(),
         lookout: lookoutState(),

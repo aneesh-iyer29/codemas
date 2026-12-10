@@ -12,8 +12,7 @@
  * view's centre bearing) to aim.
  */
 import * as THREE from 'three'
-import { popEnv, prefersReducedMotion, pushEnv } from '../../activity'
-import { touchLayerOn } from '../../activity/input'
+import { popEnv, prefersReducedMotion, pushEnv, touchLayerOn } from '../../activity'
 import type { ActPresence, ActivityCtx, ActivityInput, ActivityModule, CameraOut, ExitReason, PoseOut } from '../../activity'
 import { player } from '../../lib/runtime'
 import { registerSfx, sfx } from '../../lib/sfx'
@@ -81,7 +80,7 @@ const BLANKET_LIM: RigLimits = { centre: EAST, yawLimit: 120 * DEG, pitchMin: 15
 const SCOPE_LIM: RigLimits = { centre: PORTRAIT_YAW, yawLimit: 60 * DEG, pitchMin: 12 * DEG, pitchMax: 88 * DEG, zMin: 1.5, zMax: 8, aimTau: 0.07, zoomTau: 0.12 }
 
 /** Exits that fade at the telescope (and under reduced motion); the rest leave at once. */
-const FADE_EXITS: ReadonlySet<ExitReason> = new Set<ExitReason>(['button', 'escape', 'done', 'unlock'])
+const FADE_EXITS: ReadonlySet<ExitReason> = new Set<ExitReason>(['button', 'escape', 'done', 'unlock', 'menu', 'modal', 'map'])
 
 type HintId = 'skip' | 'first' | null
 
@@ -337,6 +336,8 @@ const stargaze: ActivityModule<StargazeParams> = {
     else pushEnv(OWNER, NIGHT, S.tl.night)
 
     setStargazeView({ caption: null, captionOn: false })
+    // the night dome comes up now, over the day sky the env is darkening (the portrait joins it when it has loaded)
+    setSkyShow(true)
     void loadPortrait(p.portrait).then((lp) => {
       if (token !== S.token || !S.live) return
       if (lp !== sky.portrait) {
@@ -347,7 +348,6 @@ const stargaze: ActivityModule<StargazeParams> = {
       S.hasCaption = !!cap
       S.portraitKnown = true
       setStargazeView({ caption: cap })
-      setSkyShow(true)
     })
 
     if (!S.covered) {

@@ -3,12 +3,14 @@
  * and the tube that tips in it. Three draws (pedestal, yoke, tube) within 140 m, one cylinder collider on the column.
  *
  * The head follows whoever is looking: this player (the lookout writes `spy`), else a remote in the lookout (its
- * `act.n` aim, read at 4 Hz), else it rests aimed at the tree, 1° down.
+ * `act.n` aim, read at 4 Hz; with two, the one it's following until they stop, then the lowest id), else it rests aimed
+ * at the tree, 1° down.
  */
 import { useMemo, useRef } from 'react'
 import * as THREE from 'three'
-import { forEachRemote, useFeatureFrame, type Remote } from '../../activity'
+import { forEachRemote, type Remote } from '../../activity'
 import { buildProp, FixedColliders, propMaterialBare, type ColliderDef, type Part } from '../../world/sectors/scatter'
+import { useTick } from './frame'
 import { DEG, wrap } from './rig'
 import { spy } from './skyState'
 import { LOOKOUT_GEO, PIVOT_UP, yawToward } from './stations'
@@ -78,14 +80,34 @@ const COLLIDERS: readonly ColliderDef[] = [{ shape: 'cylinder', args: [0.35, 0.2
 const REST_YAW = yawToward(LOOKOUT_GEO.pivot, 0, 0)
 const REST_PITCH = -1 * DEG
 
-/** A remote in the lookout, found by the 4 Hz scan: its aim (act.n, whole degrees). */
-const scan = { found: false, yaw: 0, pitch: 0 }
-const scanRemote = (_id: string, _pose: unknown, r: Readonly<Remote>) => {
+/**
+ * The 4 Hz scan for remotes in the lookout (aim in act.n, whole degrees). The head stays with the one it follows while
+ * they keep looking; otherwise it takes the lowest id, so two lookers can't make it flick between them.
+ */
+const scan = { follow: '', kept: false, best: '', yaw: 0, pitch: 0, bestYaw: 0, bestPitch: 0 }
+const scanRemote = (id: string, _pose: unknown, r: Readonly<Remote>) => {
   const a = r.state.act
   if (a?.k !== 'lookout' || !a.n || a.n.length < 2) return
-  scan.found = true
-  scan.yaw = a.n[0] * DEG
-  scan.pitch = a.n[1] * DEG
+  if (id === scan.follow) {
+    scan.kept = true
+    scan.yaw = a.n[0] * DEG
+    scan.pitch = a.n[1] * DEG
+  } else if (!scan.best || id < scan.best) {
+    scan.best = id
+    scan.bestYaw = a.n[0] * DEG
+    scan.bestPitch = a.n[1] * DEG
+  }
+}
+function scanLookers(): boolean {
+  scan.kept = false
+  scan.best = ''
+  forEachRemote(scanRemote)
+  if (!scan.kept) {
+    scan.follow = scan.best
+    scan.yaw = scan.bestYaw
+    scan.pitch = scan.bestPitch
+  }
+  return scan.follow !== ''
 }
 
 export function Spyglass() {
@@ -95,7 +117,7 @@ export function Spyglass() {
   const tube = useRef<THREE.Group>(null)
   const st = useRef({ yaw: REST_YAW, pitch: REST_PITCH, ty: REST_YAW, tp: REST_PITCH, scan: 0 })
 
-  useFeatureFrame(({ camera }, dt) => {
+  useTick(({ camera }, dt) => {
     const g = root.current
     if (!g) return
     g.visible = camera.position.distanceToSquared(LOOKOUT_GEO.pivot) < RANGE * RANGE
@@ -107,10 +129,9 @@ export function Spyglass() {
     } else if ((s.scan -= dt) <= 0) {
       // a remote looking through it: their aim, in degrees
       s.scan = 0.25
-      scan.found = false
-      forEachRemote(scanRemote)
-      s.ty = scan.found ? scan.yaw : REST_YAW
-      s.tp = scan.found ? scan.pitch : REST_PITCH
+      const found = scanLookers()
+      s.ty = found ? scan.yaw : REST_YAW
+      s.tp = found ? scan.pitch : REST_PITCH
     }
     // the head eases after its target (the looker's view is already smoothed; remotes' aim steps)
     const k = 1 - Math.exp(-dt / (spy.active ? 0.02 : 0.25))

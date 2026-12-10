@@ -14,8 +14,7 @@
  * label's id to aim at), `lod=0` (no detail bias, to measure what the bias costs).
  */
 import * as THREE from 'three'
-import { findStandSpot, popEnv, prefersReducedMotion, pushEnv } from '../../activity'
-import { touchLayerOn } from '../../activity/input'
+import { findStandSpot, popEnv, prefersReducedMotion, pushEnv, touchLayerOn } from '../../activity'
 import type { ActPresence, ActivityCtx, ActivityInput, ActivityModule, CameraOut, PoseOut } from '../../activity'
 import { TREE } from '../../lib/config'
 import { player } from '../../lib/runtime'
@@ -26,7 +25,7 @@ import { DEG, easeRig, glideRig, heading, makeRig, nudgeZoom, rigYaw, rigZoom, s
 import { beamYaw, headingOf } from './beam'
 import { closeEyepiece, flushEyepiece, openEyepiece, spy } from './skyState'
 import { LOOKOUT_GEO, yawToward } from './stations'
-import { TARGETS, focusLine, labelView, occlusion, occlusionLine } from './targets'
+import { TARGETS, focusLine, labelView, occlusion, occlusionLine, projectLabel } from './targets'
 
 export type LookoutParams = { zoom?: string | number; yaw?: string | number; pitch?: string | number; lod?: string; target?: string } | null | undefined
 
@@ -151,10 +150,10 @@ function markHintSeen() {
   }
 }
 
-/** Glides in on label i: centred, at its zoom. */
+/** Glides in on label i: centred, at its framing zoom, or at the current zoom if that's already closer (never out). */
 function zoomTo(i: number) {
   const a = AIMS[i]
-  glideRig(S.rig, a.rel, a.pitch, a.zoom, S.reduced ? 0.05 : 0.7)
+  glideRig(S.rig, a.rel, a.pitch, Math.max(a.zoom, Math.exp(S.rig.tz)), S.reduced ? 0.05 : 0.7)
 }
 
 /** The next zoom preset up from the current zoom, wrapping to 1×. */
@@ -416,9 +415,6 @@ const lookout: ActivityModule<LookoutParams> = {
   late(camera: THREE.PerspectiveCamera) {
     const W = window.innerWidth
     const H = window.innerHeight
-    const R = Math.min(0.46 * W, 0.46 * H)
-    const cx = W / 2
-    const cy = H / 2
     const now = performance.now()
     camera.getWorldDirection(_fwd)
 
@@ -449,22 +445,15 @@ const lookout: ActivityModule<LookoutParams> = {
     for (let i = 0; i < SCR.length; i++) {
       const s = SCR[i]
       const a = TARGETS[i].anchor
-      _v.copy(a).sub(camera.position)
-      s.ahead = _v.dot(_fwd) > 0
+      projectLabel(a, camera, _fwd, W, H, s)
       if (s.ahead) {
-        const ang = _fwd.angleTo(_v)
+        const ang = _fwd.angleTo(_v.copy(a).sub(camera.position))
         if (ang < candA) {
           candA = ang
           cand = i
         }
       }
-      _v.copy(a).project(camera)
-      s.x = ((_v.x + 1) / 2) * W
-      s.y = ((1 - _v.y) / 2) * H
-      const d = Math.hypot(s.x - cx, s.y - cy)
-      s.on = s.ahead && d < R - 12
-      // fade over the last 24 px before the rim
-      s.alpha = s.on ? Math.min(1, (R - 12 - d) / 24) * (OCC[i] && i !== S.focus ? OCC_ALPHA : 1) : 0
+      if (OCC[i] && i !== S.focus) s.alpha *= OCC_ALPHA
       if (s.on && Math.min(Math.abs(wrap(by - BEAM_HEADING[i])), Math.abs(wrap(by + Math.PI - BEAM_HEADING[i]))) < LIT) s.litUntil = now + LIT_MS
     }
     // overlap: the farther of two intersecting labels moves down by its height + 4 px

@@ -10,7 +10,7 @@
 import * as THREE from 'three'
 import { clockPos, faceTreeYaw } from '../../lib/config'
 import { groundHeight } from '../../world/shape'
-import { DECK_Y, LENS_Y, SPY, T_R1, TX, TZ } from '../../world/sectors/lighthouse/towerPlan'
+import { DECK_R_TREE, DECK_Y, LENS_Y, SPY, T_R1, TX, TZ } from '../../world/sectors/lighthouse/towerPlan'
 import { FLOOR, MAIN } from '../../world/sectors/observatory/poi'
 
 /** A POI's frame: its centre (on the ground) and its yaw (local +Z toward the tree). */
@@ -70,8 +70,22 @@ export const LOOKOUT_GEO = {
   axis: toWorld(LIGHTHOUSE, TX, DECK_Y, TZ),
   /** The watch room's outer radius: a player inside it is not on the gallery. */
   towerR: T_R1,
+  /** The deck's outer radius where it is widest (the tree side, round the spyglass): past it is the railing and air. */
+  deckR: DECK_R_TREE,
   /** The great lens (world), where the beam starts. */
   lens: toWorld(LIGHTHOUSE, TX, LENS_Y, TZ),
+}
+
+/**
+ * Whether feet at (x, y, z) (world) stand on the gallery deck: from 0.3 m under its surface to 3 m over it (a jump),
+ * outside the watch room's wall, and no further from the axis than the deck's widest plus 0.5 m. The spyglass's prompt
+ * and the long beam's mount both ask it, so neither happens on the stair, in the watch room, or on any other high place.
+ */
+export function onDeck(x: number, y: number, z: number): boolean {
+  const g = LOOKOUT_GEO
+  if (y < g.deckY - 0.3 || y > g.deckY + 3) return false
+  const r = Math.hypot(x - g.axis.x, z - g.axis.z)
+  return r > g.towerR + 0.1 && r <= g.deckR + 0.5
 }
 
 // ---- the observatory ----------------------------------------------------------------------------------------------

@@ -1,10 +1,11 @@
 /**
  * The aim-and-zoom rig (skyview.md §3.1, §3.4): fov(z), the eight winds, the zoom text, clamping to the window, the
- * eased view converging on its target, and a glide landing exactly where it was sent.
+ * eased view converging on its target, a glide landing exactly where it was sent (a nudge of look moves its end, more
+ * look or any zoom takes over), and a zoom that isn't a positive number keeping the current one.
  */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { DEG, easeRig, fovForZoom, glideRig, heading, makeRig, rigZoom, setRig, steerRig, zoomText, type RigLimits } from '../../src/features/skyview/rig.ts'
+import { DEG, GLIDE_SLOP, easeRig, fovForZoom, glideRig, heading, makeRig, rigZoom, setRig, steerRig, zoomText, type RigLimits } from '../../src/features/skyview/rig.ts'
 import type { ActivityInput } from '../../src/activity/types.ts'
 
 const LIM: RigLimits = { centre: -Math.PI / 2, yawLimit: 100 * DEG, pitchMin: -25 * DEG, pitchMax: 35 * DEG, zMin: 1, zMax: 6, aimTau: 0.07, zoomTau: 0.12 }
@@ -70,15 +71,54 @@ test('the view eases onto its target', () => {
   assert.ok(Math.abs(rigZoom(r) - 4) < 1e-3)
 })
 
-test('a glide lands exactly where it was sent, and look input takes over from it', () => {
+test('a glide lands exactly where it was sent', () => {
   const r = makeRig(LIM)
   setRig(r, 0, 0, 2)
   glideRig(r, 0.3, 0.05, 5, 0.7)
   for (let i = 0; i < 60; i++) easeRig(r, 1 / 60)
   assert.equal(r.glide, null)
   assert.ok(Math.abs(r.y - 0.3) < 1e-9 && Math.abs(r.p - 0.05) < 1e-9 && Math.abs(rigZoom(r) - 5) < 1e-9)
+})
+
+test('a pixel of look moves a glide\'s end; look past 0.5° or any zoom takes over', () => {
+  const r = makeRig(LIM)
+  setRig(r, 0, 0, 5)
+  // the click's own frame, or a hand resting on the mouse: the glide carries on to a slightly moved end
   glideRig(r, -0.3, 0, 2, 0.7)
+  steerRig(r, input({ lookDX: 0.002, lookDY: 0.001 }), 1 / 60)
   easeRig(r, 0.1)
-  steerRig(r, input({ lookDX: 0.01 }), 1 / 60)
+  steerRig(r, input({ lookDX: 0.001 }), 1 / 60)
+  assert.notEqual(r.glide, null)
+  const end = r.glide!.to[0]
+  assert.ok(end < -0.3 && end > -0.3 - GLIDE_SLOP, `mouse right turns the end right a little: ${end}`)
+  for (let i = 0; i < 60; i++) easeRig(r, 1 / 60)
   assert.equal(r.glide, null)
+  assert.ok(Math.abs(r.y - end) < 1e-9 && Math.abs(rigZoom(r) - 2) < 1e-9)
+  // a deliberate turn: once the look adds up past 0.5°, the player has the view where it is
+  glideRig(r, 0.3, 0, 5, 0.7)
+  easeRig(r, 0.1)
+  let frames = 0
+  while (r.glide && frames < 100) {
+    steerRig(r, input({ lookDX: 0.004 }), 1 / 60)
+    frames++
+  }
+  assert.equal(r.glide, null)
+  assert.ok(frames > 1, 'not on the first small step')
+  // the wheel or a pinch takes over at once
+  glideRig(r, 0, 0, 5, 0.7)
+  easeRig(r, 0.1)
+  steerRig(r, input({ zoom: 0.01 }), 1 / 60)
+  assert.equal(r.glide, null)
+})
+
+test('a zoom that isn\'t a positive number keeps the current one', () => {
+  const r = makeRig(LIM)
+  setRig(r, 0, 0, 2.5)
+  setRig(r, 0.1, 0, -1)
+  assert.ok(Math.abs(rigZoom(r) - 2.5) < 1e-9 && Math.abs(r.y - 0.1) < 1e-9)
+  setRig(r, 0, 0, NaN)
+  assert.ok(Math.abs(rigZoom(r) - 2.5) < 1e-9)
+  glideRig(r, 0, 0, 0, 0.7)
+  for (let i = 0; i < 60; i++) easeRig(r, 1 / 60)
+  assert.ok(Number.isFinite(r.z) && Math.abs(rigZoom(r) - 2.5) < 1e-9)
 })

@@ -14,8 +14,9 @@
 import { useEffect, useLayoutEffect, useMemo, useRef } from 'react'
 import * as THREE from 'three'
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js'
-import { useFeatureFrame, warmPrograms } from '../../activity'
+import { warmPrograms } from '../../activity'
 import { beamYaw } from './beam'
+import { useTick } from './frame'
 import { beamState } from './skyState'
 import { LOOKOUT_GEO } from './stations'
 
@@ -83,7 +84,8 @@ void main() {
   float nv = abs(dot(normalize(vN), toCam / max(dist, 1e-4)));
   // dust about 11 m across, drifting at 0.4 m/s
   float dust = vnoise(vW * 0.09 + vec3(0.29, 0.1, 0.95) * (uTime * 0.4 * 0.09));
-  float a = uAlpha * pow(1.0 - vS, 1.6) * pow(nv, 1.5) * (0.75 + 0.25 * dust) * smoothstep(2.0, 6.0, dist) * uFade;
+  // (vS can overshoot 1 at a partly covered MSAA sample, and pow of a negative is NaN)
+  float a = uAlpha * pow(max(1.0 - vS, 0.0), 1.6) * pow(nv, 1.5) * (0.75 + 0.25 * dust) * smoothstep(2.0, 6.0, dist) * uFade;
   #ifdef USE_FOG
     #ifdef FOG_EXP2
       float fogFactor = 1.0 - exp(-fogDensity * fogDensity * vFogDepth * vFogDepth);
@@ -143,7 +145,7 @@ export default function LongBeam() {
     }
   }, [])
 
-  useFeatureFrame(({ clock }) => {
+  useTick(({ clock }) => {
     const g = group.current
     if (!g || !g.visible) return
     const yaw = beamYaw()

@@ -7,12 +7,13 @@
 import { lazy, Suspense, useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { activeId, prefetchActivity, registerInteractable, registerPresenceView, startActivity, useFeatureFrame, type Remote, type RemotePose } from '../../activity'
 import { player } from '../../lib/runtime'
+import { runTicks, useTick } from './frame'
 import { NightSky } from './NightSky'
 import { loadPortrait } from './portrait'
 import { onSky, sky } from './skyState'
 import { Spyglass } from './Spyglass'
 import { StarBlankets } from './StarBlankets'
-import { LOOKOUT_GEO, STATIONS, STATION_IDS, type StationId } from './stations'
+import { LOOKOUT_GEO, STATIONS, STATION_IDS, onDeck, type StationId } from './stations'
 
 const PROMPTS: { station: StationId; text: string }[] = [
   { station: 'blanket-l', text: 'Lie back and stargaze' },
@@ -21,14 +22,10 @@ const PROMPTS: { station: StationId; text: string }[] = [
 ]
 
 /**
- * The spyglass's prompt shows only on the gallery deck: feet on the deck (not on the stair below it) and outside the
- * watch room's wall, so it never shows through the wall from inside the tower.
+ * Whether the player stands on the gallery deck (stations.ts `onDeck`). The spyglass's prompt shows only there, so it
+ * never shows through the wall from inside the tower, and the long beam mounts only there (or in the lookout).
  */
-function onGallery(): boolean {
-  const g = LOOKOUT_GEO
-  if (player.pos.y - 1.6 < g.deckY - 0.3) return false
-  return Math.hypot(player.pos.x - g.axis.x, player.pos.z - g.axis.z) > g.towerR + 0.1
-}
+const onGallery = () => onDeck(player.pos.x, player.pos.y - 1.6, player.pos.z)
 
 function registerPrompts(): () => void {
   const spyglass = registerInteractable({
@@ -102,7 +99,7 @@ const LongBeam = lazy(() => import('./LongBeam'))
 function LongBeamGate() {
   const [on, setOn] = useState(false)
   const st = useRef({ on: false, offAt: 0 })
-  useFeatureFrame(() => {
+  useTick(() => {
     const s = st.current
     const now = performance.now()
     if (onGallery() || activeId() === 'lookout') {
@@ -119,6 +116,8 @@ function LongBeamGate() {
 
 export default function SkyviewWorld() {
   const night = useSyncExternalStore(onSky, skyShown, skyShown)
+  // skyview's one frame hook: every part's tick (frame.ts)
+  useFeatureFrame(runTicks)
 
   useEffect(() => registerPrompts(), [])
   useEffect(() => registerPresenceView('telescope', telescopeView), [])

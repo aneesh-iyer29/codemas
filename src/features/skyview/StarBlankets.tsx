@@ -1,12 +1,12 @@
 /**
  * The two stargazing blankets on the observatory's star plaza (skyview.md §5): tartan blankets with cream bolsters
- * across their −Z ends, a mug beside blanket A, and a small brass star set into the tile past each foot that glows at
- * night. One merged lit mesh and one glow mesh (2 draws), drawn within 110 m. No colliders: they are flat.
+ * across their −Z ends, a mug beside blanket A, and a small brass star set into the tile past each foot. One merged lit
+ * mesh (1 draw, the design's budget), drawn within 110 m. No colliders: they are flat.
  */
 import { useMemo, useRef } from 'react'
 import * as THREE from 'three'
-import { useFeatureFrame } from '../../activity'
-import { buildProp, glowMaterial, propMaterialBare, type Part } from '../../world/sectors/scatter'
+import { buildProp, propMaterialBare, type Part } from '../../world/sectors/scatter'
+import { useTick } from './frame'
 import { BLANKET_LOCAL, OBSERVATORY, toWorld } from './stations'
 
 const RANGE = 110
@@ -26,9 +26,9 @@ function blanket(x: number, y: number, z: number, base: string, along: string, a
   for (const dz of [-0.5, -0.1, 0.3, 0.7]) parts.push({ geo: BOX, color: across, pos: [x, top + 0.003, z + dz], scale: [0.98, 0.004, 0.05] })
   // the bolster across the head end
   parts.push({ geo: CYL, color: CREAM, pos: [x, top + 0.12, z - 0.86], rot: [0, 0, Math.PI / 2], scale: [0.12, 0.75, 0.12] })
-  // the brass star set into the tile 0.25 m past the foot: a rim that is lit, a face that glows
+  // the brass star set into the tile 0.25 m past the foot: a dark rim and a polished face
   parts.push({ geo: CYL, color: '#8a6a22', pos: [x, y + 0.004, z + 1.25], scale: [0.16, 0.008, 0.16] })
-  parts.push({ geo: STAR, color: '#ffd27a', glow: true, intensity: 1.8, pos: [x, y + 0.01, z + 1.25], rot: [0, Math.PI / 4, 0], scale: [0.125, 0.03, 0.125] })
+  parts.push({ geo: STAR, color: '#d9a640', pos: [x, y + 0.01, z + 1.25], rot: [0, Math.PI / 4, 0], scale: [0.125, 0.03, 0.125] })
   if (mug) {
     // an enamel mug on the outer side, by the bolster
     const mx = x + Math.sign(x) * 0.68
@@ -52,13 +52,12 @@ const MID = toWorld(OBSERVATORY, 0, 0, BLANKET_LOCAL['blanket-l'][2])
 export function StarBlankets() {
   const prop = useMemo(buildBlankets, [])
   const g = useRef<THREE.Group>(null)
-  useFeatureFrame(({ camera }) => {
+  useTick(({ camera }) => {
     if (g.current) g.current.visible = camera.position.distanceToSquared(MID) < RANGE * RANGE
   })
   return (
     <group ref={g} name="skyview-blankets" position={[OBSERVATORY.cx, OBSERVATORY.cy, OBSERVATORY.cz]} rotation={[0, OBSERVATORY.yaw, 0]}>
       {prop.solid && <mesh geometry={prop.solid} material={propMaterialBare()} receiveShadow />}
-      {prop.glow && <mesh geometry={prop.glow} material={glowMaterial()} />}
     </group>
   )
 }

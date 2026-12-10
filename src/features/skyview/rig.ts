@@ -40,8 +40,8 @@ export type Rig = {
   y: number
   p: number
   z: number
-  /** A glide in progress (lookout: zoom to a label), or null. */
-  glide: { from: [number, number, number]; to: [number, number, number]; t: number; dur: number } | null
+  /** A glide in progress (lookout: zoom to a label), or null. `slop`: look input it has absorbed (radians). */
+  glide: { from: [number, number, number]; to: [number, number, number]; t: number; dur: number; slop: number } | null
 }
 
 export function makeRig(lim: RigLimits): Rig {
@@ -52,9 +52,12 @@ export function makeRig(lim: RigLimits): Rig {
 export function setRig(r: Rig, relYaw: number, pitch: number, zoom: number) {
   r.ty = r.y = clampYaw(r, relYaw)
   r.tp = r.p = clampPitch(r, pitch)
-  r.tz = r.z = clampLogZ(r, Math.log(zoom))
+  r.tz = r.z = logZoom(r, zoom)
   r.glide = null
 }
+
+/** A zoom as the rig's clamped log; a zoom that isn't a positive number (a `zoom=-1` in dev) keeps the current one. */
+const logZoom = (r: Rig, zoom: number) => (zoom > 0 && Number.isFinite(zoom) ? clampLogZ(r, Math.log(zoom)) : Number.isFinite(r.tz) ? r.tz : 0)
 
 const clampYaw = (r: Rig, v: number) => Math.min(r.lim.yawLimit, Math.max(-r.lim.yawLimit, v))
 const clampPitch = (r: Rig, v: number) => Math.min(r.lim.pitchMax, Math.max(r.lim.pitchMin, v))
@@ -69,12 +72,16 @@ const easeInOut = (t: number) => (t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t 
 
 /** Starts a glide to (relative yaw, pitch, zoom) over `dur` seconds (cubic in and out). */
 export function glideRig(r: Rig, relYaw: number, pitch: number, zoom: number, dur = 0.7) {
-  r.glide = { from: [r.y, r.p, r.z], to: [clampYaw(r, relYaw), clampPitch(r, pitch), clampLogZ(r, Math.log(zoom))], t: 0, dur }
+  r.glide = { from: [r.y, r.p, r.z], to: [clampYaw(r, relYaw), clampPitch(r, pitch), logZoom(r, zoom)], t: 0, dur, slop: 0 }
 }
+
+/** Look input a glide absorbs before the player takes over: a hand resting on the mouse mustn't cancel a click's zoom. */
+export const GLIDE_SLOP = 0.5 * DEG
 
 /**
  * One frame of input: look (radians from the framework, scaled down with zoom), held aim keys (rad/s), and zoom (log
- * delta). Touch drags move the scene with the finger. Any look input cancels a glide.
+ * delta). Touch drags move the scene with the finger. During a glide, look input moves the glide's end until it adds up
+ * to 0.5°, then the player takes over where the view is; wheel or pinch zoom takes over at once.
  */
 export function steerRig(r: Rig, input: Readonly<ActivityInput>, dt: number, keyAim = 0) {
   const z = Math.exp(r.tz)
@@ -88,7 +95,15 @@ export function steerRig(r: Rig, input: Readonly<ActivityInput>, dt: number, key
     dy -= input.moveX * ka
     dp += input.moveY * ka
   }
-  if (r.glide && (dy !== 0 || dp !== 0 || input.zoom !== 0)) {
+  const g = r.glide
+  if (g && (dy !== 0 || dp !== 0 || input.zoom !== 0)) {
+    g.slop += Math.abs(dy) + Math.abs(dp)
+    if (input.zoom === 0 && g.slop <= GLIDE_SLOP) {
+      // a nudge: the glide ends that much further along, and the zoom finishes
+      g.to[0] = clampYaw(r, g.to[0] + dy)
+      g.to[1] = clampPitch(r, g.to[1] + dp)
+      return
+    }
     // take over from the glide where the view is
     r.ty = r.y
     r.tp = r.p

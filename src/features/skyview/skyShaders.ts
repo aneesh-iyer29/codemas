@@ -243,7 +243,9 @@ varying float vSide;
 varying float vI;
 void main() {
   float edge = 1.0 - smoothstep(0.3, 1.0, abs(vSide));
-  float a = pow(vAlong, 1.8) * edge * vI * uNight;
+  // under MSAA a pixel the quad only partly covers is shaded at a centre outside it, where vAlong dips below 0, and pow
+  // of a negative is NaN (a black-hole texel at the tail on ANGLE Metal)
+  float a = pow(max(vAlong, 0.0), 1.8) * edge * vI * uNight;
   vec3 col = mix(uTailCol, uHeadCol, smoothstep(0.6, 1.0, vAlong));
   gl_FragColor = vec4(col * a, 1.0);
   #include <colorspace_fragment>

@@ -127,3 +127,27 @@ function treeBlocks(a: THREE.Vector3, b: THREE.Vector3): boolean {
 
 /** The focus card's line for an occluded label. */
 export const occlusionLine = (o: Exclude<Occlusion, null>) => (o === 'tree' ? 'Behind the tree from here' : 'Over the hill from here')
+
+// ---- where a label lands on screen (lookout.ts calls it each frame; tests call it with a known camera) ------------------
+
+/** The eyepiece's radius on a W × H screen, CSS px: the CSS's `--sv-r`, min(46vh, 46vw). */
+export const eyepieceRadius = (W: number, H: number) => Math.min(0.46 * W, 0.46 * H)
+/** A label shows while its anchor is 12 px or more inside the rim, fading in over the 24 px before that. */
+export const LABEL_RIM_PX = 12
+export const LABEL_FADE_PX = 24
+
+/** A label's place on screen (CSS px from the top left), whether its anchor is ahead, and how much of it shows. */
+export type LabelSpot = { x: number; y: number; ahead: boolean; on: boolean; alpha: number }
+
+const _p = new THREE.Vector3()
+/** Projects `anchor` through `camera` (matrices up to date; `fwd` its unit view direction) onto a W × H screen. */
+export function projectLabel(anchor: THREE.Vector3, camera: THREE.Camera, fwd: THREE.Vector3, W: number, H: number, out: LabelSpot): LabelSpot {
+  out.ahead = _p.copy(anchor).sub(camera.position).dot(fwd) > 0
+  _p.copy(anchor).project(camera)
+  out.x = ((_p.x + 1) / 2) * W
+  out.y = ((1 - _p.y) / 2) * H
+  const inside = eyepieceRadius(W, H) - LABEL_RIM_PX - Math.hypot(out.x - W / 2, out.y - H / 2)
+  out.on = out.ahead && inside > 0
+  out.alpha = out.on ? Math.min(1, inside / LABEL_FADE_PX) : 0
+  return out
+}

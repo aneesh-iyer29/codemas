@@ -118,19 +118,19 @@ const R = new THREE.Vector3(0, 0, 1)
 const U = new THREE.Vector3(-Math.sin(PORTRAIT_CENTER.el), Math.cos(PORTRAIT_CENTER.el), 0)
 
 /** The sky direction of face point (x, y): gnomonic, so straight lines in the face stay straight on the sky. */
-/** Star i's sky direction with the wink's lid closed: the lid's stars drop `drop` face units, the rest stay put. */
-export function winkDir(p: PortraitJSON, i: number, out = new THREE.Vector3()): THREE.Vector3 {
-  const [x, y] = p.stars[i]
-  const w = p.wink
-  return portraitDir(x, w && w.lid.includes(i) ? y - w.drop : y, out)
-}
-
 export function portraitDir(x: number, y: number, out = new THREE.Vector3()): THREE.Vector3 {
   return out
     .copy(C)
     .addScaledVector(R, HALF * x)
     .addScaledVector(U, HALF * y)
     .normalize()
+}
+
+/** Star i's sky direction with the wink's lid closed: the lid's stars drop `drop` face units, the rest stay put. */
+export function winkDir(p: PortraitJSON, i: number, out = new THREE.Vector3()): THREE.Vector3 {
+  const [x, y] = p.stars[i]
+  const w = p.wink
+  return portraitDir(x, w && w.lid.includes(i) ? y - w.drop : y, out)
 }
 
 /** The face's up vector on the sky (the wink drops lids along −U). */

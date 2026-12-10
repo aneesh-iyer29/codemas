@@ -13,8 +13,9 @@
 import { useLayoutEffect, useMemo, useRef, useSyncExternalStore } from 'react'
 import { useThree } from '@react-three/fiber'
 import * as THREE from 'three'
-import { useFeatureFrame, warmPrograms } from '../../activity'
+import { warmPrograms } from '../../activity'
 import { worldSec } from '../../lib/worldTime'
+import { useTick } from './frame'
 import { PORTRAIT_UP, insidePortrait, portraitDir, winkDir, type LoadedPortrait, type PortraitJSON } from './portrait'
 import { METEOR_SLOT_S, groupWindow, makeMeteorPath, meteorAt, meteorPath, pathInto, slotMeteor, type MeteorPath, type Timeline } from './reveal'
 import { MAX_GROUPS, SKY_R, domeFrag, domeVert, lineFrag, lineVert, meteorFrag, meteorVert, starFrag, starVert } from './skyShaders'
@@ -373,7 +374,7 @@ export function NightSky() {
     }
   }, [b])
 
-  useFeatureFrame(({ camera, clock }) => {
+  useTick(({ camera, clock }) => {
     const g = group.current
     if (!g) return
     const night = sky.active ? sky.night : liftNight(performance.now())
