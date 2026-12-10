@@ -51,7 +51,7 @@ export const NAME_NOUNS: readonly string[] = [
 
 /** The name for a seed (any integer): the same seed always gives the same name. */
 export function suggestName(seed: number): string {
-  const n = Math.abs(Math.trunc(seed)) % (NAME_ADJECTIVES.length * NAME_NOUNS.length)
+  const n = (Number.isFinite(seed) ? Math.abs(Math.trunc(seed)) : 0) % (NAME_ADJECTIVES.length * NAME_NOUNS.length)
   return `${NAME_ADJECTIVES[n % NAME_ADJECTIVES.length]} ${NAME_NOUNS[Math.floor(n / NAME_ADJECTIVES.length)]}`
 }
 
