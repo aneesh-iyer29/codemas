@@ -240,6 +240,32 @@ async function main() {
   // page a moment afterwards.
   const KEYS = { Enter: [13, '\r'], Tab: [9], Escape: [27], ' ': [32, ' ', 'Space'], ArrowDown: [40], ArrowUp: [38], ArrowLeft: [37], ArrowRight: [39], Home: [36], End: [35] }
   await send('Runtime.addBinding', { name: '__qaInput' })
+  // Keep the Mac quiet. Chrome hands a key the page leaves unhandled back to macOS, which plays its alert sound,
+  // headless and muted or not. So at the very end of each keydown and keypress (a window listener added during the
+  // capture phase runs after every page listener), the key is marked handled unless the browser's own default action is
+  // wanted: Tab, typing in a field, Enter and Space on a control, and scrolling keys over something that can scroll.
+  await send('Page.addScriptToEvaluateOnNewDocument', {
+    source: `(() => {
+      const NAV = new Set(['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'PageUp', 'PageDown', 'Home', 'End', ' '])
+      const CONTROL = 'button, a[href], summary, label, [role="button"], [role="link"], [role="checkbox"], [role="switch"], [role="radio"], [role="tab"], [role="menuitem"], [role="option"]'
+      const scrollable = (el) => {
+        for (let n = el; n; n = n.parentElement) {
+          const s = getComputedStyle(n)
+          if ((/auto|scroll/.test(s.overflowY) && n.scrollHeight > n.clientHeight) || (/auto|scroll/.test(s.overflowX) && n.scrollWidth > n.clientWidth)) return true
+        }
+        return false
+      }
+      const wanted = (e) => {
+        if (e.defaultPrevented || e.key === 'Tab') return true
+        const t = e.target instanceof Element ? e.target : null
+        if (t && t.closest('input, textarea, select, [contenteditable]:not([contenteditable="false"])')) return true
+        if ((e.key === 'Enter' || e.key === ' ') && t && t.closest(CONTROL)) return true
+        return NAV.has(e.key) && !!t && scrollable(t)
+      }
+      const last = (e) => { if (!wanted(e)) e.preventDefault() }
+      for (const type of ['keydown', 'keypress']) addEventListener(type, () => addEventListener(type, last, { once: true }), true)
+    })()`,
+  })
   cdp.on((msg) => {
     if (msg.sessionId !== sessionId || msg.method !== 'Runtime.bindingCalled' || msg.params.name !== '__qaInput') return
     const a = JSON.parse(msg.params.payload)
