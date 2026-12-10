@@ -101,3 +101,58 @@ test('an E tapped and let go before the first frame does not stand you up either
   assert.equal(run.hole?.id, 'long-2')
   leaveWithE()
 })
+
+test('a gift lands for onlookers once the tree has answered, so a golden one is golden from the start', async () => {
+  const { activityPresence } = await import('../../src/activity/driver')
+  const { endActivity } = await import('../../src/activity/store')
+  const { bindIdentity, identityChanged } = await import('../../src/lib/backend')
+  const { KIND, PH } = await import('../../src/features/lake/sim')
+  const { REVEAL_CODE } = await import('../../src/features/lake/lakePile')
+  // signed in, so the local pile takes the catch; it rolls golden with Math.random() as it answers, 120 ms on
+  bindIdentity(() => ({ id: 'local-tester', username: 'tester' }))
+  identityChanged(true)
+  const random = Math.random
+  Math.random = () => 0.001
+  try {
+    for (let i = 0; i < 3; i++) activityTick(DT)
+    assert.equal(await startActivity('fish', { hole: 'poi-2' }), true)
+    // the reel button seen up first, as the session wants before it reels
+    for (let i = 0; i < 3; i++) activityTick(DT)
+    // hooked on a gift with 0.2 m of line left; reel it in
+    Object.assign(run.sim!, { phase: PH.REEL, kind: KIND.GIFT, depth: 7, line: 0.2, tension: 0.3, red: 0, redTotal: 0, t: 0, tugAt: Infinity, tugEnd: Infinity, warned: false, tugging: false, strength: 1, events: 0 })
+    keyDown('Space', false)
+    for (let i = 0; i < 60 && !run.reveal; i++) activityTick(DT)
+    keyUp('Space')
+    assert.equal(run.reveal, 1, 'the gift came up')
+    const out = { k: 'fish' } as Parameters<typeof activityPresence>[0]
+    // before the tree answers, onlookers still see the reel
+    assert.equal(activityPresence(out), true)
+    assert.equal(out.ph, PH.REEL)
+    for (let i = 0; i < 100 && !run.golden; i++) await new Promise((r) => setTimeout(r, 10))
+    assert.equal(run.golden, true, 'the tree made it golden')
+    // then it lands for them, golden in its first LANDED packet
+    activityPresence(out)
+    assert.equal(out.ph, PH.LANDED)
+    assert.equal(out.n?.[0], REVEAL_CODE.GOLDEN)
+  } finally {
+    Math.random = random
+    endActivity('done')
+    for (let i = 0; i < 120 && current(); i++) activityTick(DT)
+  }
+  assert.equal(current(), null)
+})
+
+test("each refusal code has its card, and anything else is the tree's error card", async () => {
+  const { refusalFor } = await import('../../src/features/lake/session')
+  assert.deepEqual(refusalFor(new Error('NOT_SIGNED_IN')), { card: 'Sign in to put your gifts under the tree.', tone: 'plain', callout: 'Sign in to put gifts under the tree' })
+  assert.deepEqual(refusalFor(new Error('NOT_RELEASED')), { card: 'The tree takes gifts from Day 1. Keep fishing!', tone: 'plain', callout: 'The tree takes gifts from Day 1' })
+  assert.deepEqual(refusalFor(new Error('DAILY_LIMIT')), {
+    card: "That's all the tree can take from you today. Keep fishing!",
+    tone: 'plain',
+    callout: "That's all the tree can take from you today",
+  })
+  // other codes, and errors that aren't an Error
+  for (const e of [new Error('RATE_LIMITED'), new Error('BAD_CATCH'), new Error('NO_PROFILE'), new Error('BAD_ANSWER'), 'DAILY_LIMIT', null, undefined]) {
+    assert.deepEqual(refusalFor(e), { card: "The tree couldn't take it just now. Keep fishing.", tone: 'error', callout: "The tree couldn't take it just now" }, String(e))
+  }
+})

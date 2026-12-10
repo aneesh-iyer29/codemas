@@ -12,7 +12,7 @@ import { createFish, EV, KIND, nextCast, PH, stepFish, TUNING, type FishState } 
 import { botStep, createBot, PROFILES } from './bot'
 import { fishingHoles, holeById, type FishHole } from './holes'
 import { CATCH_GAP_MS, lakeApi } from './api'
-import { applyChange, pileLine, usePile } from './pileStore'
+import { applyChange, isMine, pileLine, usePile } from './pileStore'
 import { pickWrap, REVEAL_CODE, wrapName } from './lakePile'
 import { currentAvoid } from './avoid'
 import { callout, run, useFishUi, type Card } from './run'
@@ -71,6 +71,24 @@ let raceCheck = 0
 let lastCatchAt = -Infinity
 let result: CatchResult | null = null
 let failed = false
+
+type Refusal = { card: string; tone: 'plain' | 'error'; callout: string }
+/**
+ * What the card says when the tree refuses a catch, by its code: NOT_SIGNED_IN from either pile, NOT_RELEASED (before
+ * Day 1) and DAILY_LIMIT from 0008's catch_gift.
+ */
+const REFUSAL = {
+  signIn: { card: 'Sign in to put your gifts under the tree.', tone: 'plain', callout: 'Sign in to put gifts under the tree' },
+  day1: { card: 'The tree takes gifts from Day 1. Keep fishing!', tone: 'plain', callout: 'The tree takes gifts from Day 1' },
+  daily: { card: "That's all the tree can take from you today. Keep fishing!", tone: 'plain', callout: "That's all the tree can take from you today" },
+  other: { card: "The tree couldn't take it just now. Keep fishing.", tone: 'error', callout: "The tree couldn't take it just now" },
+} as const satisfies Record<string, Refusal>
+export const refusalFor = (e: unknown): Refusal => {
+  const code = e instanceof Error ? e.message : ''
+  return code === 'NOT_SIGNED_IN' ? REFUSAL.signIn : code === 'NOT_RELEASED' ? REFUSAL.day1 : code === 'DAILY_LIMIT' ? REFUSAL.daily : REFUSAL.other
+}
+/** Why the tree refused the current catch (read only while `failed`). */
+let refusal: Refusal = REFUSAL.other
 let prog: Progress = { v: 1, gifts: 0, boots: 0, fish: 0 }
 let progLoaded = false
 const rand = Math.random
@@ -226,15 +244,19 @@ function startReveal() {
         applyChange({ slot: r.gift.slot, gift: r.gift, replaced: r.replaced, source: 'me' })
         if (id !== run.catchId) return
         result = r
-        run.golden = r.gift.golden
+        // golden only while the catch is still under the frost: once the card is up, it and the catch in your hands
+        // (and what onlookers see) keep the paper the card names; the pile has the gift as it is
+        if (run.reveal === 1) run.golden = r.gift.golden
       },
       (e) => {
-        console.warn('[lake] catch failed', e)
+        const why = refusalFor(e)
+        if (why === REFUSAL.other) console.warn('[lake] catch failed', e)
         if (id !== run.catchId || run.reveal === 2) {
           // the card already went up: say so once the session's still on
-          if (run.active) callout("The tree couldn't take it just now")
+          if (run.active) callout(why.callout)
           return
         }
+        refusal = why
         failed = true
       },
     )
@@ -255,11 +277,10 @@ function showCard() {
   else if (run.kind === KIND.FISH) {
     const [title, body] = FISH_NAMES[Math.floor(rand() * FISH_NAMES.length)]
     card = { title, body, tone: 'plain' }
-  } else if (failed) card = { title: `A gift in ${wrapName(run.wrap)}`, body: "The tree couldn't take it just now. Keep fishing.", tone: 'error' }
+  } else if (failed) card = { title: `A gift in ${wrapName(run.wrap)}`, body: refusal.card, tone: refusal.tone }
   else {
-    const me = kernel.userId()
     const meta = result?.replaced
-      ? result.replaced.userId === me
+      ? isMine(result.replaced)
         ? 'The tree is full, so it takes the place of your oldest gift'
         : 'The tree is full, so it takes the place of an older gift'
       : pileLine(result ? { count: result.count, mine: usePile.getState().mine } : usePile.getState())
@@ -293,8 +314,9 @@ function endReveal() {
   run.revealT = 0
   useFishUi.setState({ card: null })
   nextCast(run.sim!, rand)
-  // your first gift ever: two seconds at the tree to watch it land (never under reduced motion)
-  if (firstGift && result && !failed && !prefersReducedMotion()) startCut(result.gift.slot)
+  // your first gift ever: two seconds at the tree to watch it land (never under reduced motion, and not when it lands
+  // in a slot kept clear of an unsolved hide, which a full pile's replacement can do: it isn't drawn there)
+  if (firstGift && result && !failed && !prefersReducedMotion() && !currentAvoid().includes(result.gift.slot)) startCut(result.gift.slot)
   firstGift = false
   // the press that skipped the card doesn't start the next drop
   armed = false
@@ -466,7 +488,9 @@ const mod: ActivityModule<Params> = {
 
   presence(out: ActPresence) {
     out.s = holeIndex
-    out.ph = run.reveal ? PH.LANDED : (run.sim?.phase ?? 0)
+    // a gift is reported landed once its paper is known (the tree's answer or refusal) or its card is up (showCard
+    // waits 2.5 s at most): reporting it earlier would show onlookers a plain gift that turns golden after landing
+    out.ph = run.reveal && (run.kind !== KIND.GIFT || result || failed || run.reveal === 2) ? PH.LANDED : run.reveal ? PH.REEL : (run.sim?.phase ?? 0)
     out.t0 = sitT0
     // v (fishing.md §6) rides in n[0]: the reel's tension, or during the reveal what came up
     PRESENCE_N[0] = out.ph === PH.LANDED ? catchCode() : out.ph === PH.REEL ? Math.min(1, Math.max(0, run.sim?.tension ?? 0)) : 0
@@ -475,6 +499,10 @@ const mod: ActivityModule<Params> = {
 
   exit() {
     if (!run.active) return
+    // stopped during the first-catch cutaway (Esc, the ×, a lost pointer lock): the camera is at the tree, hundreds of
+    // metres from the seat, so leave behind a short veil; the driver holds the cut view until it covers the screen,
+    // then places you and snaps the camera, instead of blending across the world
+    if (cut >= 0 && ctx) void ctx.transition({ out: 250, hold: 150, in: 200 })
     run.active = false
     run.sim = null
     run.reveal = 0
