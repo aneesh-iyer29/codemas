@@ -918,8 +918,9 @@ export const L = (() => {
       if (cols) C.push({ kind: 'box', x, y: gh(x, z) + 1, z, hx: 1.0, hy: 1, hz: 1.7, ry: yaw })
     }
     put(spur, 1, 0.35, out.flatcars)
-    // (it stood on the ring line's diamond, at 0.55: train.md §4.8)
-    put(spur, 2, 0.31, out.flatcars)
+    // the second stood on the ring line's diamond, segment 2 at 0.55 (train.md §4.8). It waits 2 m behind the first:
+    // segment 2 has no room clear of the line between a young pine, a forest pine beside the spur and a boulder
+    put(spur, 1, 0.5, out.flatcars)
     put(tram, 0, 0.75, out.carts)
     put(tram, 1, 0.6, out.carts)
   }

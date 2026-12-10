@@ -12,11 +12,12 @@ export const SITE_STONES: [number, number, number][] = [[-26, 36, 1.4], [-24, 47
 
 /**
  * Site pines and stone beds that stood on the ring line's corridor or on Granite Gap's platform, [x, z] → [x, z]
- * (local frame; train.md §4.8): the monument plants them at the second place. The keep-outs here stay at the first,
+ * (local frame; train.md §4.8): the monument plants them at the second place, clear of the corridor and of the halt's
+ * reserve (11 m outside the line along the platform). The keep-outs here stay at the first,
  * so the sector's scatters draw as before; the sector clears its own dressing from the second.
  */
 export const SITE_RAIL_MOVES: [number, number, number, number][] = [
-  [-15, 62, -12, 57], [36, 64, 36, 56.5], [-31, 63, -31, 60], [-44, 72, -46, 84], [-17, 66, -13, 52], [18, 61, 13, 53],
+  [-15, 62, -12, 57], [36, 64, 36, 55], [-31, 63, -31, 60], [-44, 72, -46, 84], [-17, 66, -13, 52], [18, 61, 13, 53],
 ]
 /** Where the monument plants the site pine or stone bed listed at (x, z). */
 export function siteAt(x: number, z: number): [number, number] {
