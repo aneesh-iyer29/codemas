@@ -1,8 +1,8 @@
 /**
  * The sled feature's world, mounted near the mill and along the run: the red sled lying by the front gate where a
- * ride starts (its prompt is in entry.ts), and a red sled under every other rider (one instanced draw, on their
- * avatars' roots, tilted to the run's slope from their `act.s`). Neither casts a shadow (the feature's one added
- * caster is the course's near firs).
+ * ride starts (its prompt is in entry.ts), a red sled under every other rider (one instanced draw, on their avatars'
+ * roots, tilted to the run's slope from their `act.s`), and the house's front door (SledDoor.tsx). None casts a
+ * shadow (the feature's one added caster is the course's near firs).
  */
 import { useEffect, useMemo } from 'react'
 import * as THREE from 'three'
@@ -11,6 +11,7 @@ import { groundMeshH } from '../../world/sectors/mill/ground'
 import { poiToWorld, poiYaw, SLED_SPOT } from '../../world/sectors/mill/anchors'
 import { gradeAt, RUN_LEN } from '../../world/sectors/mill/run'
 import { DECK_TOP, SEAT_BACK, sledGeometry, sledMaterial } from './sledProp'
+import SledDoor from './SledDoor'
 
 const MAX = 16
 const _m = new THREE.Matrix4()
@@ -59,6 +60,7 @@ export default function SledWorld() {
     <group name="sled-world">
       <mesh name="sled-red" geometry={sledGeometry()} material={sledMaterial()} position={[spot.x, spot.y, spot.z]} rotation={[0, spot.yaw, 0]} receiveShadow />
       <primitive object={remote} />
+      <SledDoor />
     </group>
   )
 }

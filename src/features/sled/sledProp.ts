@@ -28,7 +28,7 @@ const _m = new THREE.Matrix4()
 const _q = new THREE.Quaternion()
 const UP = new THREE.Vector3(0, 1, 0)
 
-function paint(g: THREE.BufferGeometry, color: string): THREE.BufferGeometry {
+export function paint(g: THREE.BufferGeometry, color: string): THREE.BufferGeometry {
   const n = g.attributes.position.count
   const c = new Float32Array(n * 3)
   _c.set(color)
@@ -40,7 +40,7 @@ function paint(g: THREE.BufferGeometry, color: string): THREE.BufferGeometry {
 }
 
 /** A box w × h × d centred at (x, y, z). */
-function box(w: number, h: number, d: number, x: number, y: number, z: number, color: string): THREE.BufferGeometry {
+export function box(w: number, h: number, d: number, x: number, y: number, z: number, color: string): THREE.BufferGeometry {
   const g = new THREE.BoxGeometry(w, h, d)
   g.translate(x, y, z)
   return paint(g, color)
