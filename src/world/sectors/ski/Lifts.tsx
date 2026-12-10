@@ -11,7 +11,7 @@ import * as THREE from 'three'
 import { groundHeight } from '../../shape'
 import { buildProp, type Item, type Part, type Prop, propMaterial, PropInstances } from '../scatter'
 import { type SkiShape } from './colliders'
-import { LIFT, TBAR } from '../biomes/ski'
+import { LIFT, roadNear, ROADS, TBAR } from '../biomes/ski'
 import { useTick } from './anim'
 import { beam, box, C, cyl, rod, torusGeo, type V3 } from './parts'
 import { cabinProp, chairProp, footingProp, tbarHangerProp, tbarTowerProp, towerHeadProp, towerShaftProp } from './structures'
@@ -276,6 +276,9 @@ export function Lifts() {
 // ---------------------------------------------------------------------------------------------------------
 // The T-bar
 
+/** How far the T-bar's towers keep off a road's flat (m). */
+const TOWER_CLEAR = 6
+
 const tbarData = lazy(() => {
   {
     const colliders: SkiShape[] = []
@@ -283,9 +286,19 @@ const tbarData = lazy(() => {
     const yaw = Math.atan2(p1.x - p0.x, p1.z - p0.z)
     const towers: Item[] = []
     const cablePts: V3[] = []
+    // the line crosses Ridge Road below its top: the towers stand evenly up to the last point still TOWER_CLEAR m off
+    // every road's flat, and the cable spans the road
+    let last = 1
+    for (let t = 0; t <= 1; t += 0.005) {
+      const q = roadNear(p0.x + (p1.x - p0.x) * t, p0.z + (p1.z - p0.z) * t)
+      if (q.i >= 0 && q.d - ROADS[q.i].half < TOWER_CLEAR) {
+        last = t - 0.005
+        break
+      }
+    }
     const n = 4
     for (let i = 1; i <= n; i++) {
-      const t = i / (n + 1)
+      const t = (last * i) / n
       const x = p0.x + (p1.x - p0.x) * t, z = p0.z + (p1.z - p0.z) * t
       const y = groundHeight(x, z) - 0.2
       towers.push({ x, y, z, ry: yaw + Math.PI / 2 })
@@ -301,16 +314,30 @@ const tbarData = lazy(() => {
     const house = (p: { x: number; y: number; z: number }, top: boolean) => {
       const g = groundHeight(p.x, p.z)
       const c = Math.cos(yaw), s = Math.sin(yaw)
-      const at = (lx: number, ly: number, lz: number): V3 => [p.x + lz * s + lx * c, g + ly, p.z + lz * c - lx * s]
+      const at = (lx: number, ly: number, lz: number, y0 = g): V3 => [p.x + lz * s + lx * c, y0 + ly, p.z + lz * c - lx * s]
+      /** a leg's foot, on the snow where it stands (the top house stands on Ridge Road's bank), 0.15 m into it */
+      const foot = (lx: number, lz: number): V3 => {
+        const f = at(lx, 0, lz)
+        f[1] = groundHeight(f[0], f[2]) - 0.15
+        return f
+      }
+      const apex = at(0, top ? 5.6 : 4.6, 0)
       parts.push({ geo: torusGeo(0.08, 20), color: C.steelLight, pos: at(0, top ? 5.2 : 4.2, 0), rot: [Math.PI / 2, 0, 0], scale: [1.4, 1.4, 1.4] })
-      parts.push(beam(at(0, 0, top ? 1.2 : -1.2), at(0, top ? 5.6 : 4.6, 0), 0.3, C.steel))
-      parts.push(beam(at(-1.2, 0, 0), at(0, top ? 5.6 : 4.6, 0), 0.22, C.steel))
-      parts.push(beam(at(1.2, 0, 0), at(0, top ? 5.6 : 4.6, 0), 0.22, C.steel))
+      parts.push(beam(foot(0, top ? 1.2 : -1.2), apex, 0.3, C.steel))
+      parts.push(beam(foot(-1.2, 0), apex, 0.22, C.steel))
+      parts.push(beam(foot(1.2, 0), apex, 0.22, C.steel))
       if (!top) {
-        parts.push(box([2.6, 2.4, 2.4], C.wood, at(3.2, 1.2, -2), [0, yaw, 0]))
-        parts.push(box([3.0, 0.3, 2.8], C.snow, at(3.2, 2.55, -2), [0, yaw, 0]))
-        parts.push(box([0.9, 0.7, 0.04], '#ffc777', at(3.2, 1.5, -0.78), [0, yaw, 0], { glow: true, intensity: 2 }))
-        colliders.push({ kind: 'box', x: at(3.2, 0, -2)[0], y: g + 1.2, z: at(3.2, 0, -2)[2], hx: 1.3, hy: 1.2, hz: 1.2, ry: yaw })
+        // the drive house sits on its lowest corner's snow (its uphill side sinks in)
+        const cx = at(3.2, 0, -2)
+        let b = Infinity
+        for (const [lx, lz] of [[1.9, -3.2], [4.5, -3.2], [1.9, -0.8], [4.5, -0.8]]) {
+          const q = at(lx, 0, lz)
+          b = Math.min(b, groundHeight(q[0], q[2]))
+        }
+        parts.push(box([2.6, 2.4, 2.4], C.wood, at(3.2, 1.2, -2, b), [0, yaw, 0]))
+        parts.push(box([3.0, 0.3, 2.8], C.snow, at(3.2, 2.55, -2, b), [0, yaw, 0]))
+        parts.push(box([0.9, 0.7, 0.04], '#ffc777', at(3.2, 1.5, -0.78, b), [0, yaw, 0], { glow: true, intensity: 2 }))
+        colliders.push({ kind: 'box', x: cx[0], y: b + 1.2, z: cx[2], hx: 1.3, hy: 1.2, hz: 1.2, ry: yaw })
       }
     }
     house(p0, false)

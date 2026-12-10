@@ -212,8 +212,8 @@ export const ROADS: { id: 'snowberry' | 'ridge'; pts: [number, number][]; half: 
     edge: 12,
   },
 ]
-/** How far beyond a road's edge roadNear still reports it (the firs keep off the banks). */
-const ROAD_REACH = 8
+/** How far beyond a road's edge roadNear still reports it: its banks meet the snow by then (the firs keep off them). */
+const ROAD_REACH = 14
 type RoadLine = {
   X: Float64Array; Z: Float64Array; S: Float64Array; DX: Float64Array; DZ: Float64Array; L: Float64Array
   n: number; len: number; x0: number; x1: number; z0: number; z1: number
@@ -254,9 +254,10 @@ const ROAD_LINES: RoadLine[] = ROADS.map((road) => {
   }
 })
 let roadsBusy = false
+const PLAY_RUNS = RUNS.flatMap((p, k) => (p.play ? [k] : []))
 
 /**
- * The nearest road to a world point: its index (−1 when none is within its edge + 8 m), distance from the centre
+ * The nearest road to a world point: its index (−1 when none is within its edge + ROAD_REACH), distance from the centre
  * line, arc length along it and its unit tangent (toward the road's end).
  */
 export const ROAD_HIT = { i: -1, d: 1e9, s: 0, tx: 0, tz: 0 }
@@ -289,6 +290,74 @@ export function roadNear(x: number, z: number, out = ROAD_HIT) {
   if (out.i >= 0 && out.d >= ROADS[out.i].edge + ROAD_REACH) out.i = -1
   return out
 }
+/**
+ * Road i's arc length at (x, z) for its banks, at distance d from the centre line: the arc length of every point of the
+ * line within `ROAD_SOFT` m of the nearest, averaged. Inside a bend two stretches of the road can be equally near, and
+ * there the nearest point's arc length (and with it the road height a bank starts from) jumps; the average doesn't.
+ * (Past each end the line runs on straight, 2 m a point, so the ends aren't pulled inward.)
+ */
+const ROAD_SOFT = 4
+function roadSoftS(i: number, x: number, z: number, d: number) {
+  const q = ROAD_LINES[i]
+  const lim = d + ROAD_SOFT
+  let ws = 0, w = 0
+  const add = (px: number, pz: number, s: number, len: number) => {
+    const ex = px - x, ez = pz - z
+    if (ex > lim || ex < -lim || ez > lim || ez < -lim) return
+    const e = Math.sqrt(ex * ex + ez * ez)
+    if (e >= lim) return
+    const f = 1 - (e - d) / ROAD_SOFT
+    ws += f * f * len * s
+    w += f * f * len
+  }
+  // each point stands for the line half-way to its neighbours
+  for (let k = 0; k < q.n; k++) add(q.X[k], q.Z[k], q.S[k], 0.5 * ((k > 0 ? q.L[k - 1] : 2) + (k < q.n - 1 ? q.L[k] : 2)))
+  const j = q.n - 2, ax = q.DX[0] / q.L[0], az = q.DZ[0] / q.L[0], bx = q.DX[j] / q.L[j], bz = q.DZ[j] / q.L[j]
+  for (let m = 2; m < lim + 2; m += 2) {
+    add(q.X[0] - ax * m, q.Z[0] - az * m, -m, 2)
+    add(q.X[j + 1] + bx * m, q.Z[j + 1] + bz * m, q.len + m, 2)
+  }
+  return ws / w
+}
+/**
+ * A road's banks (the review of 2026-12-10: they reached 45–48°). From the flat's edge the ground leaves the road
+ * through a rounded toe `toe` m long, then runs at `slope` (30°) until it meets the snow, the corner rounded over
+ * `round` m; by the end of the road's reach it is the snow whatever happens. Below a road, inside a run you can ski,
+ * the toe is `runToe` m long (fading out over `runFade` m beyond the run's edges): where the Fox Run crosses Ridge Road
+ * that is a crest skiers take at 10–11 m/s without leaving the snow (scripts/ski-sim.mjs, fox), where a 2 m toe threw
+ * them a second's flight onto the bank, and where the Summit Run meets Snowberry it keeps the hops to a fifth of a second.
+ */
+export const BANK = { slope: Math.tan(30 * DEG), toe: 2, runToe: 8, runFade: 12, round: 1 }
+/**
+ * Total ground height beside road i at distance d from its centre line: the road surface on the flat, then its bank
+ * down (or up) to the snow. `grade`: the road's own fall along its length there; the bank is a little gentler across
+ * on a falling road, so that with the fall its steepest slope is still `slope`.
+ */
+export function roadGround(i: number, d: number, road: number, snow: number, toe: number = BANK.toe, grade = 0) {
+  const u = d - ROADS[i].half
+  if (u <= 0) return road
+  const b = Math.sqrt(Math.max(BANK.slope * BANK.slope - grade * grade, 0.25 * BANK.slope * BANK.slope))
+  const reach = u < toe ? (b * u * u) / (2 * toe) : b * (u - toe / 2)
+  const v = snow - road, a = v < 0 ? -v : v
+  // the smaller of the snow's offset and the bank's reach, the corner rounded over up to `round` m
+  const k = reach < BANK.round ? reach : BANK.round
+  let m = a < reach ? a : reach
+  if (k > 0) {
+    const w = Math.max(k - Math.abs(a - reach), 0) / k
+    m -= (w * w * k) / 4
+  }
+  const g = road + (v < 0 ? -m : m)
+  // and exactly the snow by the end of the road's reach
+  const end = ROADS[i].edge + ROAD_REACH
+  return g + (snow - g) * smoothstep(end - 3, end, d)
+}
+/** How far (x, z) lies past either end of road i, along the road's own heading there (negative: beside the road). */
+function pastEnd(i: number, x: number, z: number) {
+  const q = ROAD_LINES[i], j = q.n - 2
+  const a = -((x - q.X[0]) * q.DX[0] + (z - q.Z[0]) * q.DZ[0]) / q.L[0]
+  const b = ((x - q.X[j + 1]) * q.DX[j] + (z - q.Z[j + 1]) * q.DZ[j]) / q.L[j]
+  return a > b ? a : b
+}
 /** 0..1: on road `i` at distance d from its centre line (1 on the flat). */
 export function roadMask(i: number, d: number) {
   return i < 0 ? 0 : 1 - smoothstep(ROADS[i].half, ROADS[i].edge, d)
@@ -319,6 +388,15 @@ export function roadHeight(i: number, s: number) {
     if (s <= sw[k + 1]) return hw[k] + ((hw[k + 1] - hw[k]) * (s - sw[k])) / (sw[k + 1] - sw[k])
   }
   return hw[hw.length - 1]
+}
+
+/** How steeply road i falls (or climbs) along its length at arc length s (rise over run). */
+function roadGrade(i: number, s: number) {
+  roadHeight(i, 0)
+  const q = ROAD_LINES[i], sw = q.sw, hw = q.hw!
+  let k = 0
+  while (k < sw.length - 2 && s > sw[k + 1]) k++
+  return Math.abs(hw[k + 1] - hw[k]) / (sw[k + 1] - sw[k])
 }
 
 // Knolls in the lower snowfields (fir clumps grow on them): [r, lat, radius, height]
@@ -605,7 +683,30 @@ function evaluate(x: number, z: number, r: number, off: number, full = true) {
       const q = roadNear(x, z, _road)
       if (q.i >= 0) {
         const m = roadMask(q.i, q.d)
-        if (m > 0) h += (roadHeight(q.i, q.s) - drift(x, z) - edgeHill(x, z, r) - h) * m
+        const lift = drift(x, z) + edgeHill(x, z, r)
+        const half = ROADS[q.i].half
+        const s = q.d <= half ? q.s : q.s + (roadSoftS(q.i, x, z, q.d) - q.s) * smoothstep(half, half + 4, q.d)
+        const road = roadHeight(q.i, s)
+        // below a road, inside a run you can ski: the long crest
+        let toe = BANK.toe
+        if (h + lift < road) {
+          let w = 0
+          for (const k of PLAY_RUNS) {
+            const p = RUNS[k]
+            if (r < p.r0 || r > p.r1) continue
+            const at = runAt(k, r, _run)
+            const off = lat - at.lat
+            w = Math.max(w, 1 - smoothstep(at.hw, at.hw + BANK.runFade, off < 0 ? -off : off))
+          }
+          toe += (BANK.runToe - BANK.toe) * w
+        }
+        const snow = h + lift
+        h = roadGround(q.i, q.d, road, snow, toe, roadGrade(q.i, s))
+        // past either end, where the road meets the snow at its own height, it eases in from its flat to its edge as it
+        // always did wherever the snow lies within a metre of it (nothing moves round the lift's summit terminal)
+        const end = smoothstep(-2, 2, pastEnd(q.i, x, z)) * (1 - smoothstep(0.75, 1.5, snow > road ? snow - road : road - snow))
+        if (end > 0) h += (road + (snow - road) * smoothstep(half, ROADS[q.i].edge, q.d) - h) * end
+        h -= lift
         if (full) {
           S.groom = Math.max(S.groom, m)
           S.glade *= smoothstep(ROADS[q.i].edge - 2, ROADS[q.i].edge + 6, q.d)

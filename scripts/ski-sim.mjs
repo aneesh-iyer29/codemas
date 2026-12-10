@@ -3,7 +3,9 @@
  * and print the speeds, times and checks the brief asks for.
  *
  *   node --import ./tests/setup.mjs scripts/ski-sim.mjs            (all of it)
- *   node --import ./tests/setup.mjs scripts/ski-sim.mjs glide stop  (sections: runs ridge glide stop crossing park dt)
+ *   node --import ./tests/setup.mjs scripts/ski-sim.mjs glide stop  (sections: runs ridge fox glide stop crossing park dt)
+ *   SKI_SIM_AIR=455 node --import ./tests/setup.mjs scripts/ski-sim.mjs runs   (and the ground under each take-off
+ *                                                                              within 3 m of radius 455)
  *
  * Exit status 1 when a check fails. The obstacles are the ski sector's static colliders as SkiSector.tsx puts them in
  * the world (not the rideable body, which the game's sweep skips too), swept with the game's ball (SKI.hit.radius at
@@ -19,6 +21,7 @@ import { setPatches, surfaceHeight } from '../src/features/ski/surface.ts'
 import { UNLOAD_DECK } from '../src/world/sectors/ski/liftTiming.ts'
 import { Substepper } from '../src/activity/motion.ts'
 import { ROUTE_PTS, rl } from '../src/features/ski/routes.ts'
+import { roadNear, RUNS } from '../src/world/sectors/biomes/ski.ts'
 import { ringR } from '../src/world/rail/route.ts'
 import * as THREE from 'three'
 import { natureData } from '../src/world/sectors/ski/nature.tsx'
@@ -220,6 +223,7 @@ function makeCaster(shapes, R) {
 // the summit deck's top is ridden, as SkiActivity sets it while you ski (its collider is among the obstacles)
 setPatches([UNLOAD_DECK.world()])
 const OBSTACLES = (args.find((a) => a.startsWith('--obstacles=')) ?? '--obstacles=all').slice(12)
+const AIR_AT = Number(process.env.SKI_SIM_AIR ?? 0)
 const CAST = OBSTACLES === 'none' ? undefined : makeCaster(sectorShapes(OBSTACLES), SKI.hit.radius)
 /** Where each crash happened, for the report lines: radius, lateral, speed and what was hit. */
 const crashNote = (tr) =>
@@ -278,7 +282,7 @@ function ski(pts, { mode = 'tuck', speed = 2.5, maxT = 240, dtFrame = 1 / 60, st
   const s = createSki(x0, z0, yawOf(x1 - x0, z1 - z0), speed)
   const step = new Substepper(1 / SKI.substep, SKI.maxSubsteps)
   const inp = { steer: 0, throttle: 0, pop: false, crouch: false }
-  const out = { t: 0, crashes: 0, crashAt: [], trace: [], peak: 0, stopR: null, maxStepY: 0, takeoffs: 0, landings: 0, rough: 0 }
+  const out = { t: 0, crashes: 0, crashAt: [], trace: [], peak: 0, stopR: null, maxStepY: 0, takeoffs: 0, landings: 0, rough: 0, air: [] }
   let stopped = 0, t = 0, prevY = s.y, lastR = Math.hypot(s.x, s.z)
   while (t < maxT) {
     // the bot: steer toward a point ahead on the path
@@ -298,8 +302,24 @@ function ski(pts, { mode = 'tuck', speed = 2.5, maxT = 240, dtFrame = 1 / 60, st
       prevY = s.y
       const r = Math.hypot(s.x, s.z)
       if (r > 270 && r < 292 && s.grounded) out.maxStepY = Math.max(out.maxStepY, dy)
-      if (s.ev & EV.takeoff) out.takeoffs++
-      if (s.ev & EV.land) out.landings++
+      if (s.ev & EV.takeoff) {
+        out.takeoffs++
+        out.air.push({ r, lat: Math.atan2(s.z, s.x) * r, v: s.speed, t, dt: null, rough: false })
+        if (AIR_AT && Math.abs(r - AIR_AT) < 3) {
+          const hv = Math.hypot(s.vx, s.vz), ux = s.vx / hv, uz = s.vz / hv
+          const prof = [-4, -3, -2, -1, 0, 1, 2, 3, 4, 6, 8].map((k) => `${k}:${(surfaceHeight(s.x + ux * k, s.z + uz * k) - surfaceHeight(s.x, s.z)).toFixed(2)}`).join(' ')
+          const q = roadNear(s.x, s.z)
+          console.log(`  takeoff at (${s.x.toFixed(1)}, ${s.z.toFixed(1)}) r ${r.toFixed(1)} v ${s.speed.toFixed(1)} heading (${ux.toFixed(2)}, ${uz.toFixed(2)}) road ${q.i} d ${q.d.toFixed(1)} tangent (${q.tx.toFixed(2)}, ${q.tz.toFixed(2)}); ground along the way: ${prof}`)
+        }
+      }
+      if (s.ev & EV.land) {
+        out.landings++
+        const a = out.air[out.air.length - 1]
+        if (a && a.dt === null) {
+          a.dt = t - a.t
+          a.rough = !!(s.ev & (EV.rough | EV.crash))
+        }
+      }
       if (s.ev & EV.rough) out.rough++
       if (s.ev & EV.crash) {
         out.crashAt.push({ r, lat: Math.atan2(s.z, s.x) * r, v: v0, what: CAST?.last })
@@ -358,7 +378,7 @@ if (want('runs')) {
       const g286 = band(tr, 286, 104)
       const ok = tr.crashes === 0
       const pk = mode === 'tuck' ? check(hi >= R.target[0] - 0.05, `${R.name} peak ${f1(hi)} < ${R.target[0]}`) : '—'
-      console.log(`${R.name.padEnd(20)} ${mode.padEnd(7)} peak ${f1(hi).padStart(4)} (target ${R.target[0]}–${R.target[1]} ${pk})  finish ${f1(tf)} s  clearing ${f1(t104)} s  glide r286→104 ${f1(g286[0])}–${f1(g286[1])}  stop r ${f1(tr.stopR)}  air ${tr.takeoffs}/${tr.rough} rough  crashes ${tr.crashes} ${check(ok, `${R.name} ${mode} crashed`)}${crashNote(tr)}`)
+      console.log(`${R.name.padEnd(20)} ${mode.padEnd(7)} peak ${f1(hi).padStart(4)} (target ${R.target[0]}–${R.target[1]} ${pk})  finish ${f1(tf)} s  clearing ${f1(t104)} s  glide r286→104 ${f1(g286[0])}–${f1(g286[1])}  stop r ${f1(tr.stopR)}  air ${tr.takeoffs}/${tr.rough} rough${tr.air.length ? ` (r ${tr.air.slice(0, 4).map((a) => `${f1(a.r)} ${(a.dt ?? 0).toFixed(2)} s`).join(', ')}${tr.air.length > 4 ? ', …' : ''})` : ''}  crashes ${tr.crashes} ${check(ok, `${R.name} ${mode} crashed`)}${crashNote(tr)}`)
     }
   }
   console.log()
@@ -372,6 +392,30 @@ if (want('ridge')) {
     console.log(`${mode.padEnd(7)} time ${f1(tr.t)} s ${check(tr.t < 30, `Ridge Road ${mode}: ${f1(tr.t)} s, never got to the Ibex start`)}, speed ${f1(Math.min(...sp.slice(60)))}–${f1(Math.max(...sp))} m/s, crashes ${tr.crashes} ${check(tr.crashes === 0, `Ridge Road ${mode} crashed`)}${crashNote(tr)}`)
   }
   console.log()
+}
+
+if (want('fox')) {
+  // the Fox Run is no route (no HUD time), but its top is a start: from there it crosses Ridge Road, so the road's
+  // downhill bank must let skiers down without a jump
+  console.log('== Fox Run (red): from its top, across Ridge Road, down its centre line (and 6 m to each side) to r 404')
+  const fox = RUNS.find((p) => p.id === 'fox-run')
+  let air = 0, rough = 0, crashes = 0
+  for (const mode of ['tuck', 'upright']) {
+    for (const off of [-6, 0, 6]) {
+      for (const v0 of [1, 4]) {
+        const pts = []
+        for (let r = fox.r1 - 1; r >= 404; r -= 4) pts.push(rl(r, fox.lat(r) + off))
+        const tr = ski(pts, { mode, speed: v0, maxT: 120 })
+        const cross = tr.trace.find((p) => p[1] < 534) // speed where it reaches Ridge Road's centre
+        const flights = tr.air.filter((a) => a.r > 500)
+        air += flights.length
+        rough += flights.filter((a) => a.rough).length
+        crashes += tr.crashes
+        console.log(`${mode.padEnd(7)} lat ${String(off).padStart(2)} from ${v0} m/s: at the road ${cross ? f1(cross[3]) : '?'} m/s, peak ${f1(tr.peak)}; air above r 500: ${flights.length ? flights.map((a) => `r ${f1(a.r)} at ${f1(a.v)} m/s for ${a.dt === null ? '?' : a.dt.toFixed(2)} s${a.rough ? ' ROUGH' : ''}`).join(', ') : 'none'}; crashes ${tr.crashes}${crashNote(tr)}`)
+      }
+    }
+  }
+  console.log(`  ${check(air === 0, `Fox Run: ${air} takeoffs above r 500 (${rough} rough)`)} no air off Ridge Road, ${check(crashes === 0, `Fox Run: ${crashes} crashes`)} no crashes\n`)
 }
 
 if (want('glide')) {
