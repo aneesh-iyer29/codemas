@@ -84,14 +84,16 @@ test('nothing is baked, hearted or reported before Day 1 by the client clock; re
   const store: Store = new Map()
   await localGingerbread(fakeKernel({ user: 'local-alice', store }).k).save('Alice House', house)
   const bob = localGingerbread(fakeKernel({ user: 'local-bob', store }).k)
-  setNow(new Date(day1 - 1))
+  // a minute early, so a slow run doesn't reach noon before the last refusal
+  setNow(new Date(day1 - 60_000))
   await rejects(bob.save('Bob House', house), 'NOT_RELEASED')
   await rejects(bob.heart('local-alice', true), 'NOT_RELEASED')
   await rejects(bob.heart('local-alice', false), 'NOT_RELEASED')
   await rejects(bob.report('local-alice', 'name'), 'NOT_RELEASED')
   assert.equal((await bob.get('local-alice'))?.name, 'Alice House')
+  assert.ok(!store.has('codemas:gb:log:local-bob'), 'the refusals spent no bake, heart or report')
   setNow(new Date(day1))
-  assert.equal((await bob.save('Bob House', house)).rev, 1, 'open at noon, and the refusals spent no bake')
+  assert.equal((await bob.save('Bob House', house)).rev, 1, 'open at noon')
 })
 
 test('taking a heart back never fails on a hidden or missing house, and answers 0', async () => {
