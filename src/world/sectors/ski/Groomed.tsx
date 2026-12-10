@@ -1,8 +1,8 @@
 /**
- * Groomed corduroy: a decal of the ground mesh over every groomed cell of the sector (runs, apron, ski-jump
- * out-run, snow park, bunny hill, summit shelf). It uses the ground's own 4 m grid, triangulation, heights,
- * normals, colours and snow normal map, lifted a few centimetres, so its edges are invisible; a shader
- * adds the corduroy lines along the fall line and the groomer's pass seams, fading with distance.
+ * Groomed corduroy: a decal of the ground mesh over every groomed cell of the sector (runs, roads, the Glide home
+ * lane, apron, ski-jump out-run, snow park, bunny hill, summit shelf). It uses the ground's own 4 m grid,
+ * triangulation, heights, normals, colours and snow normal map, lifted a few centimetres, so its edges are
+ * invisible; a shader adds the corduroy lines along the fall line and the groomer's pass seams, fading with distance.
  */
 import { useMemo } from 'react'
 import * as THREE from 'three'
@@ -29,7 +29,7 @@ function buildGeometry() {
     if (v === undefined) {
       const x = ix * STEP - HALF, z = iz * STEP - HALF
       const r = Math.hypot(x, z), off = Math.atan2(z, x)
-      v = r < 170 || r > 562 || Math.abs(off) > 14.6 * DEG ? 0 : groomAt(x, z, r, off)
+      v = r < 100 || r > 562 || Math.abs(off) > 14.6 * DEG ? 0 : groomAt(x, z, r, off)
       groom.set(k, v)
     }
     return v

@@ -10,7 +10,8 @@ import { fenceWall, type SkiShape } from './colliders'
 import { firDensity, groomAt, LIFT, type Run, RUNS, SUMMIT } from '../biomes/ski'
 import { bays, type Layer, makeBag, put } from './bag'
 import { box, C, cyl, rod, torusGeo } from './parts'
-import { onSlope, P, rand, yawDown } from './layout'
+import { onSlope, P, yawDown } from './layout'
+import { MOGULS } from './moguls'
 
 const lazy = <T,>(make: () => T) => {
   let v: T | null = null
@@ -124,18 +125,8 @@ export const runsData = lazy((): Layer & { cannons: { x: number; y: number; z: n
   cannon(386, -46, 380, -18)
   cannon(228, -9, 240, -30)
 
-  // the mogul field on the black run (a 3.5 m grid, alternate rows offset), and the yard sale in it
-  const mr = rand(3203)
-  let row = 0
-  for (let r = 436; r <= 536; r += 3.5, row++) {
-    for (let k = -2; k <= 2; k++) {
-      const lat = black.lat(r) + k * 3.5 + (row % 2 ? 1.75 : 0) + mr.range(-0.4, 0.4)
-      if (Math.abs(lat - black.lat(r)) > 8.2) continue
-      const p = P(r + mr.range(-0.4, 0.4), lat)
-      const s = mr.range(0.72, 1.08)
-      put(b, 'mogul', { x: p.x, y: p.y - 0.16 * s, z: p.z, s, ...onSlope(p.x, p.z, mr.range(0, 6.28), 1, 1.4) })
-    }
-  }
+  // the mogul field on the black run (moguls.ts, shared with the ski surface), and the yard sale in it
+  for (const m of MOGULS) put(b, 'mogul', { x: m.x, y: m.y - 0.16 * m.s, z: m.z, s: m.s, ...onSlope(m.x, m.z, m.rot, 1, 1.4) })
   {
     const p = P(481.7, black.lat(481.7) + 0.4)
     put(b, 'yardsale', { x: p.x, y: p.y + 0.02, z: p.z, ...onSlope(p.x, p.z, 0.6, 1, 2) })

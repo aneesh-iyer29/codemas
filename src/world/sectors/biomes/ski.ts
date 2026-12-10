@@ -13,7 +13,7 @@
  * Pure: imports only ./util (biome files must not import shape.ts/frame.ts).
  */
 import { Color } from 'three'
-import { type Biome, edgeHill } from './util'
+import { type Biome, drift, edgeHill } from './util'
 
 /** Local smoothstep (kept in this module so its call sites stay monomorphic and inline well). */
 function smoothstep(a: number, b: number, x: number) {
@@ -147,7 +147,7 @@ export function jumpMask(r: number, off: number) {
 const jumpProfile = (r: number) => JUMP.h * smoothstep(JUMP.land0, JUMP.land1, r)
 
 /** 0..1 in the snow park. */
-function parkMask(r: number, off: number) {
+export function parkMask(r: number, off: number) {
   if (r < PARK.r0 - 14 || r > PARK.r1 + 14) return 0
   const lat = r * off, lat0 = r * PARK.off0, lat1 = r * PARK.off1
   return smoothstep(PARK.r0 - 12, PARK.r0, r) * (1 - smoothstep(PARK.r1, PARK.r1 + 12, r)) * smoothstep(lat0 - 7, lat0, lat) * (1 - smoothstep(lat1, lat1 + 5, lat))
@@ -163,6 +163,159 @@ const schoolDist = (r: number, lat: number) => {
 export function liftDist(r: number, lat: number) {
   if (r < LIFT.x0 + 26 || r > LIFT.x1 + 8) return 1e9
   return Math.abs(lat - LIFT.z) - 6
+}
+
+/** World (x, z) of a point given as (r, lat) in this sector. */
+const rl = (r: number, lat: number): [number, number] => [r * Math.cos(lat / r), r * Math.sin(lat / r)]
+
+/**
+ * The *Glide home* lane: a dead-straight strip down the path from the lodge pad (r 290) to the clearing (r 104),
+ * flat within `half` m of the centre line and easing back into the snowfields by `edge` m. The pad stays at 0 m, so
+ * the lane cancels the shared drift and the biome's rolling (which would stall a glider) and keeps a gentle
+ * self-centring dish; skiers are carried by the ski feature's virtual glide assist. It starts at r 96, outside the
+ * clearing's gateway, so nothing of the centre moves.
+ */
+export const LANE = { r0: 104, r1: 290, half: 6, edge: 14, dish: 0.2 }
+/** 0..1: on the *Glide home* lane (1 on its flat strip). */
+export function laneMask(r: number, lat: number) {
+  if (r <= 96 || r >= 300) return 0
+  const a = lat < 0 ? -lat : lat
+  if (a >= LANE.edge) return 0
+  return (1 - smoothstep(LANE.half, LANE.edge, a)) * smoothstep(96, LANE.r0, r) * (1 - smoothstep(LANE.r1, 300, r))
+}
+/** Depth (m) of the lane's self-centring dish. */
+function laneDish(r: number, lat: number) {
+  return LANE.dish * (1 - smoothstep(0, LANE.half, lat < 0 ? -lat : lat)) * smoothstep(LANE.r0, 120, r)
+}
+
+/**
+ * Roads: graded cat tracks cut into the mountain, flat within `half` m of the centre line and blending back into the
+ * snow by `edge` m. Waypoints are (r, lat); the line through them is a Catmull-Rom curve, and the surface height is
+ * linear in arc length between the waypoint heights (`h`, total ground heights; the natural ground at the two ends
+ * when absent). Snowberry is the green run from the summit's south-west corner to the blue run's lower bowl; Ridge
+ * Road runs along the top from the chairlift's unload to the Ibex start.
+ */
+export const ROADS: { id: 'snowberry' | 'ridge'; pts: [number, number][]; half: number; edge: number; h?: number[] }[] = [
+  {
+    id: 'snowberry',
+    pts: [[532, -38], [520, -48], [504, -53], [488, -55], [472, -50], [458, -40], [444, -32], [436, -30]],
+    half: 5,
+    edge: 16,
+  },
+  {
+    id: 'ridge',
+    pts: [[533, 13], [535, 26], [536, 40], [538, 52], [534.5, 66], [534, 80], [537.5, 92], [541, 101]],
+    half: 3.5,
+    edge: 12,
+  },
+]
+/** How far beyond a road's edge roadNear still reports it (the firs keep off the banks). */
+const ROAD_REACH = 8
+type RoadLine = {
+  X: Float64Array; Z: Float64Array; S: Float64Array; DX: Float64Array; DZ: Float64Array; L: Float64Array
+  n: number; len: number; x0: number; x1: number; z0: number; z1: number
+  /** arc length at each waypoint, and the waypoint heights (filled on first use) */
+  sw: number[]; hw: number[] | null
+}
+const ROAD_LINES: RoadLine[] = ROADS.map((road) => {
+  const W = road.pts.map(([r, lat]) => rl(r, lat))
+  const X: number[] = [], Z: number[] = [], sw: number[] = []
+  const at = (i: number) => W[Math.min(Math.max(i, 0), W.length - 1)]
+  for (let i = 0; i < W.length - 1; i++) {
+    const p0 = at(i - 1), p1 = at(i), p2 = at(i + 1), p3 = at(i + 2)
+    const k = Math.max(2, Math.ceil(Math.hypot(p2[0] - p1[0], p2[1] - p1[1]) / 2))
+    sw.push(X.length)
+    for (let j = 0; j < k; j++) {
+      const t = j / k, t2 = t * t, t3 = t2 * t
+      const c = (a: number, b: number, cc: number, d: number) => 0.5 * (2 * b + (cc - a) * t + (2 * a - 5 * b + 4 * cc - d) * t2 + (3 * b - a - 3 * cc + d) * t3)
+      X.push(c(p0[0], p1[0], p2[0], p3[0]))
+      Z.push(c(p0[1], p1[1], p2[1], p3[1]))
+    }
+  }
+  sw.push(X.length)
+  X.push(W[W.length - 1][0])
+  Z.push(W[W.length - 1][1])
+  const n = X.length
+  const S = new Float64Array(n), DX = new Float64Array(n), DZ = new Float64Array(n), L = new Float64Array(n)
+  for (let i = 0; i < n - 1; i++) {
+    DX[i] = X[i + 1] - X[i]
+    DZ[i] = Z[i + 1] - Z[i]
+    L[i] = Math.hypot(DX[i], DZ[i])
+    S[i + 1] = S[i] + L[i]
+  }
+  const e = road.edge + ROAD_REACH
+  return {
+    X: Float64Array.from(X), Z: Float64Array.from(Z), S, DX, DZ, L, n, len: S[n - 1],
+    x0: Math.min(...X) - e, x1: Math.max(...X) + e, z0: Math.min(...Z) - e, z1: Math.max(...Z) + e,
+    sw: sw.map((i) => S[i]), hw: null,
+  }
+})
+let roadsBusy = false
+
+/**
+ * The nearest road to a world point: its index (−1 when none is within its edge + 8 m), distance from the centre
+ * line, arc length along it and its unit tangent (toward the road's end).
+ */
+export const ROAD_HIT = { i: -1, d: 1e9, s: 0, tx: 0, tz: 0 }
+export function roadNear(x: number, z: number, out = ROAD_HIT) {
+  out.i = -1
+  let best = 1e18
+  for (let i = 0; i < ROAD_LINES.length; i++) {
+    const q = ROAD_LINES[i]
+    if (x < q.x0 || x > q.x1 || z < q.z0 || z > q.z1) continue
+    const e = ROADS[i].edge + ROAD_REACH
+    for (let j = 0; j < q.n - 1; j++) {
+      const ax = q.X[j], az = q.Z[j], dx = q.DX[j], dz = q.DZ[j]
+      // (skip segments whose box, grown by the edge, misses the point)
+      if ((x < ax - e && x < ax + dx - e) || (x > ax + e && x > ax + dx + e) || (z < az - e && z < az + dz - e) || (z > az + e && z > az + dz + e)) continue
+      const l = q.L[j]
+      let t = ((x - ax) * dx + (z - az) * dz) / (l * l)
+      t = t < 0 ? 0 : t > 1 ? 1 : t
+      const ex = ax + dx * t - x, ez = az + dz * t - z
+      const d2 = ex * ex + ez * ez
+      if (d2 < best) {
+        best = d2
+        out.i = i
+        out.s = q.S[j] + t * l
+        out.tx = dx / l
+        out.tz = dz / l
+      }
+    }
+  }
+  out.d = out.i < 0 ? 1e9 : Math.sqrt(best)
+  if (out.i >= 0 && out.d >= ROADS[out.i].edge + ROAD_REACH) out.i = -1
+  return out
+}
+/** 0..1: on road `i` at distance d from its centre line (1 on the flat). */
+export function roadMask(i: number, d: number) {
+  return i < 0 ? 0 : 1 - smoothstep(ROADS[i].half, ROADS[i].edge, d)
+}
+const _road = { i: -1, d: 1e9, s: 0, tx: 0, tz: 0 }
+/** Total ground height of road `i`'s surface at arc length s. */
+export function roadHeight(i: number, s: number) {
+  const q = ROAD_LINES[i]
+  if (!q.hw) {
+    // the waypoint heights: given, or the natural ground at the two ends with a constant grade between
+    roadsBusy = true
+    const nat = (r: number, lat: number) => {
+      const [x, z] = rl(r, lat)
+      return evaluate(x, z, r, lat / r, false) + drift(x, z) + edgeHill(x, z, r)
+    }
+    const pts = ROADS[i].pts
+    const h = ROADS[i].h
+    if (h) q.hw = h.slice()
+    else {
+      const h0 = nat(pts[0][0], pts[0][1]), h1 = nat(pts[pts.length - 1][0], pts[pts.length - 1][1])
+      q.hw = q.sw.map((s) => h0 + ((h1 - h0) * s) / q.len)
+    }
+    roadsBusy = false
+  }
+  const sw = q.sw, hw = q.hw
+  if (s <= 0) return hw[0]
+  for (let k = 0; k < sw.length - 1; k++) {
+    if (s <= sw[k + 1]) return hw[k] + ((hw[k + 1] - hw[k]) * (s - sw[k])) / (sw[k + 1] - sw[k])
+  }
+  return hw[hw.length - 1]
 }
 
 // Knolls in the lower snowfields (fir clumps grow on them): [r, lat, radius, height]
@@ -233,7 +386,6 @@ function keepOff(r: number, lat: number) {
   return k
 }
 
-const rl = (r: number, lat: number): [number, number] => [r * Math.cos(lat / r), r * Math.sin(lat / r)]
 /**
  * Foot trails off the main path (world x, z polylines, full width, how dark the trodden snow is): to the rest
  * stop, the igloo, the snowball meadow, the snow park's foot, the ski school's gap in the rope, round the
@@ -339,6 +491,12 @@ function evaluate(x: number, z: number, r: number, off: number, full = true) {
       S.park = pm
       S.groom = Math.max(S.groom, pm)
     }
+    // the Glide home lane: flat but for its dish (the shared drift is cancelled too), groomed
+    const lm = laneMask(r, lat)
+    if (lm > 0) {
+      h += (-drift(x, z) - laneDish(r, lat) - h) * lm
+      if (full) S.groom = Math.max(S.groom, lm)
+    }
   }
 
   if (r > 340) {
@@ -437,6 +595,20 @@ function evaluate(x: number, z: number, r: number, off: number, full = true) {
       extra *= up * (1 - 0.6 * smoothstep(842, 880, r))
       h += extra
       S.glade *= (1 - smoothstep(650, 720, r)) * (1 - smoothstep(30, 70, extra))
+    }
+
+    // roads: graded cat tracks cut in (or built up), groomed, the firs kept off their banks
+    if (r > 404 && r < 568 && !roadsBusy) {
+      const q = roadNear(x, z, _road)
+      if (q.i >= 0) {
+        const m = roadMask(q.i, q.d)
+        if (m > 0) h += (roadHeight(q.i, q.s) - drift(x, z) - edgeHill(x, z, r) - h) * m
+        if (full) {
+          S.groom = Math.max(S.groom, m)
+          S.glade *= smoothstep(ROADS[q.i].edge - 2, ROADS[q.i].edge + 6, q.d)
+          S.rock *= 1 - m
+        }
+      }
     }
   }
   if (r > 556 && !inTerrace) {
@@ -556,7 +728,7 @@ export function firDensity(x: number, z: number, r: number, off: number) {
     }
     const border = smoothstep(10.5 * DEG, 14 * DEG, Math.abs(off))
     d = Math.max(d * 0.7, border * (off > 0 ? 0.95 : 0.5))
-    return d * smoothstep(7, 15, Math.abs(lat)) * clearing(x, z) * smoothstep(1.6, 3.4, trailDist(x, z)) * keepOff(r, lat)
+    return d * smoothstep(r > 100 && r < 296 ? 9 : 7, 15, Math.abs(lat)) * clearing(x, z) * smoothstep(1.6, 3.4, trailDist(x, z)) * keepOff(r, lat)
   }
   evaluate(x, z, r, off)
   return S.glade * keepOff(r, lat)
