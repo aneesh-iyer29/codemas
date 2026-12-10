@@ -946,11 +946,12 @@ export function layout() {
   // The ring line crosses the spoke path at θ 330 (r 282) and the crevasse at θ 339.3 on its own bridge; Glacier halt
   // stands counter-clockwise of the crossing (θ 318.94–326.08). Everything above is laid out as it stood before the
   // line came, so that nothing else moves. Here the footpath lanterns and frost oaks the line ran through move straight
-  // away from it, on their own side, to the first spot clear of the corridor where they may land (the lantern at
-  // θ 319.6 moves 9.5 m; the frost oak at θ 320.7 has none and is left out), and whatever else stands within 6 m of
-  // the line or in the halt's reserve goes, with its colliders, its flames and its perches: among them the Avenue's
-  // last pillar pair (r 282) and banner pair (r 278). The landmarks (the labyrinth, the court, the arch, the bridges)
-  // stand clear as they are. Each family's footprint is its own prop's, at the item's scale and turn.
+  // away from it, on their own side, to the first spot clear of the corridor where they may land. None has one today:
+  // the lantern at θ 319.6 would land on the footpath it lit and the frost oak at θ 320.7 on the castle's pad, so both
+  // are left out. Whatever else stands within 6 m of the line or in the halt's reserve goes, with its colliders, its
+  // flames and its perches: among them the Avenue's last pillar pair (r 282) and banner pair (r 278). The landmarks
+  // (the labyrinth, the court, the arch, the bridges) stand clear as they are. Each family's footprint is its own
+  // prop's, at the item's scale and turn.
   {
     const boxes = new Map<string, LocalBox | null>()
     const boxOf = (fam: string) => {
@@ -1032,6 +1033,7 @@ export function layout() {
       const reach = Math.max(-b[0], b[1], -b[2], b[3]) * Math.max(it.s ?? 1, it.sx ?? 0, it.sz ?? 0)
       if (blocked(x, z, 0) || Math.hypot(x - POI.x, z - POI.z) < 46 + reach) return false
       for (const c of circles) if ((x - c.x) ** 2 + (z - c.z) ** 2 < (c.r + reach) ** 2) return false
+      for (const c of capsules) if (segDist(x, z, c) < c.r) return false
       for (const c of CREVASSES) if (crevasseQuery(c, x, z).d < CREV_WALL + 0.8 + reach) return false
       const foot = Math.min(reach, 1)
       for (const sh of shapes) {
