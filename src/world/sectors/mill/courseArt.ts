@@ -15,7 +15,8 @@ import type { ColliderDef, Prop } from '../scatter'
 import { Asm, type ColorFn, type V3 } from './asm'
 import { meshH } from './layout'
 import * as P from './props'
-import { curvatureAt, frameAt, halfWidth, midS, OBSTACLES, obstacleWorld, PLATFORM, RUN_LEN, type RunFrame, SHOULDER, surfaceY } from './run'
+import { curvatureAt, frameAt, halfWidth, midS, OBSTACLES, obstacleWorld, RUN_LEN, type RunFrame, surfaceY } from './run'
+import { ACROSS, bermAt, LIP, LIP_D, LIP_H, ribbonRows, ribbonY, SKIRT } from './ground'
 
 const PI = Math.PI
 const F: RunFrame = { x: 0, z: 0, tx: 0, tz: 0, rx: 0, rz: 0 }
@@ -26,22 +27,12 @@ export function runY(s: number, d: number, x: number, z: number): number {
   return Math.max(surfaceY(s, d), meshH(x, z) + 0.04)
 }
 
-/** The berm lip and its red-topped posts mark the edge from s 315 to just before the arch (sled.md §3.5). */
-export const bermAt = (s: number): number => smoothstep(312, 318, s) * (1 - smoothstep(492, 498, s))
-/** The lip's height over the surface at the crash line's far side. */
-export const LIP_H = 0.45
-/** How far past the edge (w) the lip's crest and the marker posts stand. */
-export const LIP_D = 3.2
 
 // ---------------------------------------------------------------------------------------------------------------------
 // The ribbon
 
-/** Columns across the right half (mirrored on the left): [offset m, measured from the edge w rather than the centre]. */
-const ACROSS: readonly (readonly [number, boolean])[] = [
-  [0, false], [0.6, false], [0.66, false], [0.94, false], [1.0, false], // the lane home's ruts fill 0.66…0.94
-  [-1, true], [0, true], [1.25, true], [SHOULDER, true], [LIP_D, true], [5, true],
-]
-const RUT0 = 2, RUT1 = 3, EDGE = 6, LIP = 9, SKIRT = 10
+// the columns across (ACROSS, ./ground.ts): the ruts', the edge's
+const RUT0 = 2, RUT1 = 3, EDGE = 6
 /** [side, ACROSS index], left to right. */
 const COLS: (readonly [number, number])[] = []
 for (let k = ACROSS.length - 1; k > 0; k--) COLS.push([-1, k])
@@ -64,14 +55,6 @@ export function groundColor(x: number, z: number, out: THREE.Color): THREE.Color
   return out.lerp(TRODDEN, pathMask(x, z) * 0.7)
 }
 
-/** The ribbon's rows: every metre in bends (|c| > 1/60), every 2 m elsewhere, from the back of the start platform. */
-function ribbonRows(): number[] {
-  const rows: number[] = []
-  for (let s = PLATFORM.s0; s < RUN_LEN - 0.5; s += Math.abs(curvatureAt(s)) > 1 / 60 ? 1 : 2) rows.push(s)
-  rows.push(RUN_LEN)
-  return rows
-}
-
 /**
  * The groomed ribbon (sled.md §5): 21 columns across (centre, the lane ruts, w − 1, w, the shoulder, the crash line, the
  * berm lip, and a skirt 0.3 m under the ground to hide the seam). Vertex colours: corduroy rows on the groomed centre,
@@ -87,15 +70,13 @@ export function buildRibbon(): THREE.BufferGeometry {
     frameAt(s, F)
     const hw = halfWidth(s), lip = bermAt(s)
     const ruts = smoothstep(470, 476, s) * (1 - smoothstep(497, 501, s))
-    const yard = smoothstep(RUN_LEN - 7, RUN_LEN, s), dip = smoothstep(RUN_LEN - 2, RUN_LEN, s)
+    const yard = smoothstep(RUN_LEN - 7, RUN_LEN, s)
     const cord = i & 1 ? 0.98 : 1
     for (const [side, k] of COLS) {
       const [o, edge] = ACROSS[k]
       const d = side * (edge ? hw + o : o)
       const x = F.x + F.rx * d, z = F.z + F.rz * d
-      const g = meshH(x, z)
-      let y = k === SKIRT ? g - 0.3 : Math.max(surfaceY(s, d) + (k === LIP ? LIP_H * lip : 0), g + 0.04)
-      y += (g - 0.08 - y) * dip
+      const y = ribbonY(s, d, k, meshH(x, z))
       if (k === SKIRT) groundColor(x, z, _c)
       else if (k === LIP) _c.copy(POWDER).lerp(LIP_C, lip)
       else if (k >= EDGE) _c.copy(POWDER)

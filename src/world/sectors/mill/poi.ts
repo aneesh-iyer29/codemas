@@ -1085,7 +1085,7 @@ export function buildPoi(): PoiBuilt {
   cs.push({ kind: 'box', x: sign.pos[0], y: 1.3, z: sign.pos[2], hx: 2.2, hy: 1.3, hz: 0.15, ry: sign.yaw })
 
   // --- trees: firs behind, willows on the quay and the tailrace, an oak by the paddock, apples, birches
-  const firs: [number, number, number][] = [[-37, -9, 10], [-38.5, -17, 12], [-31, -22, 9], [17, -25, 11], [24.5, -19, 13], [31, -9, 10], [30, -27, 9.5], [-36.5, 21, 10], [-20, 38.5, 10.5], [39, 14, 11], [38.5, 3, 9.5]]
+  const firs: [number, number, number][] = [[-37, -9, 10], [-38.5, -17, 12], [-31, -22, 9], [21.6, -27.5, 11], [24.5, -19, 13], [31, -9, 10], [30, -27, 9.5], [-36.5, 21, 10], [-20, 38.5, 10.5], [39, 14, 11], [38.5, 3, 9.5]]
   for (const [x, z, h] of firs) {
     trees.at([x, -0.1, z], x * 0.3, () => fir(trees, h))
     cs.push({ kind: 'cyl', x, y: 1.5, z, r: 0.35, hh: 1.5 })

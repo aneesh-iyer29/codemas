@@ -73,7 +73,8 @@ export const SLED_SPOT = { x: 6, z: 21.5, fx: 0, fz: -1 } as const
 /** Where you stand when you leave the run: on the gate side of the red sled, facing the house. */
 export const SLED_STAND = { x: 4.6, z: 21.0, fx: -0.25, fz: -1 } as const
 
-/** The glide's way into the yard: the side gate in the east fence (2.2 m wide, its leaf standing open inward). */
+/** The glide's way into the yard: the side gate in the east fence (3.2 m between its posts, both leaves swung back
+ *  against the fence inside). */
 export const BACK_GATE = { x: 9, z: 9.1 } as const
 
 /**
@@ -92,8 +93,8 @@ export const GLIDE: readonly (readonly [number, number])[] = [
   [14.6, 5.2],
   [11.2, 8.6],
   [BACK_GATE.x, BACK_GATE.z],
-  [5, 9.7],
-  [1.6, 9.6],
-  [0.25, 8.5],
+  [5.4, 10.1],
+  [2.2, 10.8],
+  [0.45, 10.0],
   [PORCH.x, PORCH.z],
 ]

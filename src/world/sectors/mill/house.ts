@@ -57,9 +57,9 @@ export const HOUSE_CHIMNEY: V3 = [0, E + RISE + 2.25, -HD - 0.42]
 
 /** The yard in front of the house (POI-local): picket fence front and sides, returning to the house's flanks;
  *  the front gate's half-width and the side gate (on the east fence) where a sled run may come in later. */
-export const YARD = { x0: -9, x1: 9, z0: 3.0, z1: 17.5, gate: 1.2, side0: 8.0, side1: 10.2 }
+export const YARD = { x0: -9, x1: 9, z0: 3.0, z1: 17.5, gate: 1.2, side0: 7.5, side1: 10.7 }
 /** The lit fir and the snowman in the yard (POI-local). */
-const YARD_FIR = { x: 5.7, z: 12.8, h: 5.6, r: 2.0, skirt: 0.75 }
+const YARD_FIR = { x: 6.4, z: 14.2, h: 5.6, r: 2.0, skirt: 0.75 }
 const SNOWMAN = { x: -5.3, z: 12.6, yaw: 0.35 }
 
 /** Christmas-light colours: red, green, gold, blue. */
@@ -522,8 +522,9 @@ export function buildHouse(ext: Asm, inside: Asm, bulbs: Bulbs, cs: PShape[]) {
   a.box(2 * IX, 0.07, 0.05, '#5a4130', { pos: [0, 1.02, -IZ + 0.04] })
   // the doorway inside: a painted frame, a mat, coat pegs. The door's two red leaves and their colliders are the sled
   // feature's (src/features/sled/SledDoor.tsx): shut until you have ridden down the hill, then swung in.
-  for (const s of [-1, 1]) a.cbox(0.12, DOOR.y1 - F, 0.06, '#5a3a2a', { pos: [s * (DOOR.x1 + 0.06), (DOOR.y1 + F) / 2, IZ - 0.04] })
-  a.cbox(DOOR.x1 * 2 + 0.24, 0.14, 0.06, '#5a3a2a', { pos: [0, DOOR.y1 + 0.07, IZ - 0.04] })
+  // (1 cm proud of the lining's cut edges, as outside, so their faces never fight the plaster's and the dado's)
+  for (const s of [-1, 1]) a.cbox(0.13, DOOR.y1 - F, 0.06, '#5a3a2a', { pos: [s * (DOOR.x1 + 0.055), (DOOR.y1 + F) / 2, IZ - 0.04] })
+  a.cbox(DOOR.x1 * 2 + 0.24, 0.15, 0.06, '#5a3a2a', { pos: [0, DOOR.y1 + 0.065, IZ - 0.04] })
   a.box(1.3, 0.015, 0.8, boardsFn('#8a3a2c', 0.08, 'x', 0.8), { pos: [0, F, IZ - 0.65] })
   a.cbox(0.4, 0.07, 0.05, '#5a4130', { pos: [-1.15, 1.75, IZ - 0.05] })
   a.beam([-1.05, 1.72, IZ - 0.12], [-1.03, 0.95, IZ - 0.14], [0.16, 0.04], '#b8312b')
@@ -881,12 +882,16 @@ export function buildYard(yard: Asm, bulbs: Bulbs, cs: PShape[]) {
   fenceLights(yard, bulbs, fr, 11)
   fenceLights(yard, bulbs, sl, 23)
   fenceLights(yard, bulbs, sr, 37)
-  // the side gate, standing open into the yard
-  yard.at([x1, 0, side1 - 0.05], -1.25, () => {
-    for (let i = 0; i < 10; i++) yard.box(0.085, 0.92, 0.04, WHITE, { pos: [-0.12 - i * 0.2, -0.05, 0] })
-    for (const y of [0.25, 0.68]) yard.cbox(2.05, 0.07, 0.045, '#e9e2d4', { pos: [-1.05, y, 0] })
-    yard.beam([-0.15, 0.25, 0.03], [-1.95, 0.68, 0.03], [0.07, 0.04], '#e9e2d4')
-  })
+  // the side gate: two leaves swung right back against the fence inside, so the 3.2 m opening (posts at side0 and
+  // side1) is clear for the sled run's glide (sled.md §9: a gap of at least 3 m)
+  const leaf = (side1 - side0) / 2 - 0.1
+  const nPickets = Math.round((leaf - 0.1) / 0.2)
+  for (const [z, yaw] of [[side1 - 0.05, 1.35], [side0 + 0.05, -1.35]] as [number, number][])
+    yard.at([x1, 0, z], yaw, () => {
+      for (let i = 0; i < nPickets; i++) yard.box(0.085, 0.92, 0.04, WHITE, { pos: [-0.12 - i * 0.2, -0.05, 0] })
+      for (const y of [0.25, 0.68]) yard.cbox(leaf, 0.07, 0.045, '#e9e2d4', { pos: [-leaf / 2 - 0.03, y, 0] })
+      yard.beam([-0.15, 0.25, 0.03], [-leaf + 0.1, 0.68, 0.03], [0.07, 0.04], '#e9e2d4')
+    })
   // the front gate: two leaves swung inward, an arched arbour over it wound with garland and lights, lanterns
   for (const s of [-1, 1])
     yard.at([s * (gate + 0.1), 0, z1], s < 0 ? 1.2 : -1.2 + PI, () => {
