@@ -40,8 +40,8 @@ export const towerShaftProp = lazy(() => {
   return buildProp(parts)
 })
 
-/** Concrete footing for a lift tower. */
-export const footingProp = lazy(() => buildProp([box([2.0, 0.7, 2.0], C.concrete, [0, 0.1, 0]), box([2.3, 0.12, 2.3], '#8f9196', [0, -0.2, 0])]))
+/** Concrete footing for a lift tower: 0.45 m out of level snow and 0.95 m into it, so it doesn't float on a slope. */
+export const footingProp = lazy(() => buildProp([box([2.0, 1.4, 2.0], C.concrete, [0, -0.25, 0]), box([2.3, 0.12, 2.3], '#8f9196', [0, -0.89, 0])]))
 
 /** Lift tower head: crossarm with sheave trains under both cables (cables run along local Z, ±gauge in x). */
 function towerHeadParts(gauge: number): Part[] {
