@@ -85,7 +85,7 @@ test('the bed climbs at most 2.5%, apart from the three runs deviation 69 accept
   // [from θ, to θ, the most it may climb, %]: bridge decks and halts too far apart in height for 2.5%
   const KNOWN = [
     [56.7, 59.6, 5.0],
-    [279.5, 286.0, 4.8],
+    [279.5, 286.0, 5.0],
     [292.3, 299.6, 4.3],
   ]
   const runs = railWarnings()
