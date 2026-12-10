@@ -20,8 +20,8 @@ const SUPABASE_ANON_KEY = import.meta.env.VITE_SUPABASE_ANON_KEY as string | und
  */
 const EDITION_DB =
   EDITION === 'live'
-    ? { schema: 'live', bucket: 'live-questions', topic: 'live:world' }
-    : { schema: 'public', bucket: 'questions', topic: 'world' }
+    ? ({ schema: 'live', bucket: 'live-questions', topic: 'live:world' } as const)
+    : ({ schema: 'public', bucket: 'questions', topic: 'world' } as const)
 /**
  * The RPCs both editions share, in `public`: every other one is the edition's own. supabase/tests/editions.sql checks
  * this list against the database.
@@ -1024,10 +1024,19 @@ export interface Kernel {
   /** Dev and demo builds, or `?demo=1`: fake players, names, seeds and board rows. Production's local mode invents nobody. */
   demo: boolean
   /**
-   * The Supabase client (null in local mode), for `postgres_changes` and storage. Prefer `rpc` for calls: this client's
-   * tables are `public`'s, the beta's, while a feature's own data belongs to the edition (EDITION_DB).
+   * The Supabase client (null in local mode), for channels and storage. Its tables are `public`'s, the beta's: read a
+   * feature's own tables with `db` and call its functions with `rpc`, which both follow the edition.
    */
   sb: SupabaseClient | null
+  /** This build's edition's schema (EDITION_DB): `'live'` for the real event, `'public'` for the beta. */
+  schema: 'public' | 'live'
+  /** The edition's tables for direct reads, `db.from('lake_gifts').select()` (null in local mode). Write through `rpc`. */
+  db: ReturnType<SupabaseClient['schema']> | null
+  /**
+   * A Realtime topic in this edition: `name` for the beta, `live:name` for the real event. A channel on it is private
+   * and needs a policy per edition on `realtime.messages`; for `postgres_changes`, filter on `schema` too.
+   */
+  topic(name: string): string
   /**
    * Calls a Postgres function: the edition's own (`live.` for the real event, `public.` for the beta: EDITION_DB, so a
    * migration gives a feature's RPCs to both schemas), or one of the SHARED_RPCS, which only `public` has. Rejects with
@@ -1100,6 +1109,9 @@ export const kernel: Kernel = {
   mode: backend.mode,
   demo: DEMO,
   sb: client,
+  schema: EDITION_DB.schema,
+  db: client ? client.schema(EDITION_DB.schema) : null,
+  topic: (name) => (EDITION === 'live' ? `live:${name}` : name),
   async rpc<T>(fn: string, args?: Record<string, unknown>): Promise<T> {
     if (!client) throw new Error('LOCAL_MODE')
     const { data, error } = SHARED_RPCS.has(fn)

@@ -201,8 +201,11 @@ export { featureOn } from '../features/flags'
  * - `kernel.kv`: device storage under `codemas:` ({@link LocalKV}); put `kernel.userId()` in per-player keys.
  * - `kernel.demo`: dev builds or `?demo=1`. Fake players, names, seeds and board rows appear only while it is true;
  *   production's local mode invents nobody (in dev, `?demo=0` previews that; add `&bots=0` to hide the presence bots).
- * - `kernel.sb`: the Supabase client (null in local mode), for `postgres_changes` and storage; prefer `rpc`. Its tables
- *   are `public`'s, the beta's: during the real event a feature's own data is in `live`.
+ * - `kernel.db.from('t')`: your tables in this build's edition, for direct reads (null in local mode); write with `rpc`.
+ *   `kernel.schema` is the edition's schema (`'live'` or `'public'`) and `kernel.topic('x')` its Realtime topic (`x` for
+ *   the beta, `live:x` for the real event): a `postgres_changes` feed is a private channel on `topic(...)` filtered on
+ *   `schema`. `kernel.sb` is the Supabase client (null in local mode) for channels and storage; its own tables are the
+ *   beta's, so don't read a feature's tables through it.
  * - `kernel.serverTime()`: epoch ms on the server's clock; most code wants `worldNow()`.
  *
  * `registerErrorCodes(['BAD_CATCH'])` adds your migration's codes (matched as whole tokens of the message). The
@@ -211,14 +214,19 @@ export { featureOn } from '../features/flags'
  *
  * Database contract (0002, 0003): `current_day()` is never NULL, 0 before Day 1, so guard with
  * `if current_day() < 1 then raise exception 'NOT_RELEASED'`; `server_time()` is epoch ms (anon and authenticated).
- * Each edition has its own schema: a migration adds a feature's tables and RPCs to `public` (the beta) and `live` (the
- * real event) alike, the live twin with `search_path = live, pg_temp` (supabase/tests/editions.sql checks the pair).
+ * Each edition has its own schema, so one migration adds a feature to both: its tables, functions and policies in
+ * `public` (the beta), then the same again in `live` (the real event), each function `security definer set
+ * search_path = public, pg_temp` in `public` and `= live, pg_temp` in `live`, its body the same line for line (name
+ * tables bare, shared things as `public.profiles`, `public.codemas_score`, `public.json_bytes`). A trigger on
+ * `public.profiles` gets a second one running the live twin, a table added to `supabase_realtime` has its twin added
+ * too, and a Realtime policy for topic `x` has one for `live:x`. supabase/tests/editions.sql checks every pair; run
+ * it after `supabase db reset` (the error names what is missing).
  * Supabase gives anon and authenticated ALL on every new table, view and sequence in `public`, and nothing in `live`:
  * revoke what no policy uses in `public` and grant what the client uses in `live` (an admin view: `with
  * (security_invoker = true)` plus `revoke all on public.<view> from anon, authenticated`; an identity sequence: `revoke
  * all on sequence public.<t>_id_seq from anon, authenticated`). Realtime is private-only: a channel other than the
  * editions' `world` and `live:world` (a `postgres_changes` feed) needs its own SELECT policy on `realtime.messages` for
- * its topic in your migration, one per edition.
+ * its topic in your migration, one per edition (`realtime.topic() = 'x'` and `= 'live:x'`).
  */
 export { kernel, registerErrorCodes, type Kernel } from '../lib/backend'
 
