@@ -188,10 +188,12 @@ export { featureOn } from '../features/flags'
 /**
  * The backend kernel (§2.12), what each feature's `api.ts` builds on: choose `supabaseX(kernel)` or `localX(kernel)` by
  * `kernel.mode` (`'supabase' | 'local'`).
- * - `kernel.rpc<T>(fn, args)` calls a Postgres function and rejects with `Error(code)`: an uppercase code the server
- *   raised (once registered with `registerErrorCodes`), `NOT_SIGNED_IN` for SQLSTATE 42501 (anon calling a function
- *   granted to `authenticated` only), `LOCAL_MODE` in local mode, else the server's message. That includes a unique
- *   violation (23505): catch `unique_violation` in your function and raise a registered code instead.
+ * - `kernel.rpc<T>(fn, args)` calls a Postgres function in this build's edition (the real event's `live` schema or the
+ *   beta's `public`: a migration gives its RPCs and tables to both, as 0003_live_edition.sql says) and rejects with
+ *   `Error(code)`: an uppercase code the server raised (once registered with `registerErrorCodes`), `NOT_SIGNED_IN`
+ *   for SQLSTATE 42501 (anon calling a function granted to `authenticated` only), `LOCAL_MODE` in local mode, else the
+ *   server's message. That includes a unique violation (23505): catch `unique_violation` in your function and raise a
+ *   registered code instead.
  * - `kernel.userId()` and `kernel.username()`: the signed-in player and their username, or null (also until the first
  *   sign-in check finishes, a moment after load). `kernel.onUser(cb)` hears every change of player: that check
  *   finishing, signing in or out, another account. Per-player state you hold (loaded progress, kv values) belongs to

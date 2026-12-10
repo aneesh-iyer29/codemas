@@ -1,6 +1,6 @@
 import { createClient, type SupabaseClient } from '@supabase/supabase-js'
 import { now, setNow } from './clock'
-import { releaseAt, DAYS } from './config'
+import { releaseAt, DAYS, EDITION } from './config'
 import { startSpawnLockClock } from './spawnLock'
 import type {
   AuthUser, Avatar, Backend, HatStyle, HideSpot, LeaderRow, PlayerState, Profile, Progress, QuestionMeta, Solve,
@@ -13,6 +13,15 @@ import { kv, type LocalKV } from './kv'
 
 const SUPABASE_URL = import.meta.env.VITE_SUPABASE_URL as string | undefined
 const SUPABASE_ANON_KEY = import.meta.env.VITE_SUPABASE_ANON_KEY as string | undefined
+/**
+ * Where this build's edition (config.ts EDITION) keeps its game in the one Supabase project: the schema of its tables
+ * and RPCs, the private bucket of its PDFs and its Realtime channel (0003_live_edition.sql). Accounts are shared, so
+ * auth, `profiles`, `profile_names` and `server_time` stay in `public` for both.
+ */
+const EDITION_DB =
+  EDITION === 'live'
+    ? { schema: 'live', bucket: 'live-questions', topic: 'live:world' }
+    : { schema: 'public', bucket: 'questions', topic: 'world' }
 const query = typeof location !== 'undefined' ? new URLSearchParams(location.search) : null
 /**
  * A demo build: `VITE_DEMO=1`, set on the public site's Vercel project until sign-in opens (delete it at go-live). It
@@ -449,6 +458,8 @@ function supabaseBackend(sb: SupabaseClient): Backend {
    * holds two joins from one player at once.
    */
   let leaving: Promise<unknown> = Promise.resolve()
+  /** The edition's tables and RPCs (EDITION_DB); `sb` itself for the shared ones. */
+  const db = sb.schema(EDITION_DB.schema)
 
   return {
     mode: 'supabase',
@@ -494,59 +505,59 @@ function supabaseBackend(sb: SupabaseClient): Backend {
       return data as Profile
     },
     async listQuestions() {
-      const { data, error } = await sb.from('questions').select('day, title, clue, hide, release_at').order('day')
+      const { data, error } = await db.from('questions').select('day, title, clue, hide, release_at').order('day')
       if (error) throw friendlyError(error)
       return data as QuestionMeta[]
     },
     async getQuestion(day) {
-      const { data, error } = await sb.rpc('get_question', { p_day: day })
+      const { data, error } = await db.rpc('get_question', { p_day: day })
       if (error) throw friendlyError(error)
       const q = data as { day: number; title: string; prompt: string; pdf_path: string | null }
       let pdf: string | null = null
       if (q.pdf_path) {
         // the bucket is private: storage only signs this after a find (see can_read_question_file)
-        const { data: signed } = await sb.storage.from('questions').createSignedUrl(q.pdf_path, 3600, { download: `codemas-day-${day}.pdf` })
+        const { data: signed } = await sb.storage.from(EDITION_DB.bucket).createSignedUrl(q.pdf_path, 3600, { download: `codemas-day-${day}.pdf` })
         pdf = signed?.signedUrl ?? null
       }
       return { day: q.day, title: q.title, prompt: q.prompt, pdf }
     },
     async findQuestion(day) {
-      const { error } = await sb.rpc('find_question', { p_day: day })
+      const { error } = await db.rpc('find_question', { p_day: day })
       if (error) throw friendlyError(error)
     },
     async myFinds() {
-      const { data, error } = await sb.rpc('my_finds')
+      const { data, error } = await db.rpc('my_finds')
       if (error) throw friendlyError(error)
       return ((data ?? []) as number[]).map(Number)
     },
     async submitAnswer(day, guess) {
-      const { data, error } = await sb.rpc('submit_answer', { p_day: day, p_guess: guess })
+      const { data, error } = await db.rpc('submit_answer', { p_day: day, p_guess: guess })
       if (error) throw friendlyError(error)
       return data as SubmitResult
     },
     async mySolves() {
-      const { data, error } = await sb.rpc('my_solves')
+      const { data, error } = await db.rpc('my_solves')
       if (error) throw friendlyError(error)
       return (data ?? []) as Solve[]
     },
     async myVisits() {
-      const { data, error } = await sb.from('visits').select('poi')
+      const { data, error } = await db.from('visits').select('poi')
       if (error) throw friendlyError(error)
       return (data ?? []).map((r) => r.poi as string)
     },
     async markVisited(poi) {
       const { data: s } = await sb.auth.getSession()
       if (!s.session) return
-      await sb.from('visits').upsert({ user_id: s.session.user.id, poi }, { onConflict: 'user_id,poi', ignoreDuplicates: true })
+      await db.from('visits').upsert({ user_id: s.session.user.id, poi }, { onConflict: 'user_id,poi', ignoreDuplicates: true })
     },
     async leaderboard() {
-      const { data, error } = await sb.rpc('leaderboard')
+      const { data, error } = await db.rpc('leaderboard')
       if (error) throw friendlyError(error)
       // user_id is filled on the caller's own row only (0001); avatars through the same check as presence metadata
       return ((data ?? []) as LeaderRow[]).map((r) => ({ ...r, user_id: r.user_id ?? null, avatar: cleanAvatar(r.avatar) }))
     },
     async globalProgress() {
-      const { data, error } = await sb.rpc('global_progress')
+      const { data, error } = await db.rpc('global_progress')
       if (error) throw friendlyError(error)
       return data as Progress
     },
@@ -597,7 +608,7 @@ function supabaseBackend(sb: SupabaseClient): Backend {
       const open = () => {
         if (left) return
         // Private: only signed-in players may join, send and receive (the realtime.messages policies in 0002).
-        const c = sb.channel('world', { config: { private: true, broadcast: { self: false }, presence: { key: me.id } } })
+        const c = sb.channel(EDITION_DB.topic, { config: { private: true, broadcast: { self: false }, presence: { key: me.id } } })
         ch = c
         c.on('presence', { event: 'sync' }, () => {
           const state = c.presenceState() as unknown as Record<string, { avatar?: unknown }[]>
@@ -1010,8 +1021,10 @@ export interface Kernel {
   /** The Supabase client (null in local mode), for `postgres_changes` and storage. Prefer `rpc` for calls. */
   sb: SupabaseClient | null
   /**
-   * Calls a Postgres function. Rejects with friendlyError codes (`Error('NOT_SIGNED_IN')`, registered codes; any other
-   * error, a unique violation included, keeps its message); in local mode with `Error('LOCAL_MODE')`.
+   * Calls a Postgres function in this build's edition: `live.` for the real event, `public.` for the beta (EDITION_DB),
+   * so a migration gives a feature's RPCs to both schemas. Rejects with friendlyError codes (`Error('NOT_SIGNED_IN')`,
+   * registered codes; any other error, a unique violation included, keeps its message); in local mode with
+   * `Error('LOCAL_MODE')`.
    */
   rpc<T>(fn: string, args?: Record<string, unknown>): Promise<T>
   /**
@@ -1081,7 +1094,7 @@ export const kernel: Kernel = {
   sb: client,
   async rpc<T>(fn: string, args?: Record<string, unknown>): Promise<T> {
     if (!client) throw new Error('LOCAL_MODE')
-    const { data, error } = await client.rpc(fn, args)
+    const { data, error } = await client.schema(EDITION_DB.schema).rpc(fn, args)
     if (error) throw friendlyError(error)
     return data as T
   },

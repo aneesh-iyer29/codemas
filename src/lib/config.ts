@@ -90,9 +90,16 @@ export const POI_ACTIVITY: Readonly<Record<string, { line: string; feature: stri
 export const DAY_COUNT = 12
 /**
  * Whole days the schedule moves by in a rehearsal build: the beta runs it 8 days early (VITE_SCHEDULE_SHIFT_DAYS=-8)
- * against a test database whose questions.release_at moved by the same amount. Unset, so 0, in production.
+ * against the beta's puzzles, whose questions.release_at moved by the same amount. Unset, so 0, in production.
  */
 export const SCHEDULE_SHIFT_DAYS = Math.max(-30, Math.min(30, Math.trunc(Number(import.meta.env?.VITE_SCHEDULE_SHIFT_DAYS) || 0)))
+/**
+ * The edition this build plays. One Supabase project holds two (supabase/migrations/0003_live_edition.sql), each with
+ * its own puzzles, progress and leaderboard: the real event in the `live` schema and the beta's rehearsal in `public`.
+ * The schedule picks, so a build can't pair the real calendar with the beta's puzzles or the other way round: a
+ * shifted build plays the beta, an unshifted one the real event.
+ */
+export const EDITION: 'live' | 'beta' = SCHEDULE_SHIFT_DAYS === 0 ? 'live' : 'beta'
 export const releaseAt = (day: number) => new Date(Date.UTC(2026, 11, 13 + day + SCHEDULE_SHIFT_DAYS, 17, 0, 0))
 export const DAYS = Array.from({ length: DAY_COUNT }, (_, i) => i + 1)
 
