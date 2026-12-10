@@ -39,7 +39,8 @@ begin
 
   select string_agg(distinct p.proname || ' -> public.' || m[1], ', ') into bad
   from pg_proc p, regexp_matches(p.prosrc, '\mpublic\.([A-Za-z_]+)', 'g') m
-  where p.pronamespace = 'live'::regnamespace and m[1] not in ('profiles', 'codemas_score', 'json_bytes');
+  where p.pronamespace = 'live'::regnamespace
+    and m[1] not in ('profiles', 'codemas_score', 'json_bytes', 'normalize_handle', 'banned_terms');
   if bad is not null then raise exception 'live functions reach into public beyond the shared helpers: %', bad; end if;
 
   -- (beta_puzzles_locked names live only in its message, which says where real puzzles go)

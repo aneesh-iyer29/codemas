@@ -218,7 +218,8 @@ export { featureOn } from '../features/flags'
  * Each edition has its own schema, so one migration adds a feature to both: its tables, functions and policies in
  * `public` (the beta), then the same again in `live` (the real event), each function `security definer set
  * search_path = public, pg_temp` in `public` and `= live, pg_temp` in `live`, its body the same line for line (name
- * tables bare, shared things as `public.profiles`, `public.codemas_score`, `public.json_bytes`). A trigger on
+ * tables bare, shared things as `public.profiles`, `public.codemas_score`, `public.json_bytes`, and for a name check
+ * `public.normalize_handle` and `public.banned_terms`, as the username trigger uses them). A trigger on
  * `public.profiles` gets a second one running the live twin, a table added to `supabase_realtime` has its twin added
  * too, and a Realtime policy for topic `x` has one for `live:x`. supabase/tests/editions.sql checks every pair; run
  * it after `supabase db reset` (the error names what is missing).
