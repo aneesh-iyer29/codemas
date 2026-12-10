@@ -26,6 +26,8 @@ export const SKI = {
   hit: { slide: 4, crash: 7, bumpKeep: 0.6, wobble: 0.5, radius: 0.4, hip: 0.9 },
   tumble: { time: 1.4, mu: 0.6 },
   takeoffGap: 0.04,
+  /** more than this up in one substep is a wall (a kicker's side too low for the hip cast), not snow to ride up onto */
+  step: 0.3,
   crestAbove: 6,
   /** lane assist on Glide home, the ski-through and the clearing approach (down to r1) */
   laneAssist: { yawRate: 0.9, centre: 0.5, idle: 0.4, r1: 85 },

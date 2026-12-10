@@ -36,7 +36,7 @@ import { fillData } from '../src/world/sectors/ski/fill.ts'
 import { mergeBags } from '../src/world/sectors/ski/bag.ts'
 import { itemColliders, rideColliders } from '../src/world/sectors/ski/solid.ts'
 import { clearShape } from '../src/world/sectors/ski/corridor.ts'
-import { parkKickers } from '../src/world/sectors/ski/kickers.ts'
+import { KICKER, kickerProfile, parkKickers } from '../src/world/sectors/ski/kickers.ts'
 
 const args = process.argv.slice(2)
 const only = args.filter((a) => !a.startsWith('--'))
@@ -474,40 +474,70 @@ if (want('crossing')) {
 }
 
 if (want('park')) {
-  console.log('== Snow park kickers: straight down each jump line from 11 m above it (coasting; tucked at 12), then into the side of its table')
-  /** Skis from the kicker's local (u, w) heading `head` (0 down its line, ±π/2 across) at v; 4 s of 1/120 substeps. */
+  console.log('== Snow park kickers: straight down each jump line from 11 m above it (coasting; tucked at 12), then into its sides')
+  /**
+   * Skis from the kicker's local (u, w) heading `head` (0 down its line, ±π/2 across) at v; 4 s of 1/120 substeps.
+   * Take-offs and air count only on this kicker (|u| within its half, w along it), so the next kicker down the line
+   * doesn't; `through` counts grounded steps in over a side standing at least SKI.step over the snow beside it (its
+   * base is level, so up the slope the ramp's sides are partly buried).
+   */
   const kick = (k, u, w, head, v, throttle) => {
     const s = createSki(k.x + u * k.c + w * k.s, k.z - u * k.s + w * k.c, k.yaw + Math.PI + head, v)
     const inp = { steer: 0, throttle, pop: false, crouch: false }
-    const o = { crashes: 0, bumps: 0, takeoffs: 0, landings: 0, air: 0, rise: 0, endW: 0, endV: 0 }
-    let prevY = s.y, wasGrounded = s.grounded
+    const o = { crashes: 0, bumps: 0, takeoffs: 0, air: 0, rise: 0, through: 0 }
+    const local = () => {
+      const dx = s.x - k.x, dz = s.z - k.z
+      return [dx * k.c - dz * k.s, dx * k.s + dz * k.c]
+    }
+    let prevY = s.y, wasGrounded = s.grounded, flying = false, [pu] = local()
     for (let i = 0; i < 480; i++) {
       s.ev = 0
       stepSki(s, inp, 1 / 120, CAST)
+      const [lu, lw] = local()
+      if (s.grounded && wasGrounded && Math.abs(pu) > KICKER.half && Math.abs(lu) <= KICKER.half && lw >= KICKER.start && lw <= KICKER.end && k.y + kickerProfile(lw) - prevY >= SKI.step) o.through++
+      pu = lu
       if (s.ev & EV.crash) o.crashes++
       if (s.ev & EV.bump) o.bumps++
-      if (s.ev & EV.takeoff) o.takeoffs++
-      if (s.ev & EV.land) o.landings++
-      o.air = Math.max(o.air, s.y - surfaceHeight(s.x, s.z))
+      if (s.ev & EV.takeoff) {
+        flying = Math.abs(lu) <= KICKER.half + 0.5 && lw >= KICKER.start - 0.5 && lw <= KICKER.end + 0.5
+        if (flying) o.takeoffs++
+      }
+      if (s.grounded) flying = false
+      if (flying) o.air = Math.max(o.air, s.y - surfaceHeight(s.x, s.z))
       // a grounded skier lifted more than a hand in one substep was snapped up onto something
       if (s.grounded && wasGrounded) o.rise = Math.max(o.rise, s.y - prevY)
       prevY = s.y
       wasGrounded = s.grounded
     }
-    o.endW = (s.x - k.x) * k.s + (s.z - k.z) * k.c
-    o.endV = s.speed
     return o
   }
+  // the least air each speed must give (the flight off this kicker's lip, m): a kicker gone soft or flat shows here
+  const MIN_AIR = { 10: 0.5, 12: 1.0, 14: 1.8, '12 tuck': 1.0 }
   for (const [n, k] of parkKickers().entries()) {
     const line = []
+    // one take-off each (the lip), two on the third kicker: its landing ends in a real 0.3 m drop to the snow
+    const ups = n === 2 ? 2 : 1
     for (const [v, th] of [[8, 0], [10, 0], [12, 0], [14, 0], [12, 1]]) {
       const o = kick(k, 0, -11, 0, v, th)
-      const flew = v < 12 || o.takeoffs > 0
-      line.push(`${v}${th ? ' tuck' : ''}: air ${o.air.toFixed(2)} m, crashes ${o.crashes} ${check(o.crashes === 0 && flew, `kicker ${n + 1} at ${v}${th ? ' tucked' : ''}: crashes ${o.crashes}, take-offs ${o.takeoffs}`)}`)
+      const key = `${v}${th ? ' tuck' : ''}`
+      const ok = o.crashes === 0 && o.takeoffs >= (v >= 12 ? 1 : 0) && o.takeoffs <= ups && o.air >= (MIN_AIR[key] ?? 0)
+      line.push(`${key}: air ${o.air.toFixed(2)} m, take-offs ${o.takeoffs}, crashes ${o.crashes} ${check(ok, `kicker ${n + 1} at ${key}: air ${o.air.toFixed(2)} (at least ${MIN_AIR[key] ?? 0}), take-offs ${o.takeoffs} (at most ${ups}), crashes ${o.crashes}`)}`)
     }
-    const side = [-1, 1].map((d) => kick(k, 6 * d, -0.9, (-d * Math.PI) / 2, 6, 0))
-    const sideOk = side.every((o) => o.rise < 0.3 && o.bumps + o.crashes > 0)
-    console.log(`kicker ${n + 1} (r ${f1(Math.hypot(k.x, k.z))}): ${line.join('; ')}; from the side at 6 m/s: ${side.map((o) => `${o.bumps} bump/${o.crashes} crash, biggest snap ${(o.rise * 100).toFixed(0)} cm`).join(' and ')} ${check(sideOk, `kicker ${n + 1}: the side lifts a skier or lets them through`)}`)
+    // into each side all along it at 4–6 m/s: a wall at least SKI.step high turns them back (they bump, crash or slide
+    // along it), a lower edge they ride onto, and nowhere snaps a skier up more than SKI.step in one substep
+    let worst = 0, worstW = 0, leaks = 0, runs = 0, met = 0
+    for (let w = -7.5; w <= 7.51; w += 0.5)
+      for (const v of [4, 5, 6])
+        for (const d of [-1, 1]) {
+          const o = kick(k, 6 * d, w, (-d * Math.PI) / 2, v, 0)
+          if (o.rise > worst) [worst, worstW] = [o.rise, w]
+          leaks += o.through
+          if (o.bumps + o.crashes > 0) met++
+          runs++
+        }
+    const sideOk = worst < SKI.step && leaks === 0 && met > 0
+    console.log(`kicker ${n + 1} (r ${f1(Math.hypot(k.x, k.z))}): ${line.join('; ')}`)
+    console.log(`  its sides, ${runs} runs at w −7.5..7.5: biggest snap ${(worst * 100).toFixed(0)} cm (w ${worstW}), ${met} bumped or crashed, ${leaks} through a wall ${check(sideOk, `kicker ${n + 1}'s sides: a ${(worst * 100).toFixed(0)} cm snap at w ${worstW}, ${leaks} through a wall`)}`)
   }
   console.log()
 }

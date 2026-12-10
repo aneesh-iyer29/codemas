@@ -365,7 +365,8 @@ const mod: ActivityModule<SkiParams> = {
       shakeT = Math.max(shakeT, 0.2)
       shakeAmp = Math.max(shakeAmp, 0.06)
     }
-    if (ev & EV.land) {
+    // a landing squats the rig and throws snow, but not after a hop of a single substep (a crest's flicker)
+    if (ev & EV.land && (ev & EV.rough || s.air > 1.5 * SKI.substep)) {
       landSquash = ev & EV.rough ? 1 : 0.55
       rig.burst += ev & EV.rough ? 10 : 5
     }

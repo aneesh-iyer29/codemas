@@ -291,14 +291,33 @@ function groundStep(s: SkiState, inp: SkiInput, dt: number, Z: ZoneSample, cast?
   s.vz = vz
   if (!move(s, dt, cast)) return
 
-  // stay on the snow, or take off over a lip or a crest that falls away faster than gravity
   const h = surfaceHeight(s.x, s.z)
+  // more than SKI.step up in one substep is a kicker's side under the hip cast's reach (half a metre), not snow to
+  // ride up onto: step back and bounce off it as off a wall, facing down the rise
+  if (h - s.y > SKI.step) {
+    s.x -= s.vx * dt
+    s.y -= s.vy * dt
+    s.z -= s.vz * dt
+    const e = 0.3
+    const wx = surfaceHeight(s.x - e, s.z) - surfaceHeight(s.x + e, s.z), wz = surfaceHeight(s.x, s.z - e) - surfaceHeight(s.x, s.z + e)
+    const wl = Math.hypot(wx, wz)
+    // (a face it can't make out: straight back along the path)
+    const back = Math.hypot(s.vx, s.vz) || 1
+    if (wl > 1e-6) hitWall(s, wx / wl, wz / wl)
+    else hitWall(s, -s.vx / back, -s.vz / back)
+    s.y = surfaceHeight(s.x, s.z)
+    return
+  }
+
+  // stay on the snow, or take off over a lip or a crest that falls away faster than gravity
   let off = s.y - h > SKI.takeoffGap
   const hv = Math.hypot(s.vx, s.vz)
   if (!off && hv > SKI.crestAbove) {
     const ux = s.vx / hv, uz = s.vz / hv
     const kappa = surfaceCurvature(s.x, s.z, ux, uz)
-    if (kappa * hv * hv < -g * ny) off = true
+    // only where one more substep of flight would clear the snow: the curvature's ±0.75 m stencil reaches onto a
+    // kicker (and past its lip) while the snow under the skis is still rising, and took off there for a substep
+    if (kappa * hv * hv < -g * ny && s.y + s.vy * dt - 0.5 * g * dt * dt > surfaceHeight(s.x + s.vx * dt, s.z + s.vz * dt)) off = true
   }
   if (off) {
     s.grounded = false
@@ -429,6 +448,28 @@ function tumbleStep(s: SkiState, dt: number, cast?: Caster) {
  */
 const _slide: CastHit = { toi: 1, nx: 0, ny: 0, nz: 0 }
 
+/**
+ * Meets a wall whose face points (nx, nz) (horizontal, unit): the speed into it goes, and by how much that was the skier
+ * crashes, bumps off (keeping bumpKeep of their speed, wobbling) or slides along it.
+ */
+function hitWall(s: SkiState, nx: number, nz: number) {
+  const vN = -(s.vx * nx + s.vz * nz)
+  if (vN <= 0) return
+  s.vx += vN * nx
+  s.vz += vN * nz
+  if (s.tumble > 0) {
+    // already tumbling: slide
+  } else if (vN >= SKI.hit.crash) {
+    crash(s)
+  } else if (vN >= SKI.hit.slide) {
+    s.vx *= SKI.hit.bumpKeep
+    s.vy *= SKI.hit.bumpKeep
+    s.vz *= SKI.hit.bumpKeep
+    s.wobble = Math.max(s.wobble, SKI.hit.wobble)
+    s.ev |= EV.bump
+  } else s.ev |= EV.slide
+}
+
 function move(s: SkiState, dt: number, cast?: Caster): boolean {
   const dx = s.vx * dt, dy = s.vy * dt, dz = s.vz * dt
   if (s.ghost > 0) s.ghost = Math.max(0, s.ghost - dt)
@@ -452,24 +493,7 @@ function move(s: SkiState, dt: number, cast?: Caster): boolean {
         nz = -s.vz
         hl = Math.hypot(nx, nz) || 1
       }
-      nx /= hl
-      nz /= hl
-      const vN = -(s.vx * nx + s.vz * nz)
-      if (vN > 0) {
-        s.vx += vN * nx
-        s.vz += vN * nz
-        if (s.tumble > 0) {
-          // already tumbling: slide
-        } else if (vN >= SKI.hit.crash) {
-          crash(s)
-        } else if (vN >= SKI.hit.slide) {
-          s.vx *= SKI.hit.bumpKeep
-          s.vy *= SKI.hit.bumpKeep
-          s.vz *= SKI.hit.bumpKeep
-          s.wobble = Math.max(s.wobble, SKI.hit.wobble)
-          s.ev |= EV.bump
-        } else s.ev |= EV.slide
-      }
+      hitWall(s, nx / hl, nz / hl)
       // the rest of the step slides along the obstacle (a skier brushing a fence keeps going), if that way is clear
       const rest = 1 - t
       const rx = s.vx * dt * rest, ry = s.vy * dt * rest, rz = s.vz * dt * rest

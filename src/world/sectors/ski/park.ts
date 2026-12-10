@@ -12,7 +12,7 @@ import { SCHOOL } from '../biomes/ski'
 import { bays, type Layer, makeBag, postBays, put } from './bag'
 import { both, box, C, cone, cyl, geoGroup, rod, torusGeo, type V3, yawPitch } from './parts'
 import { shovelParts } from './props'
-import { KICKER, parkKickers } from './kickers'
+import { KICKER, kickerProfile, parkKickers } from './kickers'
 import { frameAt, onSlope, P, rand, yawDown } from './layout'
 
 const lazy = <T,>(make: () => T) => {
@@ -61,39 +61,43 @@ export const pipeWallProp = lazy(() => {
   return buildProp(parts)
 })
 
-/** A park kicker (kickers.ts): ramp to a lip, a table, a landing; riders travel toward local +Z. */
+/**
+ * A park kicker (kickers.ts): ramp to a lip, a table, a landing; riders travel toward local +Z. Drawn from KICKER and
+ * kickerProfile (the ramp's curve in 8 chords, at most 6 mm under it), so the snow skis ride is the snow you see
+ * (tests/ski/kicker-prop.test.ts).
+ */
 export const kickerProp = lazy(() => {
-  const lip = KICKER.lip, w = 2 * KICKER.half
-  const sh = new THREE.Shape()
-  sh.moveTo(-8, 0)
-  for (let i = 1; i <= 8; i++) {
-    const t = i / 8
-    sh.lineTo(-8 + t * 5, lip * t * t)
+  const K = KICKER, lip = K.lip, w = 2 * K.half
+  // the profile as [z, height] points: the ramp, the table's far end, the landing's foot
+  const prof: [number, number][] = []
+  for (let i = 0; i <= 8; i++) {
+    const z = K.start + (i / 8) * (K.lipZ - K.start)
+    prof.push([z, kickerProfile(z)])
   }
-  sh.lineTo(1.2, lip)
-  sh.lineTo(8, 0)
+  prof.push([K.tableEnd, lip], [K.end, 0])
+  const sh = new THREE.Shape()
+  sh.moveTo(prof[0][0], prof[0][1])
+  for (let i = 1; i < prof.length; i++) sh.lineTo(prof[i][0], prof[i][1])
   sh.closePath()
   const g = new THREE.ExtrudeGeometry(sh, { depth: w, bevelEnabled: false, curveSegments: 1 })
   g.translate(0, 0, -w / 2)
   g.rotateY(-Math.PI / 2)
-  // the profile as [z, height] points: dye lines run along it on both side walls, as park crews spray them
-  const prof: [number, number][] = []
-  for (let i = 0; i <= 8; i++) prof.push([-8 + (i / 8) * 5, lip * (i / 8) ** 2])
-  prof.push([1.2, lip], [8, 0])
+  // dye lines run along the profile on both side walls, as park crews spray them
   const dye: Part[] = []
   for (let i = 0; i < prof.length - 1; i++) {
     const [z0, y0] = prof[i], [z1, y1] = prof[i + 1]
     const L = Math.hypot(z1 - z0, y1 - y0), pitch = Math.atan2(y1 - y0, z1 - z0)
-    const col = z0 >= -3 && z0 < 1.2 ? C.orange : C.blue
+    const col = z0 >= K.lipZ && z0 < K.tableEnd ? C.orange : C.blue
     for (const s of [-1, 1]) dye.push(box([0.04, 0.16, L + 0.04], col, [s * (w / 2 + 0.01), (y0 + y1) / 2 - 0.1, (z0 + z1) / 2], [-pitch, 0, 0]))
   }
   return buildProp([
     { geo: geoGroup(g, 0), color: '#a9bcd9' },
     { geo: geoGroup(g, 1), color: '#e3ebf8' },
     ...dye,
-    box([w + 0.04, 0.06, 0.14], C.blue, [0, lip + 0.02, -3.0]),
-    box([w + 0.04, 0.06, 0.14], C.orange, [0, lip + 0.02, 1.2]),
-    ...both((s) => [cyl(0.03, 1.4, C.white, [s * (w / 2 + 0.3), 0.7 + lip * 0.5, -3.0], [0, 0, 0], 4), box([0.02, 0.35, 0.5], C.orange, [s * (w / 2 + 0.3), 1.3 + lip * 0.5, -2.75])]),
+    // the lip's and the table end's painted lines, and flags at the lip
+    box([w + 0.04, 0.06, 0.14], C.blue, [0, lip + 0.02, K.lipZ]),
+    box([w + 0.04, 0.06, 0.14], C.orange, [0, lip + 0.02, K.tableEnd]),
+    ...both((s) => [cyl(0.03, 1.4, C.white, [s * (w / 2 + 0.3), 0.7 + lip * 0.5, K.lipZ], [0, 0, 0], 4), box([0.02, 0.35, 0.5], C.orange, [s * (w / 2 + 0.3), 1.3 + lip * 0.5, K.lipZ + 0.25])]),
   ])
 })
 
