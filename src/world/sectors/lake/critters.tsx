@@ -13,7 +13,7 @@ import { lakeById, lakePoint } from '../biomes/lake'
 import { groundHeight } from '../../shape'
 import { buildProp, type Part, propMaterialBare } from '../scatter'
 import { at, box, cone, sph, smokeMaterial, stick, type V3 } from './kit'
-import { FISH_WINDOW, iceY, lakeUV, OPEN_WATER } from './ice'
+import { FISH_WINDOW, iceUnder, iceY, lakeUV, OPEN_WATER } from './ice'
 import { FOX_TRAILS, OTTER_LANES } from './layout'
 import { LINE_CLEAR, pointClear } from './corridor'
 
@@ -173,7 +173,9 @@ export function Critters({ smoke }: { smoke: V3[] }) {
         while (out > -2 && !pointClear(px, pz, FOX_CLEAR)) [px, pz] = lakePoint(L, th, (out -= 0.1))
         x[i] = px
         z[i] = pz
-        y[i] = Math.max(groundHeight(px, pz), iceY(L))
+        // on the snow, or on whichever sheet reaches here: twinB's own ice by the railway, twinA's where twinB's trail
+        // crosses it (20 cm lower); off the ice, the ground (the pool's bank dips under its ice level in places)
+        y[i] = Math.max(groundHeight(px, pz), iceUnder(px, pz))
         s[i] = i ? s[i - 1] + Math.hypot(px - x[i - 1], pz - z[i - 1]) : 0
       }
       return { x, y, z, s, len: s[N], speed: t.speed, s0: k * 37 }

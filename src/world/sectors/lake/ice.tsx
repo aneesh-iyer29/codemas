@@ -12,10 +12,10 @@ import { noise, smoothstep } from '../biomes/util'
 import { groundHeight, rng } from '../../shape'
 import { decalMaterial, sheetMaterial } from './kit'
 import { pointClear } from './corridor'
-import { ICE_LIFT, iceY, lakeUV, lakeYaw } from './coords'
+import { ICE_LIFT, iceUnder, iceY, lakeUV, lakeYaw, SHEET_EXT } from './coords'
 
 // the lakes' coordinates and ice height live in coords.ts (light, for code outside the sector) and are re-exported here
-export { ICE_LIFT, iceY, lakeUV, lakeYaw }
+export { ICE_LIFT, iceUnder, iceY, lakeUV, lakeYaw, SHEET_EXT }
 
 const _c = new THREE.Color()
 const ICE_CLEAR = new THREE.Color(0.36, 0.7, 0.84)
@@ -27,7 +27,7 @@ function sheet(L: Lake) {
   const size = Math.max(L.a, L.b)
   const K = Math.max(4, Math.ceil(size / 4))
   const N = Math.max(36, Math.min(80, Math.round(size * 1.6)))
-  const ext = 3.2
+  const ext = SHEET_EXT
   const y = iceY(L)
   const pos: number[] = [], col: number[] = []
   const ring: [number, number][][] = []
