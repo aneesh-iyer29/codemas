@@ -94,6 +94,9 @@ export function Holes() {
     let revHole = -1
     let revT0 = 0
     let revCode = 0
+    // when a boot or a fish falls back into each hole (the frame clock, s; -1 none): its splash ring runs 0.6 s from
+    // then, on its own clock, since the reveal itself ends 0.2 s after the fall
+    const splashAt = new Float64Array(n).fill(-1)
     const geos = new Map<string, THREE.BufferGeometry>([[String(REVEAL_CODE.BOOT), catches.geometry]])
     const geoFor = (code: number, coat: string) => {
       const key = code >= REVEAL_CODE.BOOT ? String(code) : `${code}:${coat}`
@@ -158,6 +161,7 @@ export function Holes() {
             if (prev < 0 || (code < REVEAL_CODE.BOOT) !== (prev < REVEAL_CODE.BOOT)) {
               revHole = i
               revT0 = t
+              splashAt[i] = code < REVEAL_CODE.BOOT ? -1 : t + FLIP_T
             }
             if (revHole === i) {
               revCode = code
@@ -170,8 +174,9 @@ export function Holes() {
         // a slow ripple, quicker when someone's fishing; a splash where a boot or a fish fell back in
         const period = other || mine ? 2.2 : 3.6
         let u = calm ? 0.6 : ((t + i * 1.3) % period) / period
-        const splash = revHole === i && revCode >= REVEAL_CODE.BOOT && !calm ? (t - revT0 - FLIP_T) / 0.6 : -1
+        const splash = splashAt[i] >= 0 && !calm ? (t - splashAt[i]) / 0.6 : -1
         if (splash > 0 && splash < 1) u = splash
+        else if (splash >= 1) splashAt[i] = -1
         const rr = 0.06 + u * 0.38
         ripples.setMatrixAt(i, m.compose(a.set(h.x, water + 0.004, h.z), q.identity(), s.set(rr, 1, rr)))
         if (mine) {

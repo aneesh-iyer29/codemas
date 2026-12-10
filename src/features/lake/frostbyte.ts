@@ -3,10 +3,13 @@
  * remote in frostbyte's blue coat, drawn by the same presence view and hole dressing as any other fisher. It loops
  * drop, wait, bite and reel, and brings up boots and fish; when a fake gift from long-2 lands under the tree, it plays
  * that gift's reveal (the fake arrivals at long-2 are frostbyte's, lakePile.ts `fakeGift`). Local demo only
- * (`kernel.mode === 'local'` and `kernel.demo`: dev builds, `?demo=1`); `?bots=0` turns it off, and injectRemote refuses
- * it outside demo players too. Bots never count toward who's online. Dev: `__codemas.frostbyte.reveal(code)`.
+ * (`kernel.mode === 'local'` and `kernel.demo`), and only where injectRemote takes demo players (other players on, and
+ * `demoPlayers()`: wherever the demo is on, the public demo build included, unless `?bots=0`), so it never fishes
+ * unseen. Bots never count toward who's online. Dev: `__codemas.frostbyte.reveal(code)`.
  */
 import { injectRemote, kernel, removeRemote, worldNow } from '../../activity'
+import { demoPlayers } from '../../activity/presence'
+import { SHOW_OTHER_PLAYERS } from '../../lib/config'
 import { DEFAULT_AVATAR, type PlayerState } from '../../lib/types'
 import { fishingHoles } from './holes'
 import { BOT_HOLE, FAKE_FISHERS, REVEAL_CODE } from './lakePile'
@@ -26,8 +29,7 @@ const SEND_HZ = 8
 
 /** Starts the bot when the demo allows it; returns the stop (idempotent). */
 export function startFrostbyte(): () => void {
-  if (kernel.mode !== 'local' || !kernel.demo) return () => {}
-  if (typeof location === 'undefined' || new URLSearchParams(location.search).get('bots') === '0') return () => {}
+  if (kernel.mode !== 'local' || !kernel.demo || !SHOW_OTHER_PLAYERS || !demoPlayers()) return () => {}
   const holes = fishingHoles()
   const i = holes.findIndex((h) => h.id === FROSTBYTE.hole)
   const h = holes[i]
