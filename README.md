@@ -36,8 +36,9 @@ The map is a clock face seen from above, with 12 o'clock to the north (-Z).
 
 - Before Day 1 the real site keeps everyone in the spawn plaza: the fence is a 5 m wall, the gate is shut, and it
   opens by itself at noon ET on Dec 14 by the server's clock (`src/lib/spawnLock.ts`). It's on by default in a
-  production build that isn't the demo. `VITE_LOCK_SPAWN=0` turns it off for a test build, and `?lock` previews it
-  anywhere (with `?asof=` in dev to pick the moment).
+  production build that isn't the demo. `VITE_LOCK_SPAWN=0` turns it off for a test build. On a dev server,
+  `?lock&demo=0` previews it, and `?lock&asof=2026-12-14T16:58:00Z` shows the gate opening (the dev demo's clock is
+  pinned past launch, so `?lock` alone shows it open).
 
 Layout constants live in `src/lib/config.ts` (POI names and ids, release times) and `src/world/shape.ts`
 (terrain, tree profile, branch spiral).
