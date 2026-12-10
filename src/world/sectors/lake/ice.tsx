@@ -11,17 +11,11 @@ import { CREEK, LAKES, type Lake, lakeById, lakeEdge, lakePoint } from '../biome
 import { noise, smoothstep } from '../biomes/util'
 import { groundHeight, rng } from '../../shape'
 import { decalMaterial, sheetMaterial } from './kit'
+import { pointClear } from './corridor'
+import { ICE_LIFT, iceY, lakeUV, lakeYaw } from './coords'
 
-/** How far the ice surface sits above a lake's floor. */
-export const ICE_LIFT = 0.08
-export const iceY = (L: Lake) => L.level + ICE_LIFT
-
-/** World x, z at metres (u along the lake's long axis, v across it, + toward positive off). */
-export function lakeUV(L: Lake, u: number, v: number): [number, number] {
-  return [L.cx + u * L.ax - v * L.az, L.cz + u * L.az + v * L.ax]
-}
-/** Yaw that turns a prop's +Z to point along the lake's +u axis. */
-export const lakeYaw = (L: Lake) => Math.atan2(L.ax, L.az)
+// the lakes' coordinates and ice height live in coords.ts (light, for code outside the sector) and are re-exported here
+export { ICE_LIFT, iceY, lakeUV, lakeYaw }
 
 const _c = new THREE.Color()
 const ICE_CLEAR = new THREE.Color(0.36, 0.7, 0.84)
@@ -39,7 +33,12 @@ function sheet(L: Lake) {
   const ring: [number, number][][] = []
   for (let j = 0; j < N; j++) {
     const th = (j / N) * Math.PI * 2
-    ring.push([lakePoint(L, th, ext) as [number, number]])
+    // the margin that runs on under the bank stops short of the rail corridor (twinB's track side, train.md §4.8);
+    // the ice you can see ends at the bank, before it
+    let e = ext
+    let p = lakePoint(L, th, e)
+    while (e > 0 && !pointClear(p[0], p[1])) p = lakePoint(L, th, (e -= 0.05))
+    ring.push([p as [number, number]])
   }
   const P = (k: number, j: number): [number, number] => {
     const [ex, ez] = ring[j % N][0]

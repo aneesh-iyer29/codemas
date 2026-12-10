@@ -19,6 +19,19 @@ import { box, cone, cyl, decalMaterial, disc, dome, iceMaterial, ico, Props, ran
 import { Marks, type Col } from '../sectors/lake/ice'
 import { C, makeBirch, makeBirchClump, makeCattails, makeReeds, makeWillow, prism } from '../sectors/lake/props'
 import { rng } from '../shape'
+import { featureOn } from '../../features/flags'
+import { CHALK, POI_STATIONS } from '../../features/lake/holes'
+import { keepClearItems } from '../sectors/lake/corridor'
+import { clockPos, faceTreeYaw } from '../../lib/config'
+
+/**
+ * The lake feature's ice fishing (build-lake.md): with it on, the corner's three holes are open stations (lanterns,
+ * buckets, rests) and the rods are the feature's own; with it off, the corner is exactly as it was.
+ */
+const LAKE_FISHING = featureOn('lake')
+/** poi-2's and poi-3's holes (FISH + these): old tip-up holes, open while the lake feature is on. */
+const OPENED: [number, number][] = [[3.2, 1.6], [-2.4, -2.8]]
+const opened = (dx: number, dz: number) => LAKE_FISHING && OPENED.some(([x, z]) => x === dx && z === dz)
 
 const P = Math.PI
 const B = (w: number, h: number, d: number, color: string, pos: V3, rot?: V3): Part => ({ geo: box(w, h, d), color, pos, rot })
@@ -183,6 +196,10 @@ function iceMarks() {
   {
     m.poly(Array.from({ length: 16 }, (_, i): [number, number] => [FISH.x + Math.cos((i / 16) * P * 2) * 0.5, FISH.z + Math.sin((i / 16) * P * 2) * 0.5]), y + 0.004, [0.05, 0.18, 0.24], [0.02, 0.1, 0.14])
     for (const [dx, dz] of [[3.2, 1.6], [-2.4, -2.8], [5.6, -2.2], [1.2, 4.4]]) {
+      if (opened(dx, dz)) {
+        m.poly(Array.from({ length: 16 }, (_, i): [number, number] => [FISH.x + dx + Math.cos((i / 16) * P * 2) * 0.5, FISH.z + dz + Math.sin((i / 16) * P * 2) * 0.5]), y + 0.004, [0.05, 0.18, 0.24], [0.02, 0.1, 0.14])
+        continue
+      }
       m.poly(Array.from({ length: 12 }, (_, i): [number, number] => [FISH.x + dx + Math.cos((i / 12) * P * 2) * 0.42, FISH.z + dz + Math.sin((i / 12) * P * 2) * 0.42]), y + 0.003, [0.36, 0.6, 0.72])
       m.ring(FISH.x + dx, FISH.z + dz, 0.42, 0.47, y + 0.004, [0.62, 0.8, 0.9], 12)
     }
@@ -725,6 +742,15 @@ function makeLights() {
       prev = p
     }
   }
+  // the fishing lanterns' glowing cores (lake feature)
+  if (LAKE_FISHING)
+    for (const st of POI_STATIONS) {
+      const [lx, lz] = st.lantern
+      const dx = st.hole[0] - lx
+      const dz = st.hole[1] - lz
+      const dl = Math.hypot(dx, dz) || 1
+      parts.push({ geo: ico(0.055, 0), color: '#ffc76a', glow: true, intensity: 2.6, pos: [lx + (dx / dl) * 0.32, ICE.y + 1.6, lz + (dz / dl) * 0.32] })
+    }
   return buildProp(parts)
 }
 
@@ -811,8 +837,11 @@ function makeFishing() {
     parts.push({ geo: cone(0.07, 0.14, 3), color: '#9aa6b2', pos: [bx + 0.05, y + 0.44, bz], scale: [1, 1, 0.3], rot: [0, 0, 0.4] })
     const [rx, rz] = F(0.75, -0.4)
     parts.push(stick([rx, y, rz], [rx, y + 0.6, rz], 0.03, 0.025, '#7a5236', 4))
-    parts.push(stick([rx + 0.6, y + 0.12, rz - 0.15], [FISH.x - 0.1, y + 1.05, FISH.z + 0.05], 0.03, 0.012, '#2b2b30', 4))
-    parts.push(stick([FISH.x - 0.1, y + 1.05, FISH.z + 0.05], [FISH.x - 0.08, y - 0.2, FISH.z + 0.03], 0.004, 0.004, '#e8e8e8', 3))
+    // with the lake feature on, the rods are its own (resting here, or in a fisher's hands)
+    if (!LAKE_FISHING) {
+      parts.push(stick([rx + 0.6, y + 0.12, rz - 0.15], [FISH.x - 0.1, y + 1.05, FISH.z + 0.05], 0.03, 0.012, '#2b2b30', 4))
+      parts.push(stick([FISH.x - 0.1, y + 1.05, FISH.z + 0.05], [FISH.x - 0.08, y - 0.2, FISH.z + 0.03], 0.004, 0.004, '#e8e8e8', 3))
+    }
     const [tx, tz] = F(1.25, -0.6)
     parts.push({ geo: box(0.36, 0.17, 0.22), color: '#2f5a3a', pos: [tx, y + 0.085, tz], rot: [0, 0.4, 0] })
     parts.push({ geo: box(0.38, 0.04, 0.24), color: '#2f5a3a', pos: [tx, y + 0.18, tz], rot: [0, 0.4, 0] })
@@ -826,6 +855,7 @@ function makeFishing() {
   }
   // tip-ups over other holes, with their orange flags
   for (const [dx, dz, up] of [[3.2, 1.6, 1], [-2.4, -2.8, 0], [5.6, -2.2, 1]] as const) {
+    if (opened(dx, dz)) continue
     const [x, z] = F(dx, dz)
     parts.push(B(0.7, 0.04, 0.05, '#5a4030', [x, y + 0.03, z]))
     parts.push(B(0.05, 0.04, 0.7, '#5a4030', [x, y + 0.07, z]))
@@ -833,6 +863,7 @@ function makeFishing() {
     if (up) parts.push(B(0.2, 0.15, 0.012, '#ff6a1a', [x + 0.14, y + 0.6, z + 0.06]))
     else parts.push(B(0.2, 0.012, 0.15, '#ff6a1a', [x + 0.12, y + 0.1, z + 0.12]))
   }
+  if (LAKE_FISHING) parts.push(...fishingStations(y))
   // a rope fence of marker poles between the skating and the fishing
   const poles: [number, number][] = [[3.5, -24.5], [4.4, -21], [5.6, -17.5], [7.4, -14.4], [10, -12], [13.2, -10.4], [16.8, -9.6]]
   poles.forEach(([x, z], i) => {
@@ -840,6 +871,67 @@ function makeFishing() {
     if (i) parts.push(stick([poles[i - 1][0], y + 1.0, poles[i - 1][1]], [x, y + 1.0, z], 0.012, 0.012, '#d9a520', 3))
   })
   return buildProp(parts)
+}
+
+/**
+ * The lake feature's stations (fishing.md §4–5): slush, a bucket seat and a forked rest at the two opened holes, a
+ * lantern pole with a pennant at all three, and the chalkboard by the rope fence. The lanterns' glowing cores are in
+ * makeLights' glow mesh; the rods and the water are the feature's.
+ */
+function fishingStations(y: number): Part[] {
+  const parts: Part[] = []
+  for (const st of POI_STATIONS) {
+    const [hx, hz] = st.hole
+    if (st.bucket) {
+      parts.push({ geo: torus(0.6, 0.1, 4, 16).rotateX(P / 2), color: '#eef6fa', pos: [hx, y + 0.02, hz], scale: [1, 0.45, 1] })
+      ;[0.6, 1.9, 3.1, 4.4].forEach((a, i) => {
+        parts.push({ geo: box(0.2, 0.12, 0.16), color: '#d6f0f8', pos: [hx + Math.cos(a) * 0.95, y + 0.06, hz + Math.sin(a) * 0.95], rot: [0, a, 0.2 * (i % 2)] })
+      })
+      // an upturned bucket to sit on
+      const [sx, sz] = st.seat
+      parts.push({ geo: cyl(0.16, 0.2, 0.38, 12), color: '#7d8a97', pos: [sx, y + 0.19, sz] })
+      parts.push({ geo: torus(0.2, 0.012, 3, 12).rotateX(P / 2), color: '#5f6b77', pos: [sx, y + 0.02, sz] })
+      parts.push({ geo: disc(0.16, 12), color: '#8e9aa6', pos: [sx, y + 0.381, sz] })
+      // the forked rest
+      const [rx, rz] = st.rest
+      parts.push(stick([rx, y, rz], [rx, y + 0.5, rz], 0.03, 0.025, '#7a5236', 4))
+      parts.push(stick([rx, y + 0.48, rz], [rx + 0.06, y + 0.62, rz + 0.03], 0.018, 0.014, '#7a5236', 3))
+      parts.push(stick([rx, y + 0.48, rz], [rx - 0.05, y + 0.62, rz - 0.04], 0.018, 0.014, '#7a5236', 3))
+    }
+    // the lantern pole: birch, an iron arm over toward the hole, the lantern hanging from it, a pennant on top
+    const [lx, lz] = st.lantern
+    const dx = hx - lx
+    const dz = hz - lz
+    const dl = Math.hypot(dx, dz) || 1
+    const ax = lx + (dx / dl) * 0.32
+    const az = lz + (dz / dl) * 0.32
+    parts.push(stick([lx, y, lz], [lx, y + 1.9, lz], 0.045, 0.035, '#e8e2d4', 5))
+    parts.push(stick([lx, y + 1.82, lz], [ax, y + 1.82, az], 0.014, 0.012, '#3a3d46', 3))
+    parts.push(stick([ax, y + 1.82, az], [ax, y + 1.72, az], 0.006, 0.006, '#3a3d46', 3))
+    parts.push(B(0.15, 0.02, 0.15, '#2b2b30', [ax, y + 1.71, az]))
+    parts.push(B(0.15, 0.02, 0.15, '#2b2b30', [ax, y + 1.5, az]))
+    for (const [ox, oz] of [[0.07, 0.07], [-0.07, 0.07], [0.07, -0.07], [-0.07, -0.07]]) parts.push(B(0.012, 0.21, 0.012, '#2b2b30', [ax + ox, y + 1.605, az + oz]))
+    // the pennant streams away from the hole: blue, with a cream band
+    const fx = -dx / dl
+    const fz = -dz / dl
+    const fyaw = Math.atan2(-fz, fx)
+    parts.push(B(0.3, 0.17, 0.012, '#2b4f9e', [lx + fx * 0.18, y + 1.8, lz + fz * 0.18], [0, fyaw, 0]))
+    parts.push(B(0.3, 0.045, 0.016, '#f4e9d0', [lx + fx * 0.18, y + 1.8, lz + fz * 0.18], [0, fyaw, 0]))
+  }
+  // the chalkboard (fishing.md §5): a slate in a birch frame on two legs, facing the rink; the feature writes on it
+  {
+    const yaw = CHALK.yaw
+    const at = (lx: number, ly: number, lz: number): V3 => {
+      const [x, z] = rot(CHALK.x, CHALK.z, lx, lz, yaw)
+      return [x, y + ly, z]
+    }
+    parts.push(B(1.2, 0.9, 0.05, '#e8e2d4', at(0, CHALK.textY, -0.01), [0, yaw, 0]))
+    parts.push(B(1.1, 0.8, 0.062, '#26343a', at(0, CHALK.textY, 0), [0, yaw, 0]))
+    parts.push(stick(at(-0.56, 0, 0.04), at(-0.56, CHALK.textY + 0.46, -0.01), 0.032, 0.026, '#e8e2d4', 5))
+    parts.push(stick(at(0.56, 0, 0.04), at(0.56, CHALK.textY + 0.46, -0.01), 0.032, 0.026, '#e8e2d4', 5))
+    parts.push(B(0.7, 0.025, 0.05, '#e8e2d4', at(0, CHALK.textY - 0.43, 0.05), [0, yaw, 0]))
+  }
+  return parts
 }
 
 /** A little painted shanty in the fishing corner (door +Z) with a chimney. */
@@ -970,6 +1062,11 @@ function colliders(): Shape[] {
   boxAt(RACK, 0, 0, 1.05, 0.72, 0.15, 0.72)
   boxAt(RESURFACER, 0, -0.1, 0.88, 1.15, 1.75, 1.15)
   boxAt(SHANTY, 0, 0, 1.08, 1.4, 1.45, ICE.y + 1.4)
+  // the lake feature's bucket seats and chalkboard
+  if (LAKE_FISHING) {
+    for (const st of POI_STATIONS) if (st.bucket) out.push({ kind: 'cyl', x: st.seat[0], y: ICE.y + 0.2, z: st.seat[1], r: 0.22, hh: 0.2 })
+    out.push({ kind: 'box', x: CHALK.x, y: ICE.y + 0.72, z: CHALK.z, hx: 0.62, hy: 0.72, hz: 0.1, ry: CHALK.yaw })
+  }
   boxAt(COCOA, 0, 0, 1.15, 0.72, 0.6, 0.72)
   // the gazebo: deck, posts, rails, step
   cylAt(GAZEBO, 0, 0, 3.35, 0.2)
@@ -1120,6 +1217,13 @@ export function Lake() {
       puffGeo: new THREE.IcosahedronGeometry(1, 2),
     }
   }, [])
+  // the rail corridor (build-lake change 11): the trees of the outer ring that reach within 6 m of the line go
+  const green = useMemo(() => {
+    const [cx, cz] = clockPos(1)
+    const M = new THREE.Matrix4().makeRotationY(faceTreeYaw(1)).setPosition(cx, 0, cz)
+    const g = built.green
+    return { ...g, birch: keepClearItems(g.birch, built.birchProp, M), clump: keepClearItems(g.clump, built.clumpProp, M), willow: keepClearItems(g.willow, built.willowProp, M) }
+  }, [built])
   const light = useRef<THREE.PointLight>(null)
   const puffs = useRef<THREE.InstancedMesh>(null)
   const flame = useRef<THREE.Mesh>(null)
@@ -1175,8 +1279,8 @@ export function Lake() {
       <PropMesh name="snow-fort" prop={built.fort} position={[FORT.x, 0, FORT.z]} rotation={[0, FORT.yaw, 0]} />
       <PropMesh name="snowbanks" prop={built.banks} />
       <PropMesh name="pier" prop={built.pier} />
-      <Props name="poi-birches" prop={built.birchProp} items={built.green.birch} castShadow />
-      <Props name="poi-birch-clumps" prop={built.clumpProp} items={built.green.clump} castShadow />
+      <Props name="poi-birches" prop={built.birchProp} items={green.birch} castShadow />
+      <Props name="poi-birch-clumps" prop={built.clumpProp} items={green.clump} castShadow />
       <pointLight ref={light} position={lamp} color="#ffb870" intensity={16} distance={12} decay={2} />
       {/* everything small, and the interiors, only within 110 m */}
       <Detail>
@@ -1198,7 +1302,7 @@ export function Lake() {
         <PropMesh name="decor" prop={built.decor} />
         <Props name="poi-reeds" prop={built.reedProp} items={built.green.reeds} />
         <Props name="poi-cattails" prop={built.cattailProp} items={built.green.cattails} />
-        <Props name="poi-willows" prop={built.willowProp} items={built.green.willow} />
+        <Props name="poi-willows" prop={built.willowProp} items={green.willow} />
         <instancedMesh name="air-poi-smoke" ref={puffs} args={[built.puffGeo, smokeMaterial(), SMOKE.length * PUFFS]} frustumCulled={false} />
         <Text font={FONT_BODY} fontSize={0.22} color="#3a2414" position={hutBoard} rotation={[0, HUT.yaw, 0]} anchorY="middle">
           WARMING HUT

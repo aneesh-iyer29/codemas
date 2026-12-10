@@ -15,6 +15,7 @@ import { buildProp, type Part, propMaterialBare } from '../scatter'
 import { at, box, cone, sph, smokeMaterial, stick, type V3 } from './kit'
 import { FISH_WINDOW, iceY, lakeUV, OPEN_WATER } from './ice'
 import { FOX_TRAILS, OTTER_LANES } from './layout'
+import { LINE_CLEAR, pointClear } from './corridor'
 
 const P = Math.PI
 
@@ -147,6 +148,8 @@ const NEAR = 260 * 260
 const SMOKE_NEAR = 340 * 340
 /** puffs per chimney */
 const PUFFS = 2
+/** A fox's reach from its origin (nose to tail tip, 0.95 m), added to the corridor's width for its trail. */
+const FOX_CLEAR = LINE_CLEAR + 1.0
 /** the geese's loop: an ellipse over the sector's centre line, long along it and narrow across it */
 const GEESE = { r: 330, radial: 170, lateral: 55, y: 47 }
 
@@ -162,10 +165,15 @@ export function Critters({ smoke }: { smoke: V3[] }) {
       const N = 140
       const x = new Float32Array(N + 1), y = new Float32Array(N + 1), z = new Float32Array(N + 1), s = new Float32Array(N + 1)
       for (let i = 0; i <= N; i++) {
-        const [px, pz] = lakePoint(L, (i / N) * P * 2, t.out)
+        const th = (i / N) * P * 2
+        let out = t.out
+        let [px, pz] = lakePoint(L, th, out)
+        // twinB's trail runs along the railway: on that side the fox keeps to the edge of the ice, clear of the
+        // corridor by its own length (lake/corridor.ts)
+        while (out > -2 && !pointClear(px, pz, FOX_CLEAR)) [px, pz] = lakePoint(L, th, (out -= 0.1))
         x[i] = px
         z[i] = pz
-        y[i] = groundHeight(px, pz)
+        y[i] = Math.max(groundHeight(px, pz), iceY(L))
         s[i] = i ? s[i - 1] + Math.hypot(px - x[i - 1], pz - z[i - 1]) : 0
       }
       return { x, y, z, s, len: s[N], speed: t.speed, s0: k * 37 }
@@ -190,6 +198,8 @@ export function Critters({ smoke }: { smoke: V3[] }) {
       puffs: mesh('air-smoke', new THREE.IcosahedronGeometry(1, 2), smokeMaterial(), Math.min(24, smoke.length * PUFFS)),
     }
     M.puffs.renderOrder = 3
+    // the geese cross the railway 47 m up, in flight: nothing the corridor survey should count (rail/conflicts.ts)
+    M.geese.userData.surveySkip = M.wings.userData.surveySkip = true
     const c = new THREE.Color()
     for (let i = 0; i < trails.length; i++) M.foxes.setColorAt(i, c.set(i === 1 ? '#8a8078' : '#ffffff'))
     for (let i = 0; i < 6; i++) M.ducks.setColorAt(i, c.set(i % 3 === 2 ? '#c9a27e' : '#ffffff'))

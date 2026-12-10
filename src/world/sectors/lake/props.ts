@@ -286,7 +286,8 @@ export function makeIceBlocks(seed: number) {
 export function makeHole() {
   const parts: Part[] = [
     { geo: disc(0.48, 12), color: '#0c2f3c', pos: [0, 0.012, 0] },
-    { geo: torus(0.58, 0.1, 3, 12).rotateX(P / 2), color: '#eef6fa', pos: [0, 0.02, 0], scale: [1, 1, 0.45] },
+    // the slush ring lies flat and round round the hole (squashed in height, as the POI corner's is)
+    { geo: torus(0.58, 0.1, 3, 12).rotateX(P / 2), color: '#eef6fa', pos: [0, 0.02, 0], scale: [1, 0.45, 1] },
   ]
   ;[0.5, 2.3, 4.1].forEach((a, i) => parts.push({ geo: box(0.2, 0.1, 0.15), color: '#d6f0f8', pos: [Math.cos(a) * 0.95, 0.05, Math.sin(a) * 0.95], rot: [0, a, 0.2 * i] }))
   return buildProp(parts)
@@ -379,6 +380,40 @@ export function makeLantern() {
     { geo: box(0.24, 0.04, 0.24), color: '#2b2b30', pos: [0.46, 2.55, 0] },
     { geo: box(0.19, 0.3, 0.19), color: C.glow, glow: true, intensity: 2.7, pos: [0.46, 2.71, 0] },
   ])
+}
+
+/**
+ * A camp hole's fishing station (fishing.md §4, the same pieces as the POI corner's): origin at the hole's centre on
+ * the ice, +Z from the hole to the seat (u), and w (u turned a quarter left) along −X. An upturned bucket to sit on at
+ * 1.25u, the forked rod rest at 0.75u − 0.4w, and the lantern pole at −0.9u + 0.9w: birch, an iron arm over toward
+ * the hole, the lantern hanging from it with its warm core, and the blue and cream pennant streaming away from the
+ * hole. The hole is the camp's own (the `holes` decal); the resting rod is drawn by the fishing feature.
+ */
+export function makeFishStation() {
+  const parts: Part[] = [
+    { geo: cyl(0.16, 0.2, 0.38, 12), color: '#7d8a97', pos: [0, 0.19, 1.25] },
+    { geo: torus(0.2, 0.012, 3, 12).rotateX(P / 2), color: '#5f6b77', pos: [0, 0.02, 1.25] },
+    { geo: disc(0.16, 12), color: '#8e9aa6', pos: [0, 0.381, 1.25] },
+  ]
+  const [rx, rz] = [0.4, 0.75]
+  parts.push(stick([rx, 0, rz], [rx, 0.5, rz], 0.03, 0.025, '#7a5236', 4))
+  parts.push(stick([rx, 0.48, rz], [rx + 0.06, 0.62, rz + 0.03], 0.018, 0.014, '#7a5236', 3))
+  parts.push(stick([rx, 0.48, rz], [rx - 0.05, 0.62, rz - 0.04], 0.018, 0.014, '#7a5236', 3))
+  const [lx, lz] = [-0.9, -0.9]
+  const dl = Math.hypot(lx, lz)
+  const [ax, az] = [lx - (lx / dl) * 0.32, lz - (lz / dl) * 0.32]
+  parts.push(stick([lx, 0, lz], [lx, 1.9, lz], 0.045, 0.035, '#e8e2d4', 5))
+  parts.push(stick([lx, 1.82, lz], [ax, 1.82, az], 0.014, 0.012, '#3a3d46', 3))
+  parts.push(stick([ax, 1.82, az], [ax, 1.72, az], 0.006, 0.006, '#3a3d46', 3))
+  parts.push({ geo: box(0.15, 0.02, 0.15), color: '#2b2b30', pos: [ax, 1.71, az] })
+  parts.push({ geo: box(0.15, 0.02, 0.15), color: '#2b2b30', pos: [ax, 1.5, az] })
+  for (const [ox, oz] of [[0.07, 0.07], [-0.07, 0.07], [0.07, -0.07], [-0.07, -0.07]]) parts.push({ geo: box(0.012, 0.21, 0.012), color: '#2b2b30', pos: [ax + ox, 1.605, az + oz] })
+  parts.push({ geo: ico(0.055, 0), color: '#ffc76a', glow: true, intensity: 2.6, pos: [ax, 1.6, az] })
+  const [fx, fz] = [lx / dl, lz / dl]
+  const fyaw = Math.atan2(-fz, fx)
+  parts.push({ geo: box(0.3, 0.17, 0.012), color: '#2b4f9e', pos: [lx + fx * 0.18, 1.8, lz + fz * 0.18], rot: [0, fyaw, 0] })
+  parts.push({ geo: box(0.3, 0.045, 0.016), color: '#f4e9d0', pos: [lx + fx * 0.18, 1.8, lz + fz * 0.18], rot: [0, fyaw, 0] })
+  return buildProp(parts)
 }
 
 /** A fish-drying rack: two A-frames, a pole and a row of fish. */

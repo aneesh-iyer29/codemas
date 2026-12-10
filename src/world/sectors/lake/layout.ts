@@ -3,7 +3,7 @@
  * placed by hand first and leave keep-out circles; then the scattered families (birch groves, willows, reed
  * beds, erratics, drifts, ice marks) fill the open ground around them.
  */
-import { ANCHOR, BIG_ERRATICS, CAMPS, CREEK, creekDist, eskerOff, FAR_ERRATICS, ICEFALL, type Lake, lakeById, lakeDist, lakeNear, lakePoint, lastLake, moraineOff, pineDensity, terminalR } from '../biomes/lake'
+import { ANCHOR, BIG_ERRATICS, CREEK, creekDist, eskerOff, FAR_ERRATICS, ICEFALL, lakeById, lakeDist, lakeNear, lakePoint, lastLake, moraineOff, pineDensity, terminalR } from '../biomes/lake'
 import { fbm, noise, smoothstep } from '../biomes/util'
 import { groundHeight, rng } from '../../shape'
 import { railBlocked } from '../../rail/route'
@@ -12,6 +12,7 @@ import type { Item, Shape } from '../scatter'
 import { along, at, cluster, DEG, groundMin, polarOf, scatter, type Spot, type V3 } from './kit'
 import { FISH_WINDOW, ICE_CUT, iceY, lakeUV, lakeYaw, OPEN_WATER, RINK } from './ice'
 import { C, SHANTY_CHIMNEY } from './props'
+import { BUCKET, camps, campStations, SEAT_KEEP, SHANTY_HALF } from './camps'
 
 export type Mark = { x: number; y: number; z: number; ry: number }
 /** Marks pressed into the snow: a trampled side trail, a cross-country ski track, or a line of fox prints. */
@@ -368,34 +369,35 @@ export function buildLayout(): Layout {
     marks.fishwindow = { x, y: ly, z, ry: 0 }
     keep.push({ x, z, r: FISH_WINDOW.r + 1 })
   }
-  const camp = (L: Lake, cu: number, cv: number, n: number, radius: number, seed: number) => {
-    const [cx, cz] = lakeUV(L, cu, cv)
-    const y = iceY(L)
-    const Rc = rng(seed * 31 + 7)
-    add('fire-camps', { x: cx, y, z: cz, ry: Rc() * 6 })
+  /**
+   * A fishing camp (camps.ts draws where everything stands, in this function's old order): the fire, the shanties
+   * round it, a hole beside each with its fishing station where the tip-up stood (the bucket solid, the seat kept
+   * clear), and the sled.
+   */
+  const camp = (index: number) => {
+    const P = camps()[index]
+    const { y } = P
+    const { x: cx, z: cz } = P.fire
+    add('fire-camps', { x: cx, y, z: cz, ry: P.fire.ry })
     cyl(cx, y, cz, 0.36, 0.5)
-    keep.push({ x: cx, z: cz, r: radius + 3.5 })
-    for (let k = 0; k < n; k++) {
-      const a = (k / n) * Math.PI * 2 + Rc() * 0.35 + seed
-      const x = cx + Math.cos(a) * radius, z = cz + Math.sin(a) * radius
-      const ry = yawTo(x, z, cx, cz) + (Rc() - 0.5) * 0.4
-      add('shanties', { x, y, z, ry, color: C.paints[(k + seed) % 4] })
-      boxC(x, y, z, 1.08, 1.4, 1.42, ry)
-      const [sx, sz] = rot(x, z, SHANTY_CHIMNEY[0], SHANTY_CHIMNEY[2], ry)
+    keep.push({ x: cx, z: cz, r: P.radius + 3.5 })
+    P.shanties.forEach((sh, k) => {
+      add('shanties', { x: sh.x, y, z: sh.z, ry: sh.ry, color: C.paints[(k + P.seed) % 4] })
+      boxC(sh.x, y, sh.z, SHANTY_HALF.x, 1.4, SHANTY_HALF.z, sh.ry)
+      const [sx, sz] = rot(sh.x, sh.z, SHANTY_CHIMNEY[0], SHANTY_CHIMNEY[2], sh.ry)
       smoke.push([sx, y + SHANTY_CHIMNEY[1], sz])
-      // a hole with a tip-up beside each shanty
-      const [hx, hz] = rot(x, z, 1.9 + Rc() * 0.6, 0.8 - Rc() * 1.6, ry)
-      add('holes', { x: hx, y, z: hz, ry: Rc() * 6 })
-      add('tipups', { x: hx + 0.6, y, z: hz + 0.3, ry: Rc() * 6 })
+      const h = P.holes[k]
+      add('holes', { x: h.x, y, z: h.z, ry: h.ry })
+    })
+    for (const st of campStations()) {
+      if (st.camp !== P.id) continue
+      add('fish-stations', { x: st.x, y, z: st.z, ry: st.ry })
+      cyl(st.seat[0], y, st.seat[1], BUCKET.r, BUCKET.hh)
+      keep.push({ x: st.seat[0], z: st.seat[1], r: SEAT_KEEP })
     }
-    for (let k = 0; k < 6; k++) {
-      const [sx, sz] = rot(cx, cz, radius + 2.6, 0, seed + k * 1.05)
-      if (lakeDist(L, sx, sz) > -1.5) continue
-      add('sleds', { x: sx, y, z: sz, ry: Rc() * 6 })
-      break
-    }
+    if (P.sled) add('sleds', { x: P.sled.x, y, z: P.sled.z, ry: P.sled.ry })
   }
-  camp(lakeById(CAMPS[0].lake), CAMPS[0].u, CAMPS[0].v, CAMPS[0].n, CAMPS[0].radius, 1)
+  camp(0)
   {
     const lonely = [[-44, 3], [-12, 8.5], [28, 7], [44, -3.5], [-2, -3]]
     for (const [u, v] of lonely) {
@@ -577,7 +579,7 @@ export function buildLayout(): Layout {
     cyl(px, ty, pz, 0.12, 0.8)
     keep.push({ x: px, z: pz, r: 1.5 })
   }
-  camp(lakeById(CAMPS[1].lake), CAMPS[1].u, CAMPS[1].v, CAMPS[1].n, CAMPS[1].radius, 2)
+  camp(1)
   for (const [fu, fv] of [[-0.6, 0.2], [0.05, -0.62], [-0.15, 0.55], [0.3, 0.7], [-0.75, -0.3]]) {
     const [x, z] = lakeUV(tarn, fu * tarn.a, fv * tarn.b)
     if (kept(x, z, 1)) continue

@@ -14,6 +14,7 @@ import { FONT_BODY, FONT_DISPLAY } from '../places/kit'
 import { Ice } from './lake/ice'
 import { Glacier, icefallColliders } from './lake/glacier'
 import { buildLayout } from './lake/layout'
+import { clearCorridor, clearTracks } from './lake/corridor'
 import { Landmarks } from './lake/landmarks'
 import { Critters } from './lake/critters'
 import { trackGeometry, trackMaterial } from './lake/tracks'
@@ -56,6 +57,8 @@ const FAMILIES: Record<string, Family> = {
   signs: { make: K.makeSign },
   lodges: { make: () => K.makeLodge(37), snow: false },
   docks: { make: K.makeDock, cull: 280 },
+  // the camps' fishing stations: one chunk (no cull), so solid + glow stay 2 draws
+  'fish-stations': { make: K.makeFishStation },
   'pier-posts': { make: K.makePost },
   cracks: { make: () => K.makeCrack(41), cull: 230, mat: decalMaterial },
   bubbles: { make: () => K.makeBubbles(43), cull: 190, mat: decalMaterial },
@@ -70,10 +73,13 @@ const FAMILIES: Record<string, Family> = {
 
 export function LakeSector() {
   const { layout, props, colliders, tracks } = useMemo(() => {
-    const layout = buildLayout()
+    const built = buildLayout()
     const props: Record<string, Prop> = {}
-    for (const name of Object.keys(layout.items)) if (FAMILIES[name]) props[name] = FAMILIES[name].make()
-    return { layout, props, colliders: [...layout.colliders, ...icefallColliders()], tracks: trackGeometry(layout.tracks) }
+    for (const name of Object.keys(built.items)) if (FAMILIES[name]) props[name] = FAMILIES[name].make()
+    // the rail corridor, taken out of the finished layout (lake/corridor.ts)
+    const clear = clearCorridor(built.items, props, [...built.colliders, ...icefallColliders()])
+    const layout = { ...built, items: clear.items }
+    return { layout, props, colliders: clear.colliders, tracks: trackGeometry(clearTracks(built.tracks)) }
   }, [])
   return (
     <group name="lake">
