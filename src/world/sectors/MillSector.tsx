@@ -14,63 +14,14 @@ import { Asm, type Built, type V3 } from './mill/asm'
 import * as P from './mill/props'
 import * as LM from './mill/landmarks'
 import { buildLayout, FAMILIES, type CShape, type Family, type Layout, type Place } from './mill/layout'
+import { BUILD, familyBoxes } from './mill/families'
 import { decalMaterial, furrowMaterial, iceMaterial, puffGeometry, smokeMaterial, updateSmoke } from './mill/mats'
 import { SledCourse } from './mill/course'
 
 export const HOUR = 2
 
 // ---------------------------------------------------------------------------------------------------------
-// Prop families
-
-const BUILD: Record<Family, () => Prop> = {
-  hedge: () => P.hedge(11),
-  hedgeFar: () => P.hedge(12, true),
-  wall: () => P.wall(13),
-  fence: () => P.fence(14),
-  gate: () => P.gate(15),
-  stile: () => P.stile(16),
-  hurdle: () => P.hurdle(17),
-  oakA: () => P.oak(21, false),
-  oakB: () => P.oak(22, true),
-  oakC: () => P.oak(23, false),
-  appleA: () => P.apple(31),
-  appleB: () => P.apple(32),
-  appleC: () => P.apple(33),
-  willowA: () => P.willow(41),
-  willowB: () => P.willow(42),
-  birchA: () => P.birch(51),
-  birchB: () => P.birch(52),
-  holly: () => P.bush(61, true),
-  hazel: () => P.bush(62, false),
-  bale: () => P.bale(71),
-  haystack: () => P.haystack(72),
-  feeder: () => P.feeder(73),
-  cart: () => P.cart(74, false),
-  cartBroken: () => P.cart(75, true),
-  reedsA: () => P.reeds(81),
-  reedsB: () => P.reeds(82),
-  tuft: () => P.tuft(83),
-  stones: () => P.stones(84),
-  stepStone: () => P.steppingStone(85),
-  trough: () => P.trough(91),
-  churns: () => P.churns(92),
-  barrow: () => P.wheelbarrow(93),
-  plough: () => P.plough(94),
-  signpost: () => P.signpost(95),
-  beehive: () => P.beehive(96),
-  pumpkins: () => P.pumpkins(97),
-  woodpile: () => P.woodpile(98),
-  log: () => P.log(99),
-  lamp: () => P.lamp(100),
-  sacks: () => P.sacks(101),
-  drift: () => P.drift(102),
-  furrow: () => ({ solid: null, glow: null }),
-  crowPerched: () => P.crowPerched(103),
-  crowPerchedAir: () => P.crowPerched(104),
-  horse: () => P.horseBody(105),
-  baleStack: () => P.baleStack(106),
-  baleDouble: () => P.baleDouble(107),
-}
+// Prop families (built in ./mill/families.ts)
 
 /** How each family is drawn: shadows only on big silhouettes; only tiny, numerous clutter is culled (in big cells). */
 const OPTS: Partial<Record<Family, { shadow?: boolean; cull?: number; cell?: number; snow?: boolean; name?: string }>> = {
@@ -238,10 +189,11 @@ const _c = new THREE.Color()
 const PUFFS = 7
 
 export function MillSector() {
-  const L = useMemo(buildLayout, [])
   const props = useMemo(() => Object.fromEntries(FAMILIES.map((f) => [f, BUILD[f]()])) as Record<Family, Prop>, [])
-  const marks = useMemo(() => buildMarks(L), [L])
   const strip = useMemo(() => P.ridgeGeometry(), [])
+  // each family's geometry box, for the railway corridor's pass (the furrows are drawn with the ridge strip)
+  const L = useMemo(() => buildLayout(familyBoxes(props, strip)), [props, strip])
+  const marks = useMemo(() => buildMarks(L), [L])
   const critterGeo = useMemo(
     () => ({ sheep: P.sheep(301).solid!, crow: P.crow(302).solid!, duck: P.duck(303).solid!, chicken: P.chicken(304, false).solid!, head: P.horseHead(305).solid!, puff: puffGeometry(marks.smoke.length * PUFFS) }),
     [marks],

@@ -12,6 +12,8 @@ import {
   ORCHARD, PLANK_BRIDGE, POI, POND, pondDist, pondEdge, POOL, RIVER, riverFar, ROWS, rowWob, SCARECROW, STONE_BRIDGE, vnoise, water, WINDMILL, type WPt,
 } from '../biomes/mill'
 import { courseUV, halfWidth, RUN_LEN, SHOULDER } from './run'
+import { corridorGap, cutShapes, instanceClear, instanceXZ, pointsClear } from './corridor'
+import { railClear, shapeClear } from '../../rail/clear'
 
 const { sin, cos, atan2, hypot, sqrt, abs, min, max, floor, PI } = Math
 const SA = sin(PI / 3), CA = cos(PI / 3)
@@ -286,7 +288,11 @@ function basisItem(ax: number, ay: number, az: number, bx: number, by: number, b
 // ---------------------------------------------------------------------------------------------------------
 // The generator
 
-export function buildLayout(): Layout {
+/**
+ * The whole sector's layout. `boxes` (each family's geometry box at scale 1, from the sector's props) turns on the
+ * railway corridor's pass (section 13); a Node check of the layout alone can leave it out.
+ */
+export function buildLayout(boxes?: Partial<Record<Family, THREE.Box3 | null>>): Layout {
   ghCalls = 0
   OCC.clear()
   VH.clear()
@@ -321,6 +327,23 @@ export function buildLayout(): Layout {
     barrow: ['box', 0.45, 0.32, 0.88],
     sacks: [['box', 0.75, 0.48, 0.55, 0, 0.32], ['box', 0.25, 0.35, 1.2, 0.05, 0.2]],
   }
+  /** The colliders PUT_COL gives an item of `fam` standing at (x, g, z), yawed and scaled by k. */
+  const colsFor = (fam: Family, x: number, g: number, z: number, yaw: number, k: number): CShape[] => {
+    const pc = PUT_COL[fam]
+    if (!pc) return []
+    const out: CShape[] = []
+    const c = cos(yaw), s = sin(yaw)
+    for (const p of (typeof pc[0] === 'string' ? [pc] : pc) as readonly PutCol[]) {
+      if (p[0] === 'cyl') {
+        const [, r, h, ox = 0, oz = 0] = p
+        out.push({ kind: 'cyl', x: x + (ox * c + oz * s) * k, y: g + (h * k) / 2, z: z + (oz * c - ox * s) * k, r: r * k, hh: (h * k) / 2 })
+      } else {
+        const [, hx, hz, top, ox = 0, oz = 0, base = 0, dy = 0] = p
+        out.push({ kind: 'box', x: x + (ox * c + oz * s) * k, y: g + ((top + base) / 2) * k, z: z + (oz * c - ox * s) * k, hx: hx * k, hy: ((top - base) / 2) * k, hz: hz * k, ry: yaw + dy })
+      }
+    }
+    return out
+  }
   const put = (fam: Family, u: number, v: number, yaw: number, o: Parameters<typeof item>[3] & { occ?: number } = {}) => {
     const [x, z] = at(u, v)
     // off the sled run (its occupancy still taken, so nothing placed later moves)
@@ -332,20 +355,8 @@ export function buildLayout(): Layout {
     const it = item(x, z, yaw, o)
     items[fam].push(it)
     if (o.occ) occupy(x, z, o.occ)
-    const pc = PUT_COL[fam]
     const first = shapes.length
-    if (pc) {
-      const k = o.s ?? 1, g = it.y ?? gh(x, z), c = cos(yaw), s = sin(yaw)
-      for (const p of (typeof pc[0] === 'string' ? [pc] : pc) as readonly PutCol[]) {
-        if (p[0] === 'cyl') {
-          const [, r, h, ox = 0, oz = 0] = p
-          shapes.push({ kind: 'cyl', x: x + (ox * c + oz * s) * k, y: g + (h * k) / 2, z: z + (oz * c - ox * s) * k, r: r * k, hh: (h * k) / 2 })
-        } else {
-          const [, hx, hz, top, ox = 0, oz = 0, base = 0, dy = 0] = p
-          shapes.push({ kind: 'box', x: x + (ox * c + oz * s) * k, y: g + ((top + base) / 2) * k, z: z + (oz * c - ox * s) * k, hx: hx * k, hy: ((top - base) / 2) * k, hz: hz * k, ry: yaw + dy })
-        }
-      }
-    }
+    shapes.push(...colsFor(fam, x, it.y ?? gh(x, z), z, yaw, o.s ?? 1))
     if (past < RUN_SCATTER) for (let i = first; i < shapes.length; i++) runKept.add(shapes[i])
   }
   const free = (u: number, v: number, r: number) => {
@@ -535,9 +546,10 @@ export function buildLayout(): Layout {
     const [x, z] = at(u, v)
     crit.chickens.push({ x, y: FARM.level - 0.02, z, yaw: i * 2.3, ph: i * 1.3, russet: i % 3 === 0 })
   }
-  // the horse paddock behind the barn
+  // the horse paddock behind the barn (its far side at u 273.5, 6 m and more from the railway it runs along: train.md
+  // §4.8 asks for a gap in it, which would open the horses' paddock onto the track)
   {
-    const u0 = 254, u1 = 277, v0 = -50, v1 = -29.5
+    const u0 = 254, u1 = 273.5, v0 = -50, v1 = -29.5
     const edge: [number, number, number, number, boolean][] = [
       [u0, v0, u0, v1, true], [u0, v1, u1, v1, false], [u1, v1, u1, v0, false], [u1, v0, u0, v0, false],
     ]
@@ -564,7 +576,7 @@ export function buildLayout(): Layout {
       } else boxAlong((ua + ub) / 2, (va + vb) / 2, du, dv, L, 0.3, 1.3)
     }
     put('trough', 258, -46.5, yawX(0, 1), { occ: 1.2, tilt: 0.7 })
-    put('feeder', 272, -34, yawX(1, 0.2), { occ: 1.6, tilt: 0.7 })
+    put('feeder', 270.4, -34, yawX(1, 0.2), { occ: 1.6, tilt: 0.7 })
     for (const [u, v, yaw, ph] of [[262.5, -38.5, yawX(1, -0.4), 0], [269.5, -44, yawX(-0.6, 1), 2.1]]) {
       put('horse', u, v, yaw, { sink: 0.05 })
       const [x, z] = at(u, v)
@@ -1410,6 +1422,179 @@ export function buildLayout(): Layout {
   // (only the sheep graze near it; the sector reads the hens' and horses' lists at [0], so they stay whole)
   crit.sheep = crit.sheep.filter((c) => pastRun(c.x, c.z) >= RUN_SCATTER)
 
+  // =========================================================================================================
+  // 13. The railway's corridor (train.md §4.3 and §4.8, corridor.ts): nothing of the sector's within 6 m of the ring's
+  // centreline or in the Elsewhere halt's reserve, measured as `__codemas.rail.conflicts(6)` measures. Like the run's
+  // pass it comes after every random draw, with the occupancy left taken, so nothing else in the sector moves. The
+  // field oak at θ 47.3 and the orchard's hives move off the line; where it cuts the field boundaries at θ 49–52 each
+  // cut end becomes a field gate; everything else in the corridor goes (the orchard's two outer rows of trees, the
+  // bales, tufts, furrows and reeds, the boundaries' stretches) with the colliders it owns, and the boundaries' boxes
+  // are cut to match. (The ice and the walk's ruts leave the corridor out as they're built.)
+
+  if (boxes) {
+    const thetaOf = (x: number, z: number) => {
+      const a = (atan2(x, -z) * 180) / PI
+      return a < 0 ? a + 360 : a
+    }
+    const uvOf = (x: number, z: number): [number, number] => [x * SA - z * CA, x * CA + z * SA]
+    const clear = (f: Family, it: Item) => instanceClear(it, boxes[f])
+    const long = (sh: CShape) => sh.kind === 'box' && max(sh.hx, sh.hz) > 2.5
+    // the small colliders an item owns: those at its foot (a trunk, a post), or, for the families whose colliders sit
+    // off their origin, any inside its box. Boundaries own their run boxes instead, and ground clutter owns none.
+    const OFFSET = new Set<Family>(['cart', 'cartBroken', 'gate', 'plough', 'pumpkins', 'sacks'])
+    const NONE = new Set<Family>(['hedge', 'hedgeFar', 'wall', 'fence', 'furrow', 'tuft', 'reedsA', 'reedsB', 'stones', 'drift', 'stepStone', 'crowPerched', 'crowPerchedAir'])
+    const ownCols = (f: Family, it: Item): CShape[] => {
+      if (NONE.has(f)) return []
+      const bx = boxes[f]
+      const b = OFFSET.has(f) && bx ? instanceXZ(it, bx) : null
+      return shapes.filter((sh) => !long(sh) && (hypot(sh.x - it.x, sh.z - it.z) < 0.3 || (b !== null && sh.x > b[0] && sh.x < b[2] && sh.z > b[1] && sh.z < b[3])))
+    }
+    const gone = new Set<Item>()
+
+    // the field oak at θ 47.3 (any oak): to the nearest spot clear of the corridor where a great field oak could have
+    // stood (a meadow, pasture or fallow field, off water, paths and the run, 6 m from other trees, 5 m from any
+    // boundary, 3 m from anything with a collider), with its trunk; the ground clutter under its trunk goes
+    const TALL = new Set<Family>(['oakA', 'oakB', 'oakC', 'appleA', 'appleB', 'appleC', 'willowA', 'willowB', 'birchA', 'birchB', 'holly', 'hazel'])
+    const BOUND = new Set<Family>(['hedge', 'hedgeFar', 'wall', 'fence', 'gate', 'stile', 'hurdle'])
+    const crowded = (x: number, z: number, self: Item) => {
+      for (const f of FAMILIES) {
+        const r = TALL.has(f) ? 6 : BOUND.has(f) ? 5 : PUT_COL[f] ? 3 : 0
+        if (r) for (const o of items[f]) if (o !== self && hypot(o.x - x, o.z - z) < r) return true
+      }
+      return shapes.some((sh) => sh.kind !== 'box' && hypot(sh.x - x, sh.z - z) < sh.r + 3 && hypot(sh.x - self.x, sh.z - self.z) > 0.3)
+    }
+    for (const f of ['oakA', 'oakB', 'oakC'] as const)
+      for (const it of items[f]) {
+        if (clear(f, it)) continue
+        const own = ownCols(f, it)
+        const sink = gh(it.x, it.z) - it.y
+        const [u0, v0] = uvOf(it.x, it.z)
+        let to: Item | null = null
+        for (let ring = 2; ring <= 30 && !to; ring++)
+          for (let k = 0; k < 16 && !to; k++) {
+            const a = (k / 16) * 2 * PI
+            const u = u0 + cos(a) * ring, v = v0 + sin(a) * ring
+            const fl = fieldAt(u, v)
+            if (!fl || (fl.t !== 0 && fl.t !== 3 && fl.t !== 5) || !zoneOK(u, v, 3, { water: 4, path: 6 })) continue
+            const [x, z] = at(u, v)
+            if (pastRun(x, z) < RUN_SCATTER || crowded(x, z, it)) continue
+            const cand: Item = { ...it, x, y: gh(x, z) - sink, z }
+            if (clear(f, cand)) to = cand
+          }
+        if (!to) {
+          gone.add(it)
+          continue
+        }
+        for (const sh of own) {
+          sh.x += to.x - it.x
+          sh.y += to.y - it.y
+          sh.z += to.z - it.z
+        }
+        occupy(to.x, to.z, 5)
+        for (const f2 of ['tuft', 'stones', 'drift', 'reedsA', 'reedsB'] as const) for (const o of items[f2]) if (hypot(o.x - to.x, o.z - to.z) < 1.8) gone.add(o)
+        it.x = to.x
+        it.y = to.y
+        it.z = to.z
+      }
+
+    // the orchard's four hives stood past its last row, by the line: all four move to its inner margin, facing the trees
+    {
+      const inOrchard = (it: Item) => {
+        const [u, v] = uvOf(it.x, it.z)
+        return u > ORCHARD.u1 - 4 && u < ORCHARD.u1 + 2 && v > ORCHARD.v0 - 2 && v < ORCHARD.v1 + 2
+      }
+      const hives = items.beehive.filter(inOrchard)
+      if (hives.some((it) => !clear('beehive', it))) {
+        for (const it of hives) gone.add(it)
+        const u = ORCHARD.u0 + 1.2
+        let v = 45
+        for (let k = 0; k < hives.length; k++, v += 4.6) {
+          while (v < ORCHARD.v1 && !free(u, v, 0.8)) v += 0.4
+          put('beehive', u, v, yawZ(1, 0), { sink: 0.06, occ: 0.8 })
+        }
+      }
+    }
+
+    // where the corridor gaps the field boundaries at θ 49–52, each cut end becomes a field gate (train.md §4.8): out
+    // from the gap, the run's first drawn segment where a gate and its leaf's collider keep clear is replaced by one,
+    // and the segments between it and the gap go too
+    const gateBox = boxes.gate
+    for (const run of runs) {
+      if (run.fam === 'hedgeFar' || !gateBox) continue
+      // the run every 0.5 m (world x, z and arc length), to put its drawn segments (centred on it) in order
+      const P: { x: number; z: number; s: number }[] = []
+      let s0 = 0
+      for (let q = 0; q < run.pts.length - 1; q++) {
+        const [ua, va] = run.pts[q], [ub, vb] = run.pts[q + 1]
+        const L = hypot(ub - ua, vb - va), n = max(1, Math.ceil(L / 0.5))
+        for (let k = 0; k <= n; k++) {
+          const [x, z] = at(ua + ((ub - ua) * k) / n, va + ((vb - va) * k) / n)
+          P.push({ x, z, s: s0 + (L * k) / n })
+        }
+        s0 += L
+      }
+      const arcOf = (x: number, z: number) => {
+        let best = 0.5, s = -1
+        for (const p of P) {
+          const dd = hypot(p.x - x, p.z - z)
+          if (dd < best) {
+            best = dd
+            s = p.s
+          }
+        }
+        return s
+      }
+      const segs = items[run.fam].map((it) => ({ it, s: arcOf(it.x, it.z) })).filter((e) => e.s >= 0).sort((a, b) => a.s - b.s)
+      const cut = segs.map((e) => gone.has(e.it) || !clear(run.fam, e.it))
+      if (!segs.some((e, k) => cut[k] && thetaOf(e.it.x, e.it.z) > 49 && thetaOf(e.it.x, e.it.z) < 52)) continue
+      for (let a = 0; a < segs.length; a++) {
+        if (!cut[a] || (a > 0 && cut[a - 1])) continue
+        let b = a
+        while (b + 1 < segs.length && cut[b + 1]) b++
+        // the gap is segs[a..b]: walk out from each end over kept segments
+        for (const [from, dir] of [[a - 1, -1], [b + 1, 1]] as const) {
+          for (let k = from; k >= 0 && k < segs.length && !cut[k]; k += dir) {
+            const e = segs[k], yaw = e.it.ry ?? 0
+            const g = item(e.it.x, e.it.z, yaw, { sink: 0.08 })
+            if (!instanceClear(g, gateBox) || !colsFor('gate', g.x, g.y, g.z, yaw, 1).every((sh) => shapeClear(sh))) continue
+            for (let q = from; q !== k + dir; q += dir) gone.add(segs[q].it)
+            const [u, v] = uvOf(e.it.x, e.it.z)
+            put('gate', u, v, yaw, { sink: 0.08 })
+            break
+          }
+        }
+        a = b
+      }
+    }
+
+    // everything else in the corridor goes, with the colliders it owns. A boundary's run boxes follow its drawn
+    // segments: they stay off every segment that went (its length along the run, end to end), and out of the corridor.
+    const goneCols = new Set<CShape>()
+    const goneSegs: [number, number, number, number][] = []
+    for (const f of FAMILIES)
+      items[f] = items[f].filter((it) => {
+        if (!gone.has(it) && clear(f, it)) return true
+        for (const sh of ownCols(f, it)) goneCols.add(sh)
+        const bx = boxes[f]
+        if (bx && (f === 'hedge' || f === 'hedgeFar' || f === 'wall' || f === 'fence')) {
+          const hl = max(0, bx.max.x * (it.sx ?? it.s ?? 1) - 0.1), c = cos(it.ry ?? 0) * hl, sn = sin(it.ry ?? 0) * hl
+          goneSegs.push([it.x - c, it.z + sn, it.x + c, it.z - sn])
+        }
+        return false
+      })
+    const onGoneSeg = (x: number, z: number) =>
+      goneSegs.some(([x0, z0, x1, z1]) => {
+        const dx = x1 - x0, dz = z1 - z0, l2 = dx * dx + dz * dz || 1
+        const t = Math.min(1, Math.max(0, ((x - x0) * dx + (z - z0) * dz) / l2))
+        return hypot(x0 + dx * t - x, z0 + dz * t - z) < 0.45
+      })
+    shapes = cutShapes(
+      shapes.filter((sh) => !goneCols.has(sh)),
+      goneSegs.length ? onGoneSeg : undefined,
+    )
+    crit.sheep = crit.sheep.filter((c) => railClear(c.x, c.z, 1.2))
+  }
+
   let total = 0
   for (const f of FAMILIES) total += items[f].length
   return {
@@ -1466,6 +1651,7 @@ function ribbon(pts: readonly WPt[], step: number, extra: number, maxR: number, 
   const across = [-1, -0.62, -0.25, 0.25, 0.62, 1]
   const cIce = new THREE.Color('#a8cfdc'), cEdge = new THREE.Color('#dfeef2'), cDeep = new THREE.Color('#86b4c6'), c = new THREE.Color()
   let prevOk = false
+  const ring: number[] = [], ringUV: number[] = []
   for (let i = 0; i < dense.length; i++) {
     const [u, v, hw, bed] = dense[i]
     const ok = hypot(u, v) < maxR && !(skip && skip(u, v))
@@ -1474,12 +1660,25 @@ function ribbon(pts: readonly WPt[], step: number, extra: number, maxR: number, 
     const l = hypot(du, dv) || 1
     du /= l
     dv /= l
-    const base = out.pos.length / 3
-    const y0 = bed + ICE_LIFT
+    ring.length = 0
+    ringUV.length = 0
     for (const a of across) {
       const w = a * (hw + (abs(a) === 1 ? extra : 0))
       const uu = u - dv * w, vv = v + du * w
-      const [x, z] = XZ(uu, vv)
+      ring.push(...XZ(uu, vv))
+      ringUV.push(uu, vv)
+    }
+    // a cross-section in the railway's corridor isn't written at all: the survey reads every vertex, drawn or not
+    if (!pointsClear(ring)) {
+      prevOk = false
+      continue
+    }
+    const base = out.pos.length / 3
+    const y0 = bed + ICE_LIFT
+    for (let q = 0; q < across.length; q++) {
+      const a = across[q]
+      const uu = ringUV[2 * q], vv = ringUV[2 * q + 1]
+      const x = ring[2 * q], z = ring[2 * q + 1]
       let y = y0
       if (abs(a) < 0.7) y = max(y0, meshH(x, z) + 0.035)
       out.pos.push(x, y, z)
@@ -1568,12 +1767,21 @@ function buildRuts() {
         prev = -1
         continue
       }
-      const base = pos.length / 3
       const wob = 0.25 * sin(u * 0.07) + 0.12 * sin(u * 0.23 + 1.1)
+      // it stops 6 m short of the railway's crossing (the survey reads every vertex, drawn or not), its last 4 m
+      // eased into the snow
+      const xz = across.flatMap(([v]) => XZ(u, v + wob))
+      if (!pointsClear(xz)) {
+        prev = -1
+        continue
+      }
+      const fade = min(1, max(0, (corridorGap(xz) - 0.1) / 4))
+      const base = pos.length / 3
       for (const [v, cc] of across) {
         const [x, z] = XZ(u, v + wob)
         pos.push(x, meshH(x, z) + 0.035, z)
         c.copy(cc).multiplyScalar(0.96 + 0.06 * hash01(floor(u * 1.3), floor((v + 3) * 4)))
+        if (fade < 1) c.lerp(edge, 1 - fade)
         col.push(c.r, c.g, c.b)
       }
       if (prev >= 0) for (let k = 0; k < nA - 1; k++) idx.push(prev + k, prev + k + 1, base + k, prev + k + 1, base + k + 1, base + k)
@@ -1602,7 +1810,8 @@ function buildRuts() {
         const l = hypot(du, dv) || 1
         du /= l
         dv /= l
-        if (onBridge || onPad || onRun) {
+        const offLine = pointsClear([-0.24, 0.24].flatMap((w) => XZ(u - dv * (side + w), v + du * (side + w))))
+        if (onBridge || onPad || onRun || !offLine) {
           prev = -1
           continue
         }
