@@ -104,11 +104,13 @@ test('the visitor plot: after yours, else the first; a house already on the lane
 })
 
 test('plates: samples read "A bakery sample" with no hearts outside the demo', () => {
-  assert.deepEqual(plateLines(row('ann', 3, 1), false), ['House ann', 'by ann', '3 hearts'])
-  assert.deepEqual(plateLines(row('ann', 1, 1), false), ['House ann', 'by ann', '1 heart'])
-  assert.deepEqual(plateLines(row('me', 0, 1, { mine: true }), false), ['House me', 'Your house', '0 hearts'])
-  assert.deepEqual(plateLines(samples[0], false), ['House sample:1', 'A bakery sample', null])
-  assert.deepEqual(plateLines({ ...samples[0], username: 'frostbyte', hearts: 31 }, true), ['House sample:1', 'by frostbyte', '31 hearts'])
+  assert.deepEqual(plateLines(row('ann', 3, 1), false, false), ['House ann', 'by ann', '3 hearts'])
+  assert.deepEqual(plateLines(row('ann', 1, 1), false, false), ['House ann', 'by ann', '1 heart'])
+  assert.deepEqual(plateLines(row('me', 0, 1, { mine: true }), false, false), ['House me', 'Your house', '0 hearts'])
+  assert.deepEqual(plateLines(samples[0], false, false), ['House sample:1', 'A bakery sample', null])
+  assert.deepEqual(plateLines({ ...samples[0], username: 'frostbyte', hearts: 31 }, true, true), ['House sample:1', 'by frostbyte', '31 hearts'])
+  // the Supabase demo names the bakers but counts no hearts on samples, so it shows none and offers none
+  assert.deepEqual(plateLines({ ...samples[0], username: 'frostbyte' }, true, false), ['House sample:1', 'by frostbyte', null])
   assert.equal(canHeart(samples[0], false), false)
   assert.equal(canHeart(samples[0], true), true)
   assert.equal(canHeart(row('me', 0, 1, { mine: true }), true), false)

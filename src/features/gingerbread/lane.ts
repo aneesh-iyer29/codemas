@@ -111,16 +111,16 @@ export function placeVisitor(lane: GbLaneRow[], row: GbRow): { lane: GbLaneRow[]
 }
 
 /**
- * A plate's three lines: the name; "by {username}", "Your house" or "A bakery sample"; and "{n} hearts" (null for a
- * sample outside the demo). `demo` is `kernel.demo`.
+ * A plate's three lines: the name; "by {username}", "Your house" or "A bakery sample"; and "{n} hearts", null for a
+ * sample that takes no hearts. `demo` is `kernel.demo` (samples name their bakers); `takesHearts` is api.ts's
+ * `sampleHearts()` (only the local demo counts hearts on samples).
  */
-export function plateLines(row: GbRow, demo: boolean): [string, string, string | null] {
-  const sample = !!row.demo && !demo
-  const by = row.mine ? 'Your house' : sample || !row.username ? 'A bakery sample' : `by ${row.username}`
-  const hearts = sample ? null : row.hearts === 1 ? '1 heart' : `${row.hearts} hearts`
+export function plateLines(row: GbRow, demo: boolean, takesHearts: boolean): [string, string, string | null] {
+  const by = row.mine ? 'Your house' : (row.demo && !demo) || !row.username ? 'A bakery sample' : `by ${row.username}`
+  const hearts = row.demo && !takesHearts ? null : row.hearts === 1 ? '1 heart' : `${row.hearts} hearts`
   return [row.name, by, hearts]
 }
 
-/** Whether a row takes hearts and reports from you: not your own, and not a sample outside the demo. */
-export const canHeart = (row: GbRow, demo: boolean) => !row.mine && (!row.demo || demo)
+/** Whether a row takes a heart from you: not your own, and a sample only where samples take hearts (`sampleHearts()`). */
+export const canHeart = (row: GbRow, takesHearts: boolean) => !row.mine && (!row.demo || takesHearts)
 export const canReport = (row: GbRow) => !row.mine && !row.demo
