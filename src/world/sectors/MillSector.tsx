@@ -15,6 +15,7 @@ import * as P from './mill/props'
 import * as LM from './mill/landmarks'
 import { buildLayout, FAMILIES, type CShape, type Family, type Layout, type Place } from './mill/layout'
 import { decalMaterial, furrowMaterial, iceMaterial, puffGeometry, smokeMaterial, updateSmoke } from './mill/mats'
+import { SledCourse } from './mill/course'
 
 export const HOUR = 2
 
@@ -410,6 +411,8 @@ export function MillSector() {
       ))}
 
       <Colliders shapes={shapes} />
+      {/* the sled run down from the hills to Elsewhere (sled.md): its ribbon and colliders now, the rest near it */}
+      <SledCourse />
     </group>
   )
 }

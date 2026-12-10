@@ -11,6 +11,7 @@ import {
   BROOK, colShift, colSpan, colWob, COVERED_BRIDGE, DOWNS, DUCKS, FARM, fieldCol, fieldDir, fieldRow, fieldType, hash01, ICE_LIFT, KNOLLS, LANES,
   ORCHARD, PLANK_BRIDGE, POI, POND, pondDist, pondEdge, POOL, RIVER, riverFar, ROWS, rowWob, SCARECROW, STONE_BRIDGE, vnoise, water, WINDMILL, type WPt,
 } from '../biomes/mill'
+import { courseUV, halfWidth, RUN_LEN, SHOULDER } from './run'
 
 const { sin, cos, atan2, hypot, sqrt, abs, min, max, floor, PI } = Math
 const SA = sin(PI / 3), CA = cos(PI / 3)
@@ -117,6 +118,68 @@ function isFree(x: number, z: number, r: number) {
       }
     }
   return true
+}
+
+// ---------------------------------------------------------------------------------------------------------
+// The sled run (sled.md §4.5). Everything here is laid out first and kept off the run afterwards, after every random
+// draw and with its occupancy still taken, so nothing else in the sector moves.
+
+/** How far (m) past the run's edge each family stays: field boundaries stop 2 m past the crash line, where the
+ *  course's own hedge spurs meet them; low ground clutter 1.5 m past it; the lane's lamp and signpost 1 m past it;
+ *  everything else RUN_SCATTER (the treeline's depth). */
+const RUN_KEEP: Partial<Record<string, number>> = {
+  hedge: SHOULDER + 2, hedgeFar: SHOULDER + 2, wall: SHOULDER + 2, fence: SHOULDER + 2, gate: SHOULDER + 2, stile: SHOULDER + 2, hurdle: SHOULDER + 2,
+  furrow: SHOULDER + 1.5, drift: SHOULDER + 1.5, tuft: SHOULDER + 1.5, stones: SHOULDER + 1.5, reedsA: SHOULDER + 1.5, reedsB: SHOULDER + 1.5,
+  stepStone: SHOULDER + 1.5, lamp: SHOULDER + 1, signpost: SHOULDER + 1,
+}
+const RUN_SCATTER = 8
+const RUN_UV = { s: 0, d: 0 }
+/** How far (m) world (x, z) stands past the sled run's edge (negative: on the run); Infinity away from it. */
+export function pastRun(x: number, z: number): number {
+  if (!courseUV(x, z, RUN_UV) || RUN_UV.s < -20 || RUN_UV.s > RUN_LEN + 2) return Infinity
+  return abs(RUN_UV.d) - halfWidth(RUN_UV.s)
+}
+
+/**
+ * The colliders left near the run once its props are gone: a long box (a boundary run's, up to 30 m) is cut where it
+ * comes within RUN_KEEP's boundary margin, keeping the pieces either side; anything smaller goes if it stands within
+ * RUN_SCATTER (its prop went with the same rule) or reaches the shoulder, unless a kept prop put it there.
+ */
+function clearRunShapes(shapes: CShape[], keep: Set<CShape>): CShape[] {
+  const out: CShape[] = []
+  const edge = SHOULDER + 0.5, bound = SHOULDER + 2
+  for (const sh of shapes) {
+    const ext = sh.kind === 'box' ? hypot(sh.hx, sh.hz) : sh.r
+    const p = pastRun(sh.x, sh.z)
+    if (p - ext - 1 > RUN_SCATTER) {
+      out.push(sh)
+      continue
+    }
+    if (sh.kind === 'box' && max(sh.hx, sh.hz) > 2.5) {
+      // sample along the long axis (local z, tilted by rx, or local x); keep the stretches clear of the margin
+      const alongZ = sh.hz >= sh.hx, h = alongZ ? sh.hz : sh.hx, half = alongZ ? sh.hx : sh.hz
+      const rx = sh.rx ?? 0, ry = sh.ry ?? 0
+      const ax = alongZ ? sin(ry) * cos(rx) : cos(ry), ay = alongZ ? -sin(rx) : 0, az = alongZ ? cos(ry) * cos(rx) : -sin(ry)
+      const n = Math.ceil((2 * h) / 0.5)
+      let t0: number | null = null
+      for (let i = 0; i <= n + 1; i++) {
+        const t = -h + (2 * h * i) / n
+        const ok = i <= n && pastRun(sh.x + ax * t, sh.z + az * t) - half >= bound
+        if (ok && t0 === null) t0 = t
+        if (!ok && t0 !== null) {
+          const t1 = min(h, t - (2 * h) / n)
+          if (t1 - t0 >= 0.6) {
+            const tm = (t0 + t1) / 2
+            out.push(alongZ ? { ...sh, x: sh.x + ax * tm, y: sh.y + ay * tm, z: sh.z + az * tm, hz: (t1 - t0) / 2 } : { ...sh, x: sh.x + ax * tm, z: sh.z + az * tm, hx: (t1 - t0) / 2 })
+          }
+          t0 = null
+        }
+      }
+      continue
+    }
+    if (keep.has(sh) ? p - ext >= edge : p >= RUN_SCATTER && p - ext >= edge) out.push(sh)
+  }
+  return out
 }
 
 // ---------------------------------------------------------------------------------------------------------
@@ -228,7 +291,9 @@ export function buildLayout(): Layout {
   OCC.clear()
   VH.clear()
   const items = Object.fromEntries(FAMILIES.map((f) => [f, [] as Item[]])) as Record<Family, Item[]>
-  const shapes: CShape[] = []
+  let shapes: CShape[] = []
+  /** colliders of props the sled run's margins kept, though they stand closer to it than RUN_SCATTER */
+  const runKept = new Set<CShape>()
   const marks: Record<string, Place> = {}
   const crit: Critters = { sheep: [], crowsCircle: [], ducks: [], chickens: [], horseHeads: [] }
   const benches: Place[] = []
@@ -258,10 +323,17 @@ export function buildLayout(): Layout {
   }
   const put = (fam: Family, u: number, v: number, yaw: number, o: Parameters<typeof item>[3] & { occ?: number } = {}) => {
     const [x, z] = at(u, v)
+    // off the sled run (its occupancy still taken, so nothing placed later moves)
+    const past = pastRun(x, z)
+    if (past < (RUN_KEEP[fam] ?? RUN_SCATTER)) {
+      if (o.occ) occupy(x, z, o.occ)
+      return
+    }
     const it = item(x, z, yaw, o)
     items[fam].push(it)
     if (o.occ) occupy(x, z, o.occ)
     const pc = PUT_COL[fam]
+    const first = shapes.length
     if (pc) {
       const k = o.s ?? 1, g = it.y ?? gh(x, z), c = cos(yaw), s = sin(yaw)
       for (const p of (typeof pc[0] === 'string' ? [pc] : pc) as readonly PutCol[]) {
@@ -274,6 +346,7 @@ export function buildLayout(): Layout {
         }
       }
     }
+    if (past < RUN_SCATTER) for (let i = first; i < shapes.length; i++) runKept.add(shapes[i])
   }
   const free = (u: number, v: number, r: number) => {
     const [x, z] = at(u, v)
@@ -685,7 +758,8 @@ export function buildLayout(): Layout {
       it.sy = scale
       it.sz = scale
     } else if (stretch !== 1) it.sx = stretch
-    items[fam].push(it)
+    // off the sled run: the segment is laid out (its run's colliders are cut at the run later) but not drawn
+    if (pastRun(it.x, it.z) >= (RUN_KEEP[fam] ?? RUN_SCATTER)) items[fam].push(it)
     const [cx, cz] = at(u, v)
     occupy(cx, cz, half * stretch * 0.9)
     return it
@@ -1218,7 +1292,7 @@ export function buildLayout(): Layout {
   put('lamp', 205.5, -3.6, yawX(0, 1), { sink: 0.1 })
   put('lamp', 231.2, 3.6, yawX(0, -1), { sink: 0.1 })
   put('signpost', 424.5, 16.2, 0.8, { sink: 0.15 })
-  put('lamp', 420, 9, yawX(0, 1), { sink: 0.1 })
+  put('lamp', 421, 16, yawX(0, 1), { sink: 0.1 }) // moved off the sled run (sled.md §4.5)
 
   // =========================================================================================================
   // 9. The downs (backdrop): hamlet and church, a second windmill, field barns, sheep
@@ -1318,6 +1392,24 @@ export function buildLayout(): Layout {
   const sbY = sbInfo.y
   const stoneBridge = { len: STONE_BRIDGE.half * 2, rise: 1.45, span: 7.2, archH: 1.55, spring: sbInfo.x - sbY - 0.06 }
   // stone bridge colliders are generated by the sector from its build; the abutment ends need nothing more
+
+  // =========================================================================================================
+  // 12. The sled run: the colliders and critters left on or beside it (sled.md §4.5)
+
+  for (const f of FAMILIES) {
+    const m = RUN_KEEP[f] ?? RUN_SCATTER
+    // (a furrow is a strip sx m long along its own x: its ends count too)
+    items[f] = items[f].filter((it) => {
+      if (pastRun(it.x, it.z) < m) return false
+      if (f !== 'furrow') return true
+      const hx = (cos(it.ry ?? 0) * (it.sx ?? 1)) / 2, hz = (-sin(it.ry ?? 0) * (it.sx ?? 1)) / 2
+      return pastRun(it.x + hx, it.z + hz) >= m && pastRun(it.x - hx, it.z - hz) >= m
+    })
+  }
+  shapes = clearRunShapes(shapes, runKept)
+  // (only the sheep graze near it; the sector reads the hens' and horses' lists at [0], so they stay whole)
+  crit.sheep = crit.sheep.filter((c) => pastRun(c.x, c.z) >= RUN_SCATTER)
+
   let total = 0
   for (const f of FAMILIES) total += items[f].length
   return {
@@ -1502,12 +1594,15 @@ function buildRuts() {
         const [u, v] = dense[i]
         const onBridge = hypot(u - COVERED_BRIDGE.u, v - COVERED_BRIDGE.v) < COVERED_BRIDGE.len / 2 + 0.5 || hypot(u - PLANK_BRIDGE.u, v - PLANK_BRIDGE.v) < PLANK_BRIDGE.len / 2 + 0.5
         const onPad = hypot(u - POI.u, v - POI.v) < 44
+        // under the sled run's ribbon (it took the back lane's line) and its shoulders
+        const [ru, rv] = XZ(u, v)
+        const onRun = pastRun(ru, rv) < SHOULDER + 1.5
         const [pu, pv] = dense[max(0, i - 1)], [nu, nv] = dense[min(dense.length - 1, i + 1)]
         let du = nu - pu, dv = nv - pv
         const l = hypot(du, dv) || 1
         du /= l
         dv /= l
-        if (onBridge || onPad) {
+        if (onBridge || onPad || onRun) {
           prev = -1
           continue
         }

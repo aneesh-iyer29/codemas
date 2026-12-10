@@ -13,6 +13,7 @@
  */
 import type * as THREE from 'three'
 import { type Biome, edgeHill, smoothstep } from './util'
+import { COURSE_BOX, carveAtUV, inCorridor } from '../mill/run'
 
 const { sin, sqrt, abs, min, max, floor } = Math
 const DEG = Math.PI / 180
@@ -327,7 +328,8 @@ let platsReady = false
 // ---------------------------------------------------------------------------------------------------------
 // The shape, plus what the colour needs, in a scratch record
 
-const S = { h: 0, u: 0, v: 0, wd: 99, wkind: 0, whw: 0, bank: 0, pond: 99, pool: 99, lane: 99, farm: 0, knoll: 0, hill: 0 }
+const S = { h: 0, u: 0, v: 0, wd: 99, wkind: 0, whw: 0, bank: 0, pond: 99, pool: 99, lane: 99, farm: 0, knoll: 0, hill: 0, run: 0 }
+const RC = { h: 0, w: 0 }
 
 function shape(x: number, z: number, r: number, off: number) {
   const o2 = off * off
@@ -420,6 +422,7 @@ function shape(x: number, z: number, r: number, off: number) {
   }
 
   // water: carve the river and brook beds (absolute heights, drift and edge hill cancelled), banks ≤ ~23°
+  const hDry = h
   const w = water(u, v)
   S.wd = w.d
   S.wkind = w.kind
@@ -455,6 +458,14 @@ function shape(x: number, z: number, r: number, off: number) {
     const k = 1 - smoothstep(0, POOL.bank, pl)
     h += (POOL.floor - drift(x, z) - h) * k
     S.bank = max(S.bank, k)
+  }
+  // the sled run (sled.md §4.4): the corridor carved to the run's surface, drift and edge hill cancelled, so the ground
+  // is exactly run.ts's surface less the ribbon's lift; where the water carves, the run never raises the ground
+  S.run = 0
+  if (u > COURSE_BOX.u0 && u < COURSE_BOX.u1 && v > COURSE_BOX.v0 && v < COURSE_BOX.v1 && carveAtUV(u, v, RC)) {
+    const hc = hDry + (RC.h - drift(x, z) - edgeHill(x, z, r) - hDry) * RC.w
+    h = S.bank > 0 ? min(h, hc) : hc
+    S.run = RC.w
   }
   S.lane = w.lane
   S.h = h
@@ -615,6 +626,8 @@ export const BIOME: Biome = {
   pines,
   rocks,
   pineTint: '#eef2ea',
+  // the sled run, its shoulders and the course's own treeline (sled.md §4.5): after the draws, so no other pine moves
+  pineVeto: (x, z) => inCorridor(x, z, 9),
   height: (x, z, r, off) => shape(x, z, r, off).h,
   color,
 }

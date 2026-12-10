@@ -340,7 +340,7 @@ export function feeder(seed: number): Prop {
 }
 
 /** A hay cart: high sides, two big wheels, shafts down, loaded with hay. `broken`: one wheel off and tipped. */
-export function cart(seed: number, broken: boolean): Prop {
+export function cart(seed: number, broken: boolean, shafts = true): Prop {
   const a = new Asm(seed)
   const tip = broken ? 0.16 : 0
   a.push([0, 0, 0], [tip, 0, 0])
@@ -351,8 +351,8 @@ export function cart(seed: number, broken: boolean): Prop {
   }
   a.box(1.9, 0.6, 0.08, PAL.red, { pos: [0, 1.05, -1.7] })
   a.blob(2.0, 1.3, 3.2, PAL.straw, { pos: [0, 1.7, 0.1], detail: 1, rough: 0.14 })
-  // shafts resting on the ground
-  for (const x of [-0.55, 0.55]) a.beam([x, 0.95, 1.6], [x * 0.9, 0.12, 3.6], 0.1, PAL.woodDark)
+  // shafts resting on the ground (the sled run's cart lies across the run without them: sled.md §3.4)
+  if (shafts) for (const x of [-0.55, 0.55]) a.beam([x, 0.95, 1.6], [x * 0.9, 0.12, 3.6], 0.1, PAL.woodDark)
   a.pop()
   const wheel = (x: number, z: number, rot: [number, number, number]) => {
     a.add(new THREE.TorusGeometry(0.62, 0.07, 5, 14), PAL.woodDark, { pos: [x, 0.66, z], rot })
