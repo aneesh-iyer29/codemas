@@ -557,10 +557,34 @@ function rocks(x: number, z: number, r: number) {
   return (r > 400 ? 1 : 0.75) * padCalm(x, z)
 }
 
+/**
+ * The quarry spur's rails (rushmore/layout.ts `spur`: the quarry yard's (4, −2) and (14, 12), a bend 6 m east of
+ * halfway, the sculptors' camp's (6, 4)), in the world. The shared forest keeps 2.5 m off them, after every draw.
+ */
+let spur: [number, number][] | null = null
+function onSpur(x: number, z: number, w: number) {
+  if (!spur) {
+    const at = (rd: readonly [number, number], to: [number, number], lx: number, lz: number): [number, number] => {
+      const [cx, cz] = rp(rd[0], rd[1])
+      const yaw = Math.atan2(to[0] - cx, to[1] - cz), c = Math.cos(yaw), s = Math.sin(yaw)
+      return [cx + lx * c + lz * s, cz - lx * s + lz * c]
+    }
+    const b = at(SITE_RD.quarry, [-4, -185], 14, 12), e = at(SITE_RD.sculptors, [0, -348], 6, 4)
+    spur = [at(SITE_RD.quarry, [-4, -185], 4, -2), b, [(b[0] + e[0]) / 2 + 6, (b[1] + e[1]) / 2], e]
+  }
+  for (let i = 1; i < spur.length; i++) {
+    const [ax, az] = spur[i - 1], [bx, bz] = spur[i], dx = bx - ax, dz = bz - az
+    const t = clamp(((x - ax) * dx + (z - az) * dz) / (dx * dx + dz * dz), 0, 1)
+    if (Math.hypot(ax + dx * t - x, az + dz * t - z) < w) return true
+  }
+  return false
+}
+
 export const BIOME: Biome = {
   pines,
   rocks,
   pineTint: '#f1dfc2',
+  pineVeto: (x, z) => onSpur(x, z, 2.5),
   height: (x, z, r) => height(x, z, r),
   color,
 }

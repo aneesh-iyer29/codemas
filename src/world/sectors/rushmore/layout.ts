@@ -888,6 +888,8 @@ export const L = (() => {
   }
 
   // --- the rail spur: from the quarry yard out to the sculptors' camp ---------------------------------------
+  // (two more copies of these four points: buildRails below, and biomes/rushmore.ts onSpur, the pine veto that keeps the
+  // shared forest 2.5 m off the rails. Move all three together.)
   const spur: [number, number][] = (() => {
     const q = SITES.quarry, c = SITES.sculptors
     const [ax, az] = toWorld(4, -2, q.x, q.z, q.yaw)
@@ -919,7 +921,8 @@ export const L = (() => {
     }
     put(spur, 1, 0.35, out.flatcars)
     // the second stood on the ring line's diamond, segment 2 at 0.55 (train.md §4.8). It waits 2 m behind the first:
-    // segment 2 has no room clear of the line between a young pine, a forest pine beside the spur and a boulder
+    // segment 2 had no room clear of the line between a young pine, a forest pine beside the spur (vetoed since, by
+    // biomes/rushmore.ts onSpur) and a boulder
     put(spur, 1, 0.5, out.flatcars)
     put(tram, 0, 0.75, out.carts)
     put(tram, 1, 0.6, out.carts)
@@ -1311,7 +1314,10 @@ export function buildDecals() {
   return mergeAll(parts)
 }
 
-/** Iron rails along the spur and the tramway (one merged mesh). */
+/**
+ * Iron rails along the spur and the tramway (one merged mesh). The spur's points are layout()'s `spur` again, and
+ * biomes/rushmore.ts onSpur (the pine veto) has a third copy: move all three together.
+ */
 const _tc = { s: 0, d: 0 }
 export function buildRails() {
   const a = new Asm()
