@@ -11,7 +11,7 @@ import { clearShape } from './corridor'
 import { railClear } from '../../rail/clear'
 import { tilted } from './solid'
 import { blocked } from '../frame'
-import { firDensity, groomAt, JUMP, jumpMask, LIFT, PEAKS, roadNear, ROADS, rockAt, runDist, SUMMIT } from '../biomes/ski'
+import { firDensity, groomAt, JUMP, jumpMask, LIFT, PEAKS, roadNear, ROADS, rockAt, runDist, SUMMIT, tbarDist } from '../biomes/ski'
 import { ball, C, cyl } from './parts'
 import { cragProp, firFarProp, firProp, slabProp } from './props'
 import { DEG, onSlope, P, rand } from './layout'
@@ -255,7 +255,8 @@ export const natureData = lazy(() => {
     spacing: 6.2,
     pad: 2,
     density: (x, z, r, off) => {
-      if (liftClear(x, z) < 9) return 0
+      // off the chairlift's line and the T-bar's (its ropes and hangers ran through two firs)
+      if (liftClear(x, z) < 9 || tbarDist(x, z) < 6) return 0
       if (Math.hypot(x - SUMMIT.x, z - SUMMIT.z) < 40) return 0
       return firDensity(x, z, r, off) * (r < 395 ? 0.75 : 0.95)
     },

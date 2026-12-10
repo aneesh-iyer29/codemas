@@ -168,6 +168,14 @@ export function liftDist(r: number, lat: number) {
 /** World (x, z) of a point given as (r, lat) in this sector. */
 const rl = (r: number, lat: number): [number, number] => [r * Math.cos(lat / r), r * Math.sin(lat / r)]
 
+const TB0 = rl(TBAR.r0, TBAR.lat0), TB1 = rl(TBAR.r1, TBAR.lat1)
+/** Plan distance (m) from the T-bar's line, bottom wheel to top wheel. */
+export function tbarDist(x: number, z: number) {
+  const ax = TB1[0] - TB0[0], az = TB1[1] - TB0[1]
+  const t = Math.min(1, Math.max(0, ((x - TB0[0]) * ax + (z - TB0[1]) * az) / (ax * ax + az * az)))
+  return Math.hypot(x - TB0[0] - ax * t, z - TB0[1] - az * t)
+}
+
 /**
  * The *Glide home* lane: a dead-straight strip down the path from the lodge pad (r 290) to the clearing (r 104),
  * flat within `half` m of the centre line and easing back into the snowfields by `edge` m. The pad stays at 0 m, so
@@ -351,12 +359,35 @@ export function roadGround(i: number, d: number, road: number, snow: number, toe
   const end = ROADS[i].edge + ROAD_REACH
   return g + (snow - g) * smoothstep(end - 3, end, d)
 }
-/** How far (x, z) lies past either end of road i, along the road's own heading there (negative: beside the road). */
-function pastEnd(i: number, x: number, z: number) {
+/** How far (x, z) lies past road i's start (end 0) or its end (1), along the road's own heading there (negative: short of it). */
+function pastAt(i: number, x: number, z: number, end: number) {
   const q = ROAD_LINES[i], j = q.n - 2
-  const a = -((x - q.X[0]) * q.DX[0] + (z - q.Z[0]) * q.DZ[0]) / q.L[0]
-  const b = ((x - q.X[j + 1]) * q.DX[j] + (z - q.Z[j + 1]) * q.DZ[j]) / q.L[j]
+  if (!end) return -((x - q.X[0]) * q.DX[0] + (z - q.Z[0]) * q.DZ[0]) / q.L[0]
+  return ((x - q.X[j + 1]) * q.DX[j] + (z - q.Z[j + 1]) * q.DZ[j]) / q.L[j]
+}
+/** How far (x, z) lies past either end of road i (negative: beside the road). */
+function pastEnd(i: number, x: number, z: number) {
+  const a = pastAt(i, x, z, 0), b = pastAt(i, x, z, 1)
   return a > b ? a : b
+}
+/** How far past its lower end a road fades into the snow (m). */
+const ROAD_FADE = 8
+/** 1 when road i's end is its lower end, 0 when its start is. */
+function lowEnd(i: number) {
+  roadHeight(i, 0)
+  const hw = ROAD_LINES[i].hw!
+  return hw[hw.length - 1] < hw[0] ? 1 : 0
+}
+/**
+ * Road i's height at arc length s, and past its lower end on down at its last grade, so that there (fading into the
+ * snow over ROAD_FADE m) it meets the snow below without a level shelf and a lip: the Snowberry's foot threw skiers
+ * for 0.3 s. Past its upper end, at the summit, it stays level.
+ */
+function roadOnward(i: number, s: number) {
+  const h = roadHeight(i, s)
+  const q = ROAD_LINES[i], sw = q.sw, hw = q.hw!, n = sw.length
+  if (lowEnd(i)) return s > sw[n - 1] ? h + ((hw[n - 1] - hw[n - 2]) * (s - sw[n - 1])) / (sw[n - 1] - sw[n - 2]) : h
+  return s < 0 ? h + ((hw[1] - hw[0]) * s) / sw[1] : h
 }
 /** 0..1: on road `i` at distance d from its centre line (1 on the flat). */
 export function roadMask(i: number, d: number) {
@@ -685,11 +716,16 @@ function evaluate(x: number, z: number, r: number, off: number, full = true) {
         const m = roadMask(q.i, q.d)
         const lift = drift(x, z) + edgeHill(x, z, r)
         const half = ROADS[q.i].half
-        const s = q.d <= half ? q.s : q.s + (roadSoftS(q.i, x, z, q.d) - q.s) * smoothstep(half, half + 4, q.d)
-        const road = roadHeight(q.i, s)
+        const snow = h + lift
+        // past the lower end the arc length runs on, so the road does (roadOnward), and fades into the snow
+        const low = lowEnd(q.i), past = pastAt(q.i, x, z, low)
+        const s0 = past > 0 ? (low ? q.s + past : q.s - past) : q.s
+        const s = q.d <= half ? s0 : s0 + (roadSoftS(q.i, x, z, q.d) - s0) * smoothstep(half, half + 4, q.d)
+        let road = roadOnward(q.i, s)
+        if (past > 0) road += (snow - road) * smoothstep(0, ROAD_FADE, past)
         // below a road, inside a run you can ski: the long crest
         let toe = BANK.toe
-        if (h + lift < road) {
+        if (snow < road) {
           let w = 0
           for (const k of PLAY_RUNS) {
             const p = RUNS[k]
@@ -700,7 +736,6 @@ function evaluate(x: number, z: number, r: number, off: number, full = true) {
           }
           toe += (BANK.runToe - BANK.toe) * w
         }
-        const snow = h + lift
         h = roadGround(q.i, q.d, road, snow, toe, roadGrade(q.i, s))
         // past either end, where the road meets the snow at its own height, it eases in from its flat to its edge as it
         // always did wherever the snow lies within a metre of it (nothing moves round the lift's summit terminal)
@@ -858,6 +893,8 @@ export const BIOME: Biome = {
     return S.groom > 0.4 ? 0 : 0.1 + 0.8 * S.rock
   },
   pineTint: '#c4d3dc',
+  // the shared pines keep off the T-bar's ropes and hangers (dropped after every draw: nothing else moves)
+  pineVeto: (x, z) => tbarDist(x, z) < 8,
   height: (x, z, r, off) => evaluate(x, z, r, off, false),
   color,
 }
