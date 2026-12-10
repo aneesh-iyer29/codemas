@@ -13,7 +13,7 @@ import type { ActivityCtx, ActivityInput, ActivityModule, ActPresence, CameraOut
 import { touchLayerOn } from '../../activity/input'
 import { useGame } from '../../lib/store'
 import { useMenu } from '../../ui/Menu'
-import { chairPose, LIFT_TIMING, LOAD_STAND, nextChair, PLATFORM_EXIT, rideProgress, rideTime, seatPose, UNLOAD_DECK, UNLOAD_HEADING } from '../../world/sectors/ski/liftTiming'
+import { chairPose, DECK_STAND, LIFT_TIMING, nextChair, PLATFORM_EXIT, rideProgress, rideTime, seatPose, UNLOAD_DECK, UNLOAD_HEADING, waitStand } from '../../world/sectors/ski/liftTiming'
 import type { LiftParams, SkiParams } from './entry'
 
 const DEG = Math.PI / 180
@@ -72,11 +72,14 @@ let lastPct = -1
 let firstUnload = true
 /** At the top with a window up: standing on the deck until it closes. */
 let deckWait = false
+/** Stepping off the mat calls the wait off, once the stick or keys have been let go (a held key isn't a step). */
+let moveArmed = false
 /** Where exitPose puts you: back where you waited, the platform's exit side, or the summit deck. */
 let off: 'here' | 'lodge' | 'summit' = 'here'
 /** The seat over the deck when you stepped off (feet, on the deck's top). */
 const stepOff = new THREE.Vector3()
 const g4 = [0, 0, 0, 0]
+const w4 = [0, 0, 0, 0]
 const euler = new THREE.Euler(0, 0, 0, 'YXZ')
 
 /** What the HUD and the rider's rig read: no store updates per frame. */
@@ -95,14 +98,48 @@ const skipShown = () => view.skip
 
 // ---- helpers ----------------------------------------------------------------------------------------------------------
 
-/** The first seat slot no remote rider has taken on chair c (their presence carries chair and slot). */
-function freeSlot(c: number): number {
+/**
+ * A seat on chair c no remote rider has taken (their presence carries chair and seat): `keep` if it is still ours,
+ * else the first free one; −1 if both are taken. Two riders who chose the same seat before seeing each other settle
+ * it by id: the smaller keeps it.
+ */
+function freeSlot(c: number, keep = -1): number {
+  const me = useGame.getState().profile?.id ?? ''
   const taken = [false, false]
-  forEachRemote((_id, _pose, r) => {
+  forEachRemote((id, _pose, r) => {
     const a = r.state.act
-    if (a?.k === 'lift' && a.s === c && (a.ph === 0 || a.ph === 1)) taken[a.ph] = true
+    if (a?.k !== 'lift' || a.s !== c || (a.ph !== 0 && a.ph !== 1)) return
+    if (a.ph === keep && id > me) return
+    taken[a.ph] = true
   })
-  return !taken[0] ? 0 : !taken[1] ? 1 : 0
+  if (keep >= 0 && !taken[keep]) return keep
+  return !taken[0] ? 0 : !taken[1] ? 1 : -1
+}
+
+/** The first chair from `lead` seconds on with a seat free, and the seat (a third rider waits for the following one). */
+function chairWithSeat(T: number, lead: number) {
+  let n = nextChair(T, lead)
+  let s = freeSlot(n.chair)
+  for (let k = 0; s < 0 && k < LIFT_TIMING.count; k++) {
+    n = nextChair(T, n.wait + 0.1)
+    s = freeSlot(n.chair)
+  }
+  return { chair: n.chair, wait: n.wait, slot: Math.max(0, s) }
+}
+
+/** While waiting: keep our seat; if someone else has it, the other one; if both are gone, the following chair. */
+function claimSeat(ctx: ActivityCtx<LiftParams>, T: number) {
+  const s = freeSlot(chair, slot)
+  if (s >= 0) {
+    slot = s
+    return
+  }
+  const n = chairWithSeat(T, boardAt - T + 0.1)
+  chair = n.chair
+  slot = n.slot
+  waitFrom = T
+  boardAt = T + n.wait
+  ctx.setHud({ hint: { text: 'That chair is full. Taking the next one', ring: true } })
 }
 
 /** Dev `chair=<i>`: chair i if it is on its way up, else the chair nearest halfway up. */
@@ -163,8 +200,7 @@ function hud(ctx: ActivityCtx<LiftParams>, T: number) {
  */
 async function unload(ctx: ActivityCtx<LiftParams>, v: number) {
   if (phase === 'off') return
-  seatPose(chair, slot, boardAt + RIDE, g4)
-  stepOff.set(g4[0], UNLOAD_DECK.world().top, g4[2])
+  deckSpot(v === 0)
   phase = 'off'
   // a × while skiing loads leaves you on the deck too
   off = 'summit'
@@ -175,6 +211,20 @@ async function unload(ctx: ActivityCtx<LiftParams>, v: number) {
   firstUnload = false
   if (busy()) deckWait = true
   else await skiOff(ctx, v)
+}
+
+/**
+ * Where you come off at the top: your seat's place on the deck when you ski straight off, else beside the chairs'
+ * sweep on the deck (DECK_STAND), out of the way of the chairs coming round behind you.
+ */
+function deckSpot(still: boolean) {
+  const top = UNLOAD_DECK.world().top
+  if (still) {
+    stepOff.set(DECK_STAND.x(slot), top, DECK_STAND.z)
+    return
+  }
+  seatPose(chair, slot, boardAt + RIDE, g4)
+  stepOff.set(g4[0], top, g4[2])
 }
 
 const skiAtDeck = (v: number): SkiParams => ({ x: +stepOff.x.toFixed(2), z: +stepOff.z.toFixed(2), yaw: +UNLOAD_YAW.toFixed(4), v })
@@ -222,14 +272,15 @@ const lift: ActivityModule<LiftParams> = {
     if (want !== undefined && want !== '' && Number.isFinite(Number(want))) {
       // dev: straight onto a chair already on its way up
       chair = chairOnTheWayUp(T, Math.round(Number(want)))
-      slot = freeSlot(chair)
+      slot = Math.max(0, freeSlot(chair))
       boardAt = T - rideProgress(chair, T) * RIDE
       sit(ctx)
       return
     }
-    const n = nextChair(T, 0.6)
+    const n = chairWithSeat(T, 0.6)
     chair = n.chair
-    slot = freeSlot(chair)
+    slot = n.slot
+    moveArmed = false
     waitFrom = T
     boardAt = T + n.wait
     ctx.setHud({ hint: { text: 'Chair coming', ring: true } })
@@ -239,11 +290,15 @@ const lift: ActivityModule<LiftParams> = {
   update(ctx, _dt, i) {
     const T = worldSec()
     if (phase === 'wait') {
-      // stepping off the mat calls it off
-      if (Math.abs(i.moveX) > 0.5 || Math.abs(i.moveY) > 0.5) {
+      // stepping off the mat calls it off (a key still held from walking up doesn't, until it has been let go)
+      const push = Math.max(Math.abs(i.moveX), Math.abs(i.moveY))
+      if (push < 0.2) moveArmed = true
+      else if (moveArmed && push > 0.5) {
         ctx.end('done')
         return
       }
+      // every frame up to the one we sit down on: someone else may have chosen our seat
+      claimSeat(ctx, T)
       ctx.setRing(clamp(1 - (boardAt - T) / Math.max(0.1, boardAt - waitFrom), 0, 1))
       if (T >= boardAt) sit(ctx)
       return
@@ -276,7 +331,9 @@ const lift: ActivityModule<LiftParams> = {
 
   pose(out: PoseOut) {
     if (phase === 'wait') {
-      out.pos.set(LOAD_STAND.x, LOAD_STAND.y + 1.6, LOAD_STAND.z(slot))
+      // beside the line until the chair ahead has gone by, then on the seat's spot (liftTiming.ts waitStand)
+      waitStand(slot, boardAt - worldSec(), w4)
+      out.pos.set(w4[0], w4[1] + 1.6, w4[2])
       out.yaw = UP_LINE
       out.pitch = 0
       out.pose = 'stand'
@@ -301,7 +358,8 @@ const lift: ActivityModule<LiftParams> = {
 
   camera(out: CameraOut) {
     if (phase === 'wait') {
-      waitAt.set(LOAD_STAND.x - 0.4, 1.3, LOAD_STAND.z(slot) - 0.35)
+      waitStand(slot, boardAt - worldSec(), w4)
+      waitAt.set(w4[0] - 0.4, 1.3, w4[2] - 0.35)
       aim(out, WAIT_EYE, waitAt)
       out.fov = 50
       out.near = 0.1
@@ -331,6 +389,12 @@ const lift: ActivityModule<LiftParams> = {
 
   presence(out: ActPresence) {
     out.k = 'lift'
+    // standing at the top (a window up): no chair or seat, so others draw you where you stand and nobody counts the
+    // seat as taken (entry.ts liftView, freeSlot)
+    if (phase === 'off') {
+      out.ph = 2
+      return
+    }
     out.s = chair
     out.ph = slot
   },
@@ -346,35 +410,38 @@ const lift: ActivityModule<LiftParams> = {
     deckWait = false
     setSkip(false)
     ctx?.setRing(null)
-    if (reason === 'replaced' || !ctx) return
+    if (reason === 'replaced' || !ctx) {
+      // a skip's fade runs its mid after this: nothing may start from this ride any more
+      phase = 'off'
+      return
+    }
     if (wasRiding) {
       // Get off: back to the platform before halfway; after it, onto the summit deck as at the top (ski.md §3.10),
-      // skis on and standing still once the fade has placed you
+      // skis on and standing still once the fade is dark
       const p = (worldSec() - boardAt) / RIDE
+      let mid: (() => Promise<void> | undefined) | undefined
       if (p < 0.5) {
         off = 'lodge'
         toast('Back at the lodge')
       } else {
-        seatPose(chair, slot, boardAt + RIDE, g4)
-        stepOff.set(g4[0], UNLOAD_DECK.world().top, g4[2])
+        deckSpot(true)
         off = 'summit'
         toast("You're at the summit")
         if (reason === 'button' || reason === 'escape') {
           const params = skiAtDeck(0)
-          setTimeout(() => {
-            if (!busy()) void startActivity<SkiParams>('ski', params)
-          }, 0)
+          mid = () => (busy() ? undefined : startActivity<SkiParams>('ski', params).then(() => {}))
         }
       }
       phase = 'off'
-      void ctx.transition({ out: 220, hold: 100, in: 260 })
+      void ctx.transition({ out: 220, hold: 100, in: 260, mid })
     } else if (off === 'summit' && phase === 'off') toast("You're at the summit")
   },
 
   exitPose() {
     if (off === 'lodge') return { pos: new THREE.Vector3(PLATFORM_EXIT.x, PLATFORM_EXIT.y, PLATFORM_EXIT.z), yaw: TO_LODGE }
     if (off === 'summit') return { pos: stepOff.clone(), yaw: UNLOAD_YAW }
-    return { pos: new THREE.Vector3(LOAD_STAND.x, LOAD_STAND.y, LOAD_STAND.z(slot)), yaw: UP_LINE }
+    waitStand(slot, boardAt - worldSec(), w4)
+    return { pos: new THREE.Vector3(w4[0], w4[1], w4[2]), yaw: UP_LINE }
   },
 
   Hud: LiftHud,

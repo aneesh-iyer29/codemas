@@ -73,11 +73,13 @@ const liftData = lazy(() => {
     cableParts(ridge.up, 0.04, '#2c2f36', cables)
     cableParts(ridge.down, 0.04, '#2c2f36', cables)
 
-    // the stations you can walk up to: the summit terminal's A-frame and attendant's hut, and the ridge
-    // lift's bottom station (legs and hut)
+    // the stations you can walk up to: the summit terminal's A-frame, unloading deck (you stand on it after a skip
+    // or with a window up at the top) and attendant's hut, and the ridge lift's bottom station (legs and hut)
     {
       const gy = groundHeight(LIFT.x1, LIFT.z) - 0.35
       colliders.push({ kind: 'box', x: LIFT.x1, y: gy + 2.6, z: LIFT.z, hx: 2.5, hy: 2.6, hz: 1.95 })
+      const dk = UNLOAD_DECK.world()
+      colliders.push({ kind: 'box', x: (dk.x0 + dk.x1) / 2, y: dk.top - 0.6, z: (dk.z0 + dk.z1) / 2, hx: (dk.x1 - dk.x0) / 2, hy: 0.6, hz: (dk.z1 - dk.z0) / 2 })
       colliders.push({ kind: 'box', x: LIFT.x1 - 3.5, y: gy + 1.3, z: LIFT.z - 3.2, hx: 0.95, hy: 1.3, hz: 0.95 })
       const ry = ryaw + Math.PI / 2
       const by = groundHeight(ra[0], ra[2]) - 0.3
@@ -162,7 +164,8 @@ function MovingOnLoop({ loop, count, speed, arc, prop, name, near, tint, shadow 
 /** The summit terminal of the chairlift: bullwheel on an A-frame, cowling and an unloading ramp (local: line along +X). */
 const summitTerminal = () => {
   const parts: Part[] = []
-  const wy = LIFT.wheelY
+  // the wheel where the rope turns (rope.ts: wheelY over the ground at the wheel; the terminal stands 0.35 m sunk)
+  const wy = LIFT.wheelY + 0.35
   parts.push({ geo: torusGeo(0.07, 28), color: C.steelLight, pos: [0, wy, 0], rot: [Math.PI / 2, 0, 0], scale: [LIFT.gauge, LIFT.gauge, LIFT.gauge] })
   for (const r of [0, Math.PI / 3, (2 * Math.PI) / 3]) parts.push(box([LIFT.gauge * 2, 0.08, 0.12], C.steel, [0, wy, 0], [0, r, 0]))
   parts.push(cyl(0.3, 0.6, C.steelDark, [0, wy + 0.3, 0], [0, 0, 0], 10))

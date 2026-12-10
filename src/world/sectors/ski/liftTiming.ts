@@ -21,14 +21,17 @@ export const LIFT_TIMING = {
   /** where riders board (the yellow line) and step off (over the unload ramp), on the up line */
   loadX: 334.9,
   unloadX: 533.5,
-  /** the seat: below the grip, and the two riders' places across it (it is 1.42 m wide) */
-  seatY: -2.85,
+  /**
+   * the seat's top in the chair's own frame (structures.ts chairParts; Lifts.tsx draws that frame 0.05 m over the rope
+   * point), and the two riders' places across it (it is 1.42 m wide)
+   */
+  seatY: -2.9,
   seatZ: 0.36,
   slots: [-0.36, 0.36],
 } as const
 
 const N = 512
-let lut: { len: number; tauLen: number; tau: Float64Array; sLoad: number; sUnload: number; tLoad: number; tUnload: number } | null = null
+let lut: { len: number; tauLen: number; tau: Float64Array; sLoad: number; sUnload: number; tLoad: number; tUnload: number; tClear: number } | null = null
 
 /** Arc length on the up line (the loop's first stretch, x increasing) where it reaches world x. */
 function upS(x: number) {
@@ -95,7 +98,7 @@ function table() {
     return tau[k] + (tau[k + 1] - tau[k]) * (f - k)
   }
   const sLoad = upS(T.loadX), sUnload = upS(T.unloadX)
-  lut = { len, tauLen: tau[N], tau, sLoad, sUnload, tLoad: tauAt(sLoad), tUnload: tauAt(sUnload) }
+  lut = { len, tauLen: tau[N], tau, sLoad, sUnload, tLoad: tauAt(sLoad), tUnload: tauAt(sUnload), tClear: tauAt(upS(LOAD_ASIDE.clearX)) }
   return lut
 }
 
@@ -165,16 +168,19 @@ export function rideProgress(i: number, T: number) {
 /** World x of the base bullwheel's centre and the lift line's z (for the lodge's bullwheel spin and the ramp). */
 export const LIFT_LINE = { x0: LIFT.x0, x1: LIFT.x1, z: LIFT.z, up: LIFT.z + LIFT.gauge }
 
+/** How far over the rope point Lifts.tsx draws a chair's own frame. */
+export const CHAIR_LIFT = 0.05
+
 /**
- * Rider `slot`'s place on chair i at time T: the seat's top under their hips (out[0..2]; the chair art hangs 0.05 m
- * under the grip point, Lifts.tsx) and the chair's heading (out[3]: its +Z, the way it travels, is (sin, cos)).
+ * Rider `slot`'s place on chair i at time T: the seat's top under their hips (out[0..2]) and the chair's heading
+ * (out[3]: its +Z, the way it travels, is (sin, cos)).
  */
 export function seatPose(i: number, slot: number, T: number, out: Float32Array | number[]) {
   chairPose(i, T, out)
   const c = Math.cos(out[3]), s = Math.sin(out[3])
   const lx = LIFT_TIMING.slots[slot] ?? 0, lz = LIFT_TIMING.seatZ
   out[0] += lx * c + lz * s
-  out[1] += 0.05 + LIFT_TIMING.seatY
+  out[1] += CHAIR_LIFT + LIFT_TIMING.seatY
   out[2] += -lx * s + lz * c
   return out
 }
@@ -188,6 +194,40 @@ export const LOAD_STAND = { x: LIFT_TIMING.loadX + 0.3, y: 0.3, z: (slot: number
 export const PLATFORM_EXIT = { x: 331.2, y: 0.3, z: 12.1 }
 /** Skiers step off over the deck heading for Ridge Road's start, at 2.5 m/s (ski-notes open item 4). */
 export const UNLOAD_HEADING = { x: 0.35, z: 0.94, v: 2.5 }
+
+/**
+ * Until the chair ahead of theirs has passed x 336.3 (it would sweep through them), waiting riders stand beside the
+ * yellow line, clear of the seats (z 12.9 for seat 0, 10.8 for seat 1, still on the platform), then step in onto
+ * their seat's spot over `stepIn` seconds.
+ */
+export const LOAD_ASIDE = { clearX: 336.3, z: [12.9, 10.8], stepIn: 0.6 } as const
+/** Seconds before a chair reaches the yellow line that the chair ahead of it has passed LOAD_ASIDE.clearX. */
+export function stepInLead() {
+  const L = table()
+  return L.tauLen / LIFT_TIMING.count - (L.tClear - L.tLoad)
+}
+/** A waiting rider's feet (out[0..2]) and yaw (out[3], facing up the line), `wait` s before their chair comes. */
+export function waitStand(slot: number, wait: number, out: Float32Array | number[]) {
+  const t = Math.min(1, Math.max(0, (stepInLead() - wait) / LOAD_ASIDE.stepIn))
+  const k = t * t * (3 - 2 * t)
+  out[0] = LOAD_STAND.x
+  out[1] = LOAD_STAND.y
+  out[2] = LOAD_STAND.z(slot) * k + (LOAD_ASIDE.z[slot] ?? LOAD_ASIDE.z[0]) * (1 - k)
+  out[3] = -Math.PI / 2
+  return out
+}
+/** Seconds until chair c next reaches the yellow line. */
+export function untilLoad(c: number, T: number) {
+  const L = table()
+  return mod(L.tLoad - chairTau(c, T), L.tauLen)
+}
+
+/**
+ * Where a rider arriving at the top standing still stands (a skip, a window up, Get off past halfway): on the deck
+ * beside the chairs' sweep (they carry on round the bullwheel through the seat's place every 3.7 s), the two seats'
+ * riders side by side, facing Ridge Road.
+ */
+export const DECK_STAND = { x: (slot: number) => LIFT_TIMING.unloadX + 0.4 - 0.9 * slot, z: LIFT_LINE.up + 1.2 }
 
 /**
  * Where the rider in seat `slot` of chair c is at world time T (build-ski changes 14 and 15; every client works it out
@@ -206,25 +246,25 @@ export function riderPlace(c: number, slot: number, T: number, out: Float32Array
   if (p > 1 && (p - 1) * ride < 6) {
     seatPose(c, slot, T - (p - 1) * ride, out)
     out[1] = UNLOAD_DECK.world().top
-    out[3] = Math.atan2(-UNLOAD_HEADING.x, -UNLOAD_HEADING.z)
+    out[3] = UNLOAD_YAW
     return 'deck'
   }
-  out[0] = LOAD_STAND.x
-  out[1] = LOAD_STAND.y
-  out[2] = LOAD_STAND.z(slot)
-  out[3] = -Math.PI / 2
+  waitStand(slot, untilLoad(c, T), out)
   return 'wait'
 }
+const UNLOAD_YAW = Math.atan2(-UNLOAD_HEADING.x, -UNLOAD_HEADING.z)
 
 /**
  * The summit's unloading deck under the up line, in the summit terminal's frame (local x along the line from the
  * summit wheel, y above the terminal's base at the wheel's ground less 0.35): its top sits about 0.95 m under the
  * arriving seat. `world()` gives its box and top height for the ski surface.
  */
+let deckBox: { readonly x0: number; readonly x1: number; readonly z0: number; readonly z1: number; readonly top: number } | null = null
 export const UNLOAD_DECK = {
   top: 0.84,
   world() {
+    if (deckBox) return deckBox
     const base = groundHeight(LIFT.x1, LIFT.z) - 0.35
-    return { x0: LIFT.x1 - 8, x1: LIFT.x1 - 1, z0: LIFT.z + LIFT.gauge - 1.6, z1: LIFT.z + LIFT.gauge + 1.6, top: base + UNLOAD_DECK.top }
+    return (deckBox = { x0: LIFT.x1 - 8, x1: LIFT.x1 - 1, z0: LIFT.z + LIFT.gauge - 1.6, z1: LIFT.z + LIFT.gauge + 1.6, top: base + UNLOAD_DECK.top })
   },
 }

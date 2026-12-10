@@ -270,6 +270,8 @@ const mod: ActivityModule<SkiParams> = {
     const p = (ctx.params ?? {}) as SkiParams
     startPoint(p, _start)
     startedFar = Math.hypot(_start.x - player.pos.x, _start.z - player.pos.z) > 25
+    // the deck first: a skier starting on it stands on its top, not in its collider (Lifts.tsx)
+    setPatches([UNLOAD_DECK.world()])
     S = createSki(_start.x, _start.z, _start.yaw, _start.v)
     crossLatch = false
     prev.set(S.x, S.y, S.z)
@@ -295,7 +297,6 @@ const mod: ActivityModule<SkiParams> = {
     cam = getSetting<string>('ski.cam', 'behind') === 'first' ? 'first' : 'behind'
     units = getSetting<string>('ski.units', 'mph') === 'kmh' ? 'kmh' : 'mph'
     lookYaw = lookPitch = 0
-    setPatches([UNLOAD_DECK.world()])
     rig.on = true
     rig.x = S.x
     rig.y = S.y
