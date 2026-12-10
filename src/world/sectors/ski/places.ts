@@ -11,8 +11,11 @@ import { ALM, JUMP, LIFT, SUMMIT } from '../biomes/ski'
 import { bays, type Layer, makeBag, postBays, put } from './bag'
 import { ball, both, box, C, cone, cyl, rod } from './parts'
 import { AID, ARCH, HUT, hutChimney, hutParts } from './structures'
-import { DEG, frameAt, minGround, P, yawDown } from './layout'
+import { DEG, frameAt, lowestDrawn, minGround, P, yawDown } from './layout'
 import type { SignText } from './park'
+
+/** The toboggan box's legs (props.ts tobogganBoxProp), local x and z. */
+const TOBOGGAN_LEGS = [[0.55, 0.25], [0.55, -0.25], [-0.55, 0.25], [-0.55, -0.25]] as const
 
 const lazy = <T,>(make: () => T) => {
   let v: T | null = null
@@ -323,7 +326,10 @@ export const placesData = lazy((): Layer & { texts: SignText[]; chimneys: Spot3[
       [6, -26, 'board', 0.3],
     ] as [number, number, string, number][]) {
       const p = at(SUMMIT.x + dx, SUMMIT.z + dz)
-      put(b, key, { x: p.x, y: p.y - 0.08, z: p.z, ry, ...(key === 'board' ? { color: C.teal } : {}) })
+      // the toboggan box stands on Ridge Road's rounded fill bank, where the drawn 4 m mesh runs up to 13 cm under the
+      // true snow: its legs (±0.55, ±0.25) go on the drawn snow, the lowest one 2 cm in
+      const y = key === 'toboggan' ? Math.min(p.y - 0.08, lowestDrawn(p.x, p.z, ry, TOBOGGAN_LEGS) - 0.02) : p.y - 0.08
+      put(b, key, { x: p.x, y, z: p.z, ry, ...(key === 'board' ? { color: C.teal } : {}) })
     }
     // snow fence along the back of the shelf
     const fence: [number, number][] = []

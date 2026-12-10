@@ -4,6 +4,7 @@
  * the 4 o'clock woods = world +Z). Everything here is deterministic.
  */
 import * as THREE from 'three'
+import { PLAY_RADIUS } from '../../../lib/config'
 import { groundHeight, rng } from '../../shape'
 import { polar } from '../frame'
 
@@ -51,6 +52,29 @@ export function minGround(x: number, z: number, rad: number) {
     const a = (i / 8) * Math.PI * 2
     m = Math.min(m, groundHeight(x + Math.cos(a) * rad, z + Math.sin(a) * rad))
   }
+  return m
+}
+
+/** Ground.tsx's grid: 440 cells across 2·(PLAY_RADIUS + 320) m (4 m), each split along u + w = 1. */
+const MESH = { cell: (2 * (PLAY_RADIUS + 320)) / 440, origin: -(PLAY_RADIUS + 320) }
+/** The drawn ground's height at (x, z): the 4 m mesh's facet, which cuts under the true ground on rounded tops. */
+export function meshH(x: number, z: number) {
+  const fx = (x - MESH.origin) / MESH.cell, fz = (z - MESH.origin) / MESH.cell
+  const ix = Math.floor(fx), iz = Math.floor(fz), u = fx - ix, w = fz - iz
+  const at = (i: number, k: number) => groundHeight(MESH.origin + i * MESH.cell, MESH.origin + k * MESH.cell)
+  if (u + w <= 1) {
+    const a = at(ix, iz)
+    return a + (at(ix + 1, iz) - a) * u + (at(ix, iz + 1) - a) * w
+  }
+  const c = at(ix + 1, iz + 1)
+  return c + (at(ix, iz + 1) - c) * (1 - u) + (at(ix + 1, iz) - c) * (1 - w)
+}
+
+/** The lowest drawn ground under a prop's feet at local (x, z) points, the prop at (x, z) turned to yaw: seat it there and none floats. */
+export function lowestDrawn(x: number, z: number, yaw: number, feet: readonly (readonly [number, number])[]) {
+  const c = Math.cos(yaw), s = Math.sin(yaw)
+  let m = Infinity
+  for (const [lx, lz] of feet) m = Math.min(m, meshH(x + lx * c + lz * s, z - lx * s + lz * c))
   return m
 }
 
