@@ -6,11 +6,13 @@
  *
  * Real here: the lake's prompts as its boot registers them (every hole; their `when` is the switch, on in this file
  * through the load hook), the prompt scan, and the spots' world positions (HiddenGifts' hideWorld). The gift's prompt is
- * registered here with HiddenGifts.tsx's numbers (unfound: priority 10, a 3.4 m sphere around the spot + 0.6 m; found:
- * −1 and 1.5 m), because HiddenGifts registers it from a React effect. With the lake off the holes' prompts drop out
+ * registered here with the numbers read from HiddenGifts.tsx's source (today unfound: priority 10, a 3.4 m sphere around
+ * the spot + 0.6 m; found: −1 and 1.5 m), because HiddenGifts registers it from a React effect. With the lake off the
+ * holes' prompts drop out
  * (their when() is false), so the picture before the lake's boot is the lake-off picture.
  */
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
 import { registerHooks } from 'node:module'
 import { test } from 'node:test'
 
@@ -63,8 +65,26 @@ const { SPOTS } = await import('../../src/world/places/Lake')
 type Hide = Parameters<typeof hideWorld>[0]
 useGame.setState({ mode: 'play', modal: null, phase: 'ready', prompt: null })
 
-/** HiddenGifts.tsx's gift prompt: unfound, priority 10 within a 3.4 m sphere; found, −1 within 1.5 m. */
-const GIFT = { unfound: { radius: 3.4, priority: 10 }, found: { radius: 1.5, priority: -1 }, lift: 0.6 }
+/**
+ * HiddenGifts.tsx's gift prompt, its numbers read from the source rather than copied, so a change there is checked here:
+ * today unfound, priority 10 within a 3.4 m sphere; found, −1 within 1.5 m; centred 0.6 m above the spot.
+ */
+const GIFT = (() => {
+  const src = readFileSync(new URL('../../src/world/HiddenGifts.tsx', import.meta.url), 'utf8')
+  const read = (re: RegExp, what: string) => {
+    const m = re.exec(src)
+    assert.ok(m, `HiddenGifts.tsx: no gift prompt ${what} this test can read`)
+    return m
+  }
+  const radius = read(/radius: found \? ([\d.]+) : ([\d.]+),/, 'radius')
+  const priority = read(/priority: found \? (-?[\d.]+) : (-?[\d.]+),/, 'priority')
+  const pos = read(/pos: hidePos\.clone\(\)(?:\.add\(new THREE\.Vector3\(0, (-?[\d.]+), 0\)\))?,/, 'position')
+  return {
+    unfound: { radius: Number(radius[2]), priority: Number(priority[2]) },
+    found: { radius: Number(radius[1]), priority: Number(priority[1]) },
+    lift: Number(pos[1] ?? 0),
+  }
+})()
 /** How far the gift's sphere reaches across the ice, for feet at the spot's height (the eye is 1.6 m up). */
 const reachAcross = (radius: number) => Math.sqrt(radius ** 2 - (1.6 - GIFT.lift) ** 2)
 
