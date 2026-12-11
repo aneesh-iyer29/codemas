@@ -42,7 +42,16 @@ import {
   type StarterKind,
 } from './format'
 import { houseNameProblem, NAME_BLOCKED } from './moderation'
-import { canPlace, keepOnShell, lineDir, remapPieces, snap, type PlaceCheck, type SurfaceHit } from './surfaces'
+import {
+  canPlace,
+  keepOnShell,
+  lineDir,
+  remapPieces,
+  snap,
+  wrapSpan,
+  type PlaceCheck,
+  type SurfaceHit,
+} from './surfaces'
 import type { GbRow, GingerbreadApi } from './types'
 
 export type Tool = 'place' | 'erase'
@@ -132,7 +141,10 @@ export interface EditorState {
   dropDraft(): void
   undoOp(): void
   redoOp(): void
-  /** Saves the house on the table under `name` (PLAYER_CHANGED: it isn't the signed-in player's house). */
+  /**
+   * Saves the house on the table under `name`. NOT_LOADED: open() hasn't landed (or failed); PLAYER_CHANGED: the house
+   * isn't the signed-in player's.
+   */
   bake(name: string): Promise<BakeResult>
   /** Esc: closes the open sheet or popover and returns true, else false (the framework then ends the activity). */
   escape(): boolean
@@ -171,13 +183,16 @@ function makePiece(sh: ShellV1, kind: number, s: number, u: number, v: number, r
 const OFF: PlaceCheck = { ok: false, reason: 'surface' }
 
 /**
- * A line drawn by a drag from `a` to `b` on one surface: the nearest of its 8 directions and the drag's length in
- * quarter metres (1 to 16). Null when the drag left the surface, or when it is too short to point anywhere.
+ * A line drawn by a drag from `a` to `b` on one surface of `sh`: the nearest of its 8 directions and the drag's length
+ * in quarter metres (1 to 16). Null when the drag left the surface, or when it is too short to point anywhere. On a
+ * round wall or roof a drag across the seam at the back goes the short way round.
  */
-export function lineShape(a: SurfaceHit, b: SurfaceHit): { rot: number; extra: number } | null {
+export function lineShape(sh: ShellV1, a: SurfaceHit, b: SurfaceHit): { rot: number; extra: number } | null {
   if (a.surface !== b.surface) return null
-  const du = b.u - a.u
+  let du = b.u - a.u
   const dv = b.v - a.v
+  const w = wrapSpan(sh, a.surface)
+  if (w) du -= 2 * w * Math.round(du / (2 * w))
   const L = Math.hypot(du, dv)
   if (L < GRID / 2) return null
   let rot = 0
@@ -205,9 +220,10 @@ export function createEditor(deps: EditorDeps): UseBoundStore<StoreApi<EditorSta
   // each player's next bake, by epoch ms
   const nextBake = new Map<string, number>()
   // each player's last bake that landed, numbered by `landings`: a read sent before it landed may come back without
-  // it, and one sent after has it (or knows better: the house was removed meanwhile)
+  // it, and one sent after has it (or knows better: the house was removed meanwhile). `over` is the rev it replaced
+  // (0: none), so an empty read can only be from before it when it was a first bake
   let landings = 0
-  const landed = new Map<string, { rev: number; body: HouseBody; name: string; n: number }>()
+  const landed = new Map<string, { rev: number; body: HouseBody; name: string; n: number; over: number }>()
   let moving: { i: number; before: PieceV1 } | null = null
   let cancelSave: (() => void) | null = null
 
@@ -313,7 +329,9 @@ export function createEditor(deps: EditorDeps): UseBoundStore<StoreApi<EditorSta
         moving = null
         owner = uid
         const last = uid ? landed.get(uid) : undefined
-        const mine = last && last.n > sent && (!read || last.rev > read.rev) ? last : read
+        // a read that went out before the last bake landed: an older house loses to it, and so does no house when that
+        // bake was a first (an empty read after a bake over a baked house means the house was removed since)
+        const mine = last && last.n > sent && (read ? last.rev > read.rev : !last.over) ? last : read
         const fresh = starter('blank')
         startHash = houseHash(fresh)
         const baked = mine ? { rev: mine.rev, hash: houseHash(mine.body) } : null
@@ -366,7 +384,7 @@ export function createEditor(deps: EditorDeps): UseBoundStore<StoreApi<EditorSta
 
       preview(hit, fine = false, to) {
         const s = get()
-        const drawn = to && isLine(s.kind) ? lineShape(hit, to) : null
+        const drawn = to && isLine(s.kind) ? lineShape(s.house.shell, hit, to) : null
         const rot = drawn?.rot ?? s.rot
         const extra = drawn?.extra ?? s.extra
         const [u, v] = snap(s.house.shell, hit, s.kind, fine, extra)
@@ -486,6 +504,8 @@ export function createEditor(deps: EditorDeps): UseBoundStore<StoreApi<EditorSta
 
       async bake(raw) {
         settle()
+        // the table is last visit's (or the last player's) until open() lands: nothing on it is theirs to bake
+        if (get().loading || get().failed) return { ok: false, error: 'NOT_LOADED' }
         if (baking !== null) return { ok: false, error: 'BUSY' }
         const uid = deps.userId()
         if (!uid) return { ok: false, error: 'NOT_SIGNED_IN' }
@@ -502,11 +522,12 @@ export function createEditor(deps: EditorDeps): UseBoundStore<StoreApi<EditorSta
         const problem = houseNameProblem(raw)
         if (problem) return { ok: false, error: problem === NAME_BLOCKED ? 'NAME_NOT_ALLOWED' : 'BAD_NAME', message: problem }
         baking = uid
+        const over = get().baked?.rev ?? 0
         set({ status: 'baking' })
         try {
           const r = await deps.api.save(raw, body)
           nextBake.set(uid, deps.now() + BAKE_COOLDOWN)
-          landed.set(uid, { rev: r.rev, body: cloneBody(body), name: cleanName(raw), n: ++landings })
+          landed.set(uid, { rev: r.rev, body: cloneBody(body), name: cleanName(raw), n: ++landings, over })
           baking = null
           // the table may have closed and reopened meanwhile: only while it holds this player's house does the
           // result change it (edits made while it baked stay a draft)

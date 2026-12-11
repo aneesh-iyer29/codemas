@@ -23,7 +23,15 @@ import {
   type HouseBody,
   type PieceV1,
 } from '../../src/features/gingerbread/format.ts'
-import { canPlace, lineEnd, lineLength, remapPieces, type SurfaceHit } from '../../src/features/gingerbread/surfaces.ts'
+import {
+  canPlace,
+  lineEnd,
+  lineLength,
+  remapPieces,
+  surfaceSpan,
+  wrapSpan,
+  type SurfaceHit,
+} from '../../src/features/gingerbread/surfaces.ts'
 import { NAME_BLOCKED, NAME_EMPTY } from '../../src/features/gingerbread/moderation.ts'
 import type { GbRow } from '../../src/features/gingerbread/types.ts'
 import { localGingerbread } from '../../src/features/gingerbread/api.ts'
@@ -949,9 +957,16 @@ test('a line tool draws toward where the drag ended, as long as the drag; other 
   assert.deepEqual(reach(at(a, 0.05, 0)), own)
   assert.deepEqual(reach(at(a, 0, 2, S.front)), own)
   assert.deepEqual(reach(undefined), own)
-  assert.equal(lineShape(a, at(a, 0, 2, S.front)), null)
+  const sh = r.s().house.shell
+  assert.equal(lineShape(sh, a, at(a, 0, 2, S.front)), null)
+  // a drag shorter than half a quarter metre points nowhere; from there on it draws at least a quarter metre
+  assert.equal(lineShape(sh, a, at(a, 0.1, 0)), null)
+  assert.equal(lineShape(sh, a, at(a, 0, -0.12)), null)
+  assert.deepEqual(lineShape(sh, a, at(a, 0.2, 0)), { rot: 0, extra: 1 })
+  assert.deepEqual(reach(at(a, 0.2, 0)), [0.25, 0, 0, 1])
+  assert.deepEqual(reach(at(a, -0.14, 0)), [-0.25, 0, 4, 1])
   // 16 quarter metres at most
-  assert.deepEqual(lineShape(a, at(a, 6, 0)), { rot: 0, extra: 16 })
+  assert.deepEqual(lineShape(sh, a, at(a, 6, 0)), { rot: 0, extra: 16 })
   // place adds what preview drew, and undo takes it off
   const drawn = r.s().preview(a, false, at(a, 1.5, 0))
   assert.deepEqual(drawn.check, { ok: true })
@@ -962,4 +977,109 @@ test('a line tool draws toward where the drag ended, as long as the drag; other 
   // a gumdrop ignores the drag
   r.s().setKind(K.gumdrop)
   assert.deepEqual(r.s().preview(a, false, at(a, 1.5, 1.5)), r.s().preview(a))
+})
+
+test('a line dragged across the seam at the back of a round wall or roof goes the short way round', async () => {
+  const r = rig()
+  await r.s().open(1)
+  r.s().applyStarter('tower')
+  r.s().setKind(K.piping)
+  const sh = r.s().house.shell
+  // the round wall and the cone wrap at ±half their girth; flat surfaces and the board don't wrap
+  const wall = wrapSpan(sh, S.front)
+  assert.ok(Math.abs(wall - surfaceSpan(sh, S.front)!.u) < 1e-9 && wall > 4)
+  assert.ok(wrapSpan(sh, S.roofA) > 5)
+  assert.equal(wrapSpan(sh, S.board), 0)
+  const cottage = starter('cottage').shell
+  for (let f = 0; f <= 9; f++) assert.equal(wrapSpan(cottage, f), 0, `cottage surface ${f}`)
+  const hit = (surface: number, u: number, v: number): SurfaceHit => ({ surface, u, v, t: 1 })
+  // 1 m to the right across the seam (u jumps from +girth/2 to −girth/2), and back
+  const a = hit(S.front, wall - 0.4, 1)
+  const b = hit(S.front, -wall + 0.6, 1)
+  assert.deepEqual(lineShape(sh, a, b), { rot: 0, extra: 4 })
+  assert.deepEqual(lineShape(sh, b, a), { rot: 4, extra: 4 })
+  // a diagonal across it, and a drag that doesn't cross it is unchanged
+  assert.deepEqual(lineShape(sh, a, hit(S.front, -wall + 0.6, 2)), lineShape(sh, a, hit(S.front, wall + 0.6, 2)))
+  assert.deepEqual(lineShape(sh, hit(S.front, 0, 1), hit(S.front, 1, 1)), { rot: 0, extra: 4 })
+  // the cone too
+  const roof = wrapSpan(sh, S.roofA)
+  assert.deepEqual(lineShape(sh, hit(S.roofA, -roof + 0.2, 1), hit(S.roofA, roof - 0.55, 1)), { rot: 4, extra: 3 })
+  // the piece preview draws runs 1 m from its start
+  const p = r.s().preview(a, false, b).piece!
+  assert.deepEqual([p[4], p[6]], [0, 4])
+  assert.ok(Math.abs(lineEnd(p)[0] - p[2] * UNIT - 1) < 1e-9)
+})
+
+test('Bake answers NOT_LOADED while open() reads and after a failed read, and sends nothing', async (t) => {
+  t.mock.method(console, 'error', () => {})
+  const r = rig({ mine: row(starter('chalet'), 3), slowMine: true })
+  const first = r.s().open(1)
+  assert.deepEqual(await r.s().bake('Mint Nook'), { ok: false, error: 'NOT_LOADED' })
+  r.letMine()
+  await first
+  assert.equal(gumdrop(r, 0), true)
+  // a reopen that fails leaves last visit's table on show: still not this visit's to bake
+  r.failNext()
+  const second = r.s().open(2)
+  assert.deepEqual(await r.s().bake('Mint Nook'), { ok: false, error: 'NOT_LOADED' })
+  r.letMine()
+  await second
+  assert.equal(r.s().failed, true)
+  assert.deepEqual(await r.s().bake('Mint Nook'), { ok: false, error: 'NOT_LOADED' })
+  assert.equal(r.saves.length, 0)
+  assert.equal(r.s().status, 'draft')
+  // a first open that fails after a change of player: NOT_LOADED, not PLAYER_CHANGED
+  r.become('local-other')
+  r.failNext()
+  const third = r.s().open(2)
+  r.letMine()
+  await third
+  assert.deepEqual(await r.s().bake('Mint Nook'), { ok: false, error: 'NOT_LOADED' })
+  // loaded again, it bakes
+  const fourth = r.s().open(2)
+  r.letMine()
+  await fourth
+  assert.equal(gumdrop(r, 1), true)
+  assert.deepEqual(await r.s().bake('Ay Nook'), { ok: true, rev: 1, hidden: false })
+  assert.deepEqual(r.saves.map(([n, , who]) => [n, who]), [['Ay Nook', 'local-other']])
+})
+
+test("a first bake landing while a reopen reads goes on the table, though the read found nothing", async () => {
+  const r = rig({ slow: true, slowMine: true })
+  const first = r.s().open(1)
+  r.letMine()
+  await first
+  assert.equal(gumdrop(r, 0), true)
+  const edited = houseHash(r.s().house)
+  const baking = r.s().bake('Ay Nook')
+  await tick()
+  r.s().close()
+  const again = r.s().open(1)
+  r.release()
+  assert.deepEqual(await baking, { ok: true, rev: 1, hidden: false })
+  r.letMine()
+  await again
+  assert.equal(r.s().baked?.rev, 1)
+  assert.equal(houseHash(r.s().house), edited)
+  assert.deepEqual([r.s().status, r.s().name, r.s().sheet], ['baked', 'Ay Nook', null])
+})
+
+test('a reopen read that comes back empty after a bake over a baked house landed means it was removed', async () => {
+  const r = rig({ mine: row(starter('chalet'), 3), slow: true, slowMine: true, lateRead: true })
+  const first = r.s().open(1)
+  r.letMine()
+  await first
+  assert.equal(gumdrop(r, 0), true)
+  const baking = r.s().bake('Mint Nook')
+  await tick()
+  r.s().close()
+  // the reopen's read goes out before the bake lands; the house is removed after it lands, before the read is answered
+  const again = r.s().open(1)
+  r.release()
+  assert.equal((await baking).ok, true)
+  r.rows.delete('local-me')
+  r.letMine()
+  await again
+  assert.equal(r.s().baked, null)
+  assert.deepEqual([r.s().status, r.s().name], ['new', ''])
 })

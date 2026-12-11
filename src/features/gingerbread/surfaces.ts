@@ -341,6 +341,13 @@ export function surfaceSpan(sh: ShellV1, s: number): { u: number; v0: number; v1
   }
 }
 
+/** A round wall's or round roof's u half-span: u wraps round from +that to −that. 0 for every other surface. */
+export function wrapSpan(sh: ShellV1, s: number): number {
+  const f = surfaces(sh)[s]
+  if (!f || f.kind === 'plane' || f.kind === 'board') return 0
+  return f.kind === 'cyl' ? Math.PI * f.R : Math.PI * f.Re
+}
+
 /** A flat surface's outline in (u, v), counter-clockwise (a copy); null for the board, curved surfaces and missing ones. */
 export function planePoly(sh: ShellV1, s: number): number[] | null {
   const f = surfaces(sh)[s]
@@ -797,11 +804,10 @@ export function hitPiece(h: HouseBody, ro: Vec3, rd: Vec3): { index: number; t: 
 export function snap(sh: ShellV1, hit: SurfaceHit, kind: number, fine: boolean, extra = 0): [u: number, v: number] {
   const g = fine ? 1 : 2
   let u = hit.u
-  const span = surfaceSpan(sh, hit.surface)
-  const f = surfaces(sh)[hit.surface]
-  if (f && f.kind !== 'plane' && f.kind !== 'board' && span) {
-    if (u > span.u) u -= 2 * span.u
-    else if (u < -span.u) u += 2 * span.u
+  const w = wrapSpan(sh, hit.surface)
+  if (w) {
+    if (u > w) u -= 2 * w
+    else if (u < -w) u += 2 * w
   }
   let v = hit.v
   if (kind === K.window) v -= openingSize(kind, extra)[1] / 2
