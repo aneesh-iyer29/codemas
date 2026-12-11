@@ -402,7 +402,7 @@ export function roadHeight(i: number, s: number) {
     roadsBusy = true
     const nat = (r: number, lat: number) => {
       const [x, z] = rl(r, lat)
-      return evaluate(x, z, r, lat / r, false) + drift(x, z) + edgeHill(x, z, r)
+      return nestedHeight(x, z, r, lat / r) + drift(x, z) + edgeHill(x, z, r)
     }
     const pts = ROADS[i].pts
     const h = ROADS[i].h
@@ -571,6 +571,22 @@ const bell = (d: number, rad: number) => (d >= rad ? 0 : 0.5 + 0.5 * Math.cos((M
 
 /** Scratch values written by evaluate() for the colour/density functions. */
 const S = { groom: 0, glade: 0, rock: 0, park: 0 }
+
+/**
+ * evaluate()'s height alone, from inside another evaluate(): the roads' and terraces' first-use setups run one at
+ * fixed points, and it writes S too, so the outer call's values are put back after it. Without that, the first
+ * point that set them up lost its glade, rock and groom, and the shared forest grown in node, where nothing has set
+ * them up yet, was not the browser's (3019 pines instead of 3067, most of them moved).
+ */
+function nestedHeight(x: number, z: number, r: number, off: number) {
+  const groom = S.groom, glade = S.glade, rock = S.rock, park = S.park
+  const h = evaluate(x, z, r, off, false)
+  S.groom = groom
+  S.glade = glade
+  S.rock = rock
+  S.park = park
+  return h
+}
 
 function evaluate(x: number, z: number, r: number, off: number, full = true) {
   const lat = r * off
@@ -755,7 +771,7 @@ function evaluate(x: number, z: number, r: number, off: number, full = true) {
       inTerrace = true
       terraceH = TERRACES.map(([tx, tz]) => {
         const tr = Math.sqrt(tx * tx + tz * tz)
-        return evaluate(tx, tz, tr, Math.atan2(tz, tx), false) + edgeHill(tx, tz, tr)
+        return nestedHeight(tx, tz, tr, Math.atan2(tz, tx)) + edgeHill(tx, tz, tr)
       })
       inTerrace = false
     }
