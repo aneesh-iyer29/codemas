@@ -130,19 +130,33 @@ function keys(input: Readonly<ActivityInput>) {
   if (s.sheet || s.loading || s.failed) return
   const pr = input.pressed
   const shift = input.boost
+  // an edit from the keys is input too: the idle spin waits for it like for a drag
+  let used = !!(pr.KeyZ || pr.KeyY || pr.KeyB || pr.KeyR || pr.Delete || pr.Backspace || pr.BracketLeft || pr.BracketRight)
+  used ||= input.confirmPressed
   if (pr.KeyZ) (shift ? redo : undo)()
   if (pr.KeyY) redo()
-  if (pr.KeyB) s.setSheet('name')
+  // nothing to bake while it bakes or once it's baked (the Bake button is off then too)
+  if (pr.KeyB && s.status !== 'baking' && s.status !== 'baked') s.setSheet('name')
   if (pr.KeyR) rotate(shift ? -1 : 1)
   if (pr.Delete || pr.Backspace) removeSelected()
   if (pr.BracketLeft || pr.BracketRight) {
     const n = TABS.length
     useBuildUi.setState({ tab: (useBuildUi.getState().tab + (pr.BracketRight ? 1 : -1) + n) % n })
   }
-  for (let i = 0; i < DIGITS.length; i++) if (pr[DIGITS[i]]) pickTile(useBuildUi.getState().tab, i)
+  for (let i = 0; i < DIGITS.length; i++) {
+    if (!pr[DIGITS[i]]) continue
+    used = true
+    pickTile(useBuildUi.getState().tab, i)
+  }
   if (input.confirmPressed) hooks.act?.()
   const sel = gameEditor().getState().selected
-  if (sel !== null) for (const a of ARROWS) if (pr[a]) nudge(sel, NUDGE[a][0], NUDGE[a][1], shift)
+  if (sel !== null)
+    for (const a of ARROWS) {
+      if (!pr[a]) continue
+      used = true
+      nudge(sel, NUDGE[a][0], NUDGE[a][1], shift)
+    }
+  if (used) noteInput()
 }
 
 const buildModule: ActivityModule<BuildParams> = {
@@ -168,11 +182,14 @@ const buildModule: ActivityModule<BuildParams> = {
       useBuildUi.setState({ tab: 3 })
     }
     lastDetail = undefined
+    // the station prompts' wording next time (Build or Decorate) comes from this visit's read once it lands: until
+    // then the editor still holds what it had before
+    let reading = false
     const detail = () => {
       const s = ed.getState()
-      // the station prompts' wording next time: Build or Decorate
       const uid = kernel.userId()
-      if (uid && !s.loading && !s.failed) setHasHouse(uid, !!s.baked)
+      if (s.loading) reading = true
+      else if (reading && uid && !s.failed) setHasHouse(uid, !!s.baked)
       const d = statusWord(s.status, s.loading)
       if (d === lastDetail) return
       lastDetail = d

@@ -9,7 +9,7 @@ import * as THREE from 'three'
 import { create } from 'zustand'
 import { canvasGestures } from '../../activity'
 import { groundHeight } from '../../world/shape'
-import { CAM, HOUSE_Z, MODEL_SCALE, type HouseBody } from './format'
+import { BOARD_T, CAM, HOUSE_Z, MODEL_SCALE, type HouseBody } from './format'
 import { POI_X, POI_YAW, POI_Z, STAND_X, STAND_YAW, STATIONS, TURNTABLE_TOP, poiToWorld } from './plots'
 import { hitPiece, hitSurface, type SurfaceHit } from './surfaces'
 
@@ -103,7 +103,9 @@ const UP = new THREE.Vector3(0, 1, 0)
 /** Puts the model on its station's turntable at the current turn. Its front faces the builder at turn 0. */
 export function placeModel() {
   const st = stationWorld(view.station)
-  _p.set(st.tx, st.top, st.tz)
+  // the model's origin is its board's top: the board rests on the turntable's disc, not level with its top (they'd
+  // z-fight); picking and the camera's target follow the model's matrix
+  _p.set(st.tx, st.top + BOARD_T * MODEL_SCALE, st.tz)
   _q.setFromAxisAngle(UP, POI_YAW + Math.PI / 2 + view.spin)
   model.matrix.compose(_p, _q, _s)
   model.updateMatrixWorld(true)

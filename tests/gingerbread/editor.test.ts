@@ -625,6 +625,42 @@ test('the autosave never keeps a move preview, and close cancels a move', async 
   assert.equal(r.s().undo.length, 0)
 })
 
+test('Esc on the draft card keeps editing the draft; unanswered, the card lets nothing write over it', async () => {
+  const a = rig()
+  await a.s().open(1)
+  a.s().setKind(K.gumdrop)
+  a.s().place(spots(a.s().house, K.gumdrop, S.board, grid(-3, 3), grid(-3, 3))[0])
+  a.s().close()
+  const drafted = a.s().house
+  const baked = starter('chalet')
+  // Esc answers Keep editing: the draft goes on the table (undoable), and the autosave then writes it
+  const b = rig({ mine: row(baked, 3) })
+  for (const [key, v] of a.store) b.store.set(key, v)
+  await b.s().open(1)
+  assert.equal(b.s().sheet, 'draft')
+  assert.equal(b.s().escape(), true)
+  assert.equal(b.s().sheet, null)
+  assert.equal(b.s().pending, null)
+  assert.equal(houseHash(b.s().house), houseHash(drafted))
+  b.fire()
+  assert.equal(houseHash(parseHouse((b.draft() as { house: unknown }).house)!), houseHash(drafted))
+  assert.equal(b.s().escape(), false, 'the next Esc leaves')
+  // with the card up, an edit (an undo, a key) and leaving keep last visit's draft as it was
+  const c = rig({ mine: row(baked, 3) })
+  for (const [key, v] of a.store) c.store.set(key, v)
+  const stored = JSON.stringify(c.draft())
+  await c.s().open(1)
+  assert.equal(c.s().sheet, 'draft')
+  c.s().setKind(K.gumdrop)
+  c.s().place(spots(c.s().house, K.gumdrop, S.board, grid(-3, 3), grid(-3, 3))[1])
+  c.fire()
+  assert.equal(JSON.stringify(c.draft()), stored, 'the autosave writes nothing while the card asks')
+  c.s().close()
+  assert.equal(JSON.stringify(c.draft()), stored, 'nor does leaving')
+  await c.s().open(1)
+  assert.equal(c.s().sheet, 'draft', 'next time the card asks again')
+})
+
 test('the draft card never forgets the draft of a player it was not opened for', async () => {
   const r = rig({ user: 'local-a', rows: [row(starter('chalet'), 3, 'Mint Nook', 'local-a')] })
   await r.s().open(1)

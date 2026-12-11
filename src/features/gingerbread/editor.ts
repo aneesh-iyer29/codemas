@@ -146,7 +146,10 @@ export interface EditorState {
    * isn't the signed-in player's.
    */
   bake(name: string): Promise<BakeResult>
-  /** Esc: closes the open sheet or popover and returns true, else false (the framework then ends the activity). */
+  /**
+   * Esc: closes the open sheet or popover and returns true (the draft card answers Keep editing), else false (the
+   * framework then ends the activity).
+   */
   escape(): boolean
 }
 
@@ -248,7 +251,9 @@ export function createEditor(deps: EditorDeps): UseBoundStore<StoreApi<EditorSta
       cancelSave?.()
       cancelSave = null
       if (!owner || deps.userId() !== owner) return
-      const { baked } = get()
+      const { baked, pending } = get()
+      // the draft card still asks about last visit's draft: nothing is written over it until the player chooses
+      if (pending) return
       const house = committed()
       if (baked && houseHash(house) === baked.hash) deps.kv.write(draftKey(owner), undefined)
       else deps.kv.write(draftKey(owner), { house: JSON.parse(serializeHouse(house)), baseRev: baked?.rev ?? 0 })
@@ -553,8 +558,11 @@ export function createEditor(deps: EditorDeps): UseBoundStore<StoreApi<EditorSta
       },
 
       escape() {
-        if (!get().sheet) return false
-        set({ sheet: null })
+        const { sheet } = get()
+        if (!sheet) return false
+        // Esc on the draft card is its primary answer, Keep editing: closing it alone would leave the draft unchosen
+        if (sheet === 'draft') get().keepDraft()
+        else set({ sheet: null })
         return true
       },
     }
