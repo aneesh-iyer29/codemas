@@ -131,20 +131,31 @@ test('near the run is within 450 m of its centreline', () => {
 /** The drawn snow under world (x, z): the run's surface on it, the glide's ground off it. */
 const uv = { s: 0, d: 0 }
 const snow = (x: number, z: number) => (courseUV(x, z, uv) && uv.s <= RUN_LEN && Math.abs(uv.d) <= halfWidth(uv.s) + SHOULDER ? runSurfaceY(uv.s, uv.d, x, z) : glideY(x, z))
-/** The runners' four ends, sled-local (x ±0.21, z from −0.50 to +0.54: sledProp.ts), and each one's gap to the snow (m)
- *  under the rider's pose: three's 'YXZ' order (yaw, then pitch, then roll), as riderFrame sets it. */
-const ENDS = [[-0.21, -0.5], [0.21, -0.5], [-0.21, 0.54], [0.21, 0.54]]
+/** The drawn sled's lowest corners, as its geometry has them (the runners' steel soles, the bottom of riderGeometry:
+ *  sledProp.ts), and each one's gap to the snow (m) with the rider's mesh posed as riderFrame poses it (its place and
+ *  angles, in riderMesh's own order). */
+const SOLE = (() => {
+  const p = riderGeometry().getAttribute('position')
+  let lo = Infinity
+  for (let i = 0; i < p.count; i++) lo = Math.min(lo, p.getY(i))
+  const at = new Map<string, THREE.Vector3>()
+  for (let i = 0; i < p.count; i++)
+    if (p.getY(i) < lo + 1e-6) at.set(`${p.getX(i).toFixed(3)} ${p.getZ(i).toFixed(3)}`, new THREE.Vector3(p.getX(i), p.getY(i), p.getZ(i)))
+  return [...at.values()]
+})()
+const posed = riderMesh(), corner = new THREE.Vector3()
 function soleGaps(): number[] {
-  const cy = Math.cos(rider.yaw), sy = Math.sin(rider.yaw), cp = Math.cos(rider.pitch), sp = Math.sin(rider.pitch)
-  const cr = Math.cos(rider.roll), sr = Math.sin(rider.roll)
-  return ENDS.map(([lx, lz]) => {
-    const x1 = lx * cr, y1 = lx * sr
-    const y2 = y1 * cp - lz * sp, z2 = y1 * sp + lz * cp
-    return rider.y + y2 - snow(rider.x + x1 * cy + z2 * sy, rider.z - x1 * sy + z2 * cy)
+  posed.position.set(rider.x, rider.y, rider.z)
+  posed.rotation.set(rider.pitch, rider.yaw, rider.roll)
+  posed.updateMatrix()
+  return SOLE.map((c) => {
+    corner.copy(c).applyMatrix4(posed.matrix)
+    return corner.y - snow(corner.x, corner.z)
   })
 }
 
 test('its runners sit on the drawn snow through the banks: every end within 5 cm on every frame of a ride', () => {
+  assert.equal(SOLE.length, 8, 'two soles, four corners each')
   for (const r of [0, 0.5, 1]) {
     startRider(always(r))
     let worst = 0, at = 0, frames = 0
@@ -152,11 +163,14 @@ test('its runners sit on the drawn snow through the banks: every end within 5 cm
       stepRider(1 / 60, true, true, always(0.5))
       if (rider.phase !== 'ride') break
       frames++
-      for (const g of soleGaps())
+      for (const g of soleGaps()) {
+        // (a gap that isn't a number would never measure worse than the last)
+        assert.ok(Number.isFinite(g), `cap ${rider.cap.toFixed(2)}: no pose to measure at s ${rider.s.toFixed(1)} (pitch ${rider.pitch}, roll ${rider.roll})`)
         if (Math.abs(g) > Math.abs(worst)) {
           worst = g
           at = rider.s
         }
+      }
     }
     assert.ok(frames > 60 * 40, `a whole ride: ${frames} frames`)
     assert.ok(Math.abs(worst) <= 0.05, `cap ${rider.cap.toFixed(2)}: a runner end ${(worst * 100).toFixed(1)} cm off the snow at s ${at.toFixed(1)}`)
