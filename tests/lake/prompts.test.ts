@@ -67,7 +67,8 @@ useGame.setState({ mode: 'play', modal: null, phase: 'ready', prompt: null })
 
 /**
  * HiddenGifts.tsx's gift prompt, its numbers read from the source rather than copied, so a change there is checked here:
- * today unfound, priority 10 within a 3.4 m sphere; found, −1 within 1.5 m; centred 0.6 m above the spot.
+ * today unfound, priority 10 within a 3.4 m sphere; found, −1 within 1.5 m; centred 0.6 m above the spot. Its reach must
+ * be a sphere's: `reachAcross` below measures one.
  */
 const GIFT = (() => {
   const src = readFileSync(new URL('../../src/world/HiddenGifts.tsx', import.meta.url), 'utf8')
@@ -79,6 +80,7 @@ const GIFT = (() => {
   const radius = read(/radius: found \? ([\d.]+) : ([\d.]+),/, 'radius')
   const priority = read(/priority: found \? (-?[\d.]+) : (-?[\d.]+),/, 'priority')
   const pos = read(/pos: hidePos\.clone\(\)(?:\.add\(new THREE\.Vector3\(0, (-?[\d.]+), 0\)\))?,/, 'position')
+  assert.equal(read(/reach: '(\w+)',/, 'reach')[1], 'sphere', "HiddenGifts.tsx: the gift prompt's reach is no longer the sphere this test measures")
   return {
     unfound: { radius: Number(radius[2]), priority: Number(priority[2]) },
     found: { radius: Number(radius[1]), priority: Number(priority[1]) },
@@ -169,6 +171,10 @@ test('a found gift steps back as HiddenGifts means it to: "Fish for gifts" takes
     assert.ok(n > 300, `${s.id}: the Reopen disc (${n} points)`)
     // at the fishing hole, poi-1's prompt (priority 0 to Reopen's −1) takes the half toward its seat
     assert.ok(kept > n / 4, `${s.id}: Reopen still shows on ${kept} of its ${n} points`)
+    if (s.id === 'fishing-hole') {
+      const fish = was.filter((p, i) => p === 'gift-1' && after[i] === 'fish-poi-1').length
+      assert.ok(fish > n / 4, `fishing-hole: "Fish for gifts" takes ${fish} of the Reopen disc's ${n} points (a found gift steps back for it)`)
+    }
     // only a lake hole's prompt ever takes a Reopen point
     assert.deepEqual([...new Set(was.flatMap((p, i) => (p === 'gift-1' && after[i] !== 'gift-1' ? [after[i]] : [])))].filter((id) => !id.startsWith('fish-')), [])
   })

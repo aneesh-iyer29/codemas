@@ -24,7 +24,11 @@ import { cutBlockers, cutShot } from './cutaway'
 import { pileLand, pileView } from './pileView'
 
 type Params = { hole?: string }
-type Progress = { v: 1; gifts: number; boots: number; fish: number }
+/**
+ * The lake's saved progress. `owed`: the first gift's cutaway was put off (its answer came late: see endReveal), so the
+ * next gift has it, on this device or another, after a reload too.
+ */
+type Progress = { v: 1; gifts: number; boots: number; fish: number; owed?: true }
 
 const DEG = Math.PI / 180
 const PITCH0 = -32 * DEG
@@ -51,11 +55,6 @@ const CUT_LAND = 0.45
  */
 let cut = -1
 let firstGift = false
-/**
- * Your first gift's cutaway, put off: the tree's late answer made that gift golden after its card named it plain, so
- * your next gift has the cutaway instead. It still plays once.
- */
-let cutOwed = false
 const cutEye = new THREE.Vector3()
 const cutTarget = new THREE.Vector3()
 const cutBlock: number[] = []
@@ -118,17 +117,25 @@ function loadProg() {
   const gen = ++progGen
   prog = { v: 1, gifts: 0, boots: 0, fish: 0 }
   progLoaded = false
-  cutOwed = false
   loadProgress<Progress>('lake', prog)
     .then((p) => {
       if (gen !== progGen) return
-      if (p && p.v === 1) prog = { v: 1, gifts: p.gifts | 0, boots: p.boots | 0, fish: p.fish | 0 }
+      if (p && p.v === 1) prog = { v: 1, gifts: p.gifts | 0, boots: p.boots | 0, fish: p.fish | 0, ...(p.owed === true ? { owed: true as const } : {}) }
       progLoaded = true
     })
     .catch(() => {})
 }
 loadProg()
 kernel.onUser(() => loadProg())
+
+/** Puts the first-gift cutaway off to the next gift, or spends it: saved with the progress, so a reload keeps it. */
+function setOwed(owed: boolean) {
+  if (!!prog.owed === owed || !progLoaded) return
+  const next: Progress = { v: 1, gifts: prog.gifts, boots: prog.boots, fish: prog.fish }
+  if (owed) next.owed = true
+  prog = next
+  void saveProgress('lake', prog).catch(() => {})
+}
 
 const wait = (ms: number) => new Promise<void>((r) => setTimeout(r, ms))
 /** Haptics only after a touch (Chrome logs a refusal before any tap; iOS ignores it). */
@@ -220,7 +227,7 @@ function tipFor(phase: number): string | null {
 
 function startReveal() {
   const s = run.sim!
-  firstGift = s.kind === KIND.GIFT && ((progLoaded && prog.gifts === 0) || cutOwed)
+  firstGift = s.kind === KIND.GIFT && progLoaded && (prog.gifts === 0 || !!prog.owed)
   run.reveal = 1
   run.revealT = 0
   run.kind = s.kind
@@ -324,13 +331,15 @@ function endReveal() {
   useFishUi.setState({ card: null })
   nextCast(run.sim!, rand)
   // your first gift ever: two seconds at the tree to watch it land. Never under reduced motion; not when it lands in a
-  // slot kept clear of an unsolved hide, which a full pile's replacement can do (it isn't drawn there); and not when
-  // the tree's answer came after the card and made it golden: the card named it plain, and the cut would show it
-  // golden, with a halo. That last one only puts it off: your next gift has the cutaway instead (whichever reason
-  // stops that one, it stays owed until a cutaway plays)
-  if (firstGift && result && !failed && result.gift.golden === run.golden && !prefersReducedMotion() && !currentAvoid().includes(result.gift.slot)) startCut(result.gift.slot)
-  if (cut >= 0) cutOwed = false
-  else if (firstGift && result && !failed && result.gift.golden !== run.golden) cutOwed = true
+  // slot kept clear of an unsolved hide, which a full pile's replacement can do (it isn't drawn there); not when the
+  // tree refused it; and not when its answer came late: after the card ended (no slot to look at yet), or after the
+  // card went up and made it golden (the card named it plain, and the cut would show it golden, with a halo). A late
+  // answer only puts it off, when it's the only reason: your next gift has the cutaway instead (whichever reason stops
+  // that one, it stays owed until a cutaway plays)
+  const could = firstGift && !failed && !prefersReducedMotion() && !(result && currentAvoid().includes(result.gift.slot))
+  if (could && result && result.gift.golden === run.golden) startCut(result.gift.slot)
+  if (cut >= 0) setOwed(false)
+  else if (could && (!result || result.gift.golden !== run.golden)) setOwed(true)
   firstGift = false
   // the press that skipped the card doesn't start the next drop
   armed = false
