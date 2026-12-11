@@ -3,9 +3,10 @@
  * wall, fence and hedge segment drawn inside the world's edge wall has a collider along it, out to its drawn ends
  * within its family's overhang, the sled run's margin included: the course review (2026-12-10) found two walls by the
  * run with none, a fence by it 2.4 m bare, and the broken fence's two level boxes 1.25 m out of step with its pieces.
- * And the other way round: in the run's margin a collider stands only under something drawn there. The treeline's
- * walker boxes along the steep follow the drawn ground (they were level boxes 21 m long on a 20–29% grade, buried at
- * one end and an invisible ledge at the other).
+ * And the other way round: within 15 m of the run a collider stands only under something drawn there (in its margin,
+ * under a boundary piece). The treeline's walker boxes along the steep, as mounted, follow the drawn ground (they were
+ * level boxes 21 m long on a 20–29% grade, buried at one end and an invisible ledge at the other) and shut the drawn
+ * row to the top.
  */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
@@ -13,8 +14,8 @@ import * as THREE from 'three'
 import { BUILD, familyBoxes } from '../../src/world/sectors/mill/families'
 import { buildLayout, FAMILIES, meshH, pastRun, type CShape, type Family } from '../../src/world/sectors/mill/layout'
 import { ridgeGeometry } from '../../src/world/sectors/mill/props'
-import { TREELINE_COL, treelineBoxes } from '../../src/world/sectors/mill/courseArt'
-import { frameAt, halfWidth, SHOULDER, type RunFrame } from '../../src/world/sectors/mill/run'
+import { buildColliders, buildFirs } from '../../src/world/sectors/mill/courseArt'
+import { courseUV, frameAt, halfWidth, SHOULDER, type RunFrame } from '../../src/world/sectors/mill/run'
 import type { Item, Prop } from '../../src/world/sectors/scatter'
 
 const props = Object.fromEntries(FAMILIES.map((f) => [f, BUILD[f]()])) as Record<Family, Prop>
@@ -102,7 +103,9 @@ test('drawn segments are collided out to their drawn ends, by the sled run as an
     for (const [len, tip] of [[q.lead, q.tipA], [q.tail, q.tipB]] as const) {
       // the one far hedge whose last bush stands at the edge wall's foot (r 590), where the wall stops a walker anyway
       if (f === 'hedgeFar' && Math.hypot(tip.x, tip.z) > 589 && len <= 1) continue
-      if (len > TIP[f]) over.push(`${at(f, it)} bare ${len.toFixed(2)} m at (${tip.x.toFixed(1)}, ${tip.z.toFixed(1)})`)
+      // by the run a hedge's end is its run box's, which carries on RUN_COL's 0.28 m past it
+      const tol = f === 'hedge' && pastRun(tip.x, tip.z) < 15 ? 0.3 : TIP[f]
+      if (len > tol) over.push(`${at(f, it)} bare ${len.toFixed(2)} m at (${tip.x.toFixed(1)}, ${tip.z.toFixed(1)})`)
     }
     // inner gaps where two boxes meet are narrower than a walker (capsule radius 0.38 m)
     if (q.inner > 0.3) over.push(`${at(f, it)} a gap of ${q.inner.toFixed(2)} m inside`)
@@ -128,22 +131,25 @@ test('the review\'s segments by the run, and the broken fence, are collided end 
   }
 })
 
-test('by the sled run, a collider stands in its margin only under something drawn there: no invisible wall beside the run', () => {
-  // the margin: within SHOULDER + 2 of the run's edge, where only boundary pieces drawn by their middles reach
+test('by the sled run, a collider stands within 15 m of it only under something drawn there: no invisible wall beside the run', () => {
+  // the margin: within SHOULDER + 2 of the run's edge, where only boundary pieces drawn by their middles reach; past it,
+  // to 15 m, anything drawn (a wall's run box ran on 0.44 m past its drawn end there, and a far hedge's stood where
+  // none of its segments is drawn)
   const bound = SHOULDER + 2
-  const feet = (['hedge', 'hedgeFar', 'wall', 'fence', 'gate', 'stile', 'hurdle'] as const).flatMap((f) =>
+  const BOUNDARY = new Set<Family>(['hedge', 'hedgeFar', 'wall', 'fence', 'gate', 'stile', 'hurdle'])
+  const feet = FAMILIES.filter((f) => boxes[f]).flatMap((f) =>
     L.items[f].map((it) => {
       o.position.set(it.x, it.y, it.z)
       o.rotation.set(it.rx ?? 0, it.ry ?? 0, it.rz ?? 0)
       const s = it.s ?? 1
       o.scale.set(it.sx ?? s, it.sy ?? s, it.sz ?? s)
       o.updateMatrix()
-      return { inv: o.matrix.clone().invert(), box: boxes[f]!, it }
+      return { inv: o.matrix.clone().invert(), box: boxes[f]!, it, edge: BOUNDARY.has(f) }
     }),
   )
-  const under = (x: number, z: number) =>
-    feet.some(({ inv, box, it }) => {
-      if (Math.hypot(x - it.x, z - it.z) > 6) return false
+  const under = (x: number, z: number, margin: boolean) =>
+    feet.some(({ inv, box, it, edge }) => {
+      if ((margin && !edge) || Math.hypot(x - it.x, z - it.z) > 6) return false
       p.set(x, meshH(x, z) + 0.6, z).applyMatrix4(inv)
       return p.x >= box.min.x - 0.1 && p.x <= box.max.x + 0.1 && p.z >= box.min.z - 0.1 && p.z <= box.max.z + 0.1
     })
@@ -162,9 +168,10 @@ test('by the sled run, a collider stands in its margin only under something draw
         }
     } else pts.push([sh.x, sh.z])
     for (const [x, z] of pts) {
-      if (pastRun(x, z) >= bound) continue
-      inMargin++
-      if (!under(x, z)) {
+      const past = pastRun(x, z)
+      if (past >= 15) continue
+      if (past < bound) inMargin++
+      if (!under(x, z, past < bound)) {
         stray.push(`${sh.kind} at (${sh.x.toFixed(1)}, ${sh.z.toFixed(1)}): (${x.toFixed(1)}, ${z.toFixed(1)}) is ${pastRun(x, z).toFixed(2)} m past the run's edge`)
         break
       }
@@ -175,7 +182,9 @@ test('by the sled run, a collider stands in its margin only under something draw
 })
 
 test('the treeline walker boxes along the steep follow the drawn ground and cover the row from s 273 to 315 on both sides', () => {
-  const defs = treelineBoxes()
+  // as course.tsx mounts them: buildColliders' tilted boxes (the obstacles' boxes only turn)
+  const defs = buildColliders().filter((b) => (b.rotation as readonly unknown[] | undefined)?.[3] === 'YXZ')
+  assert.ok(defs.length > 10, `${defs.length} treeline boxes`)
   const e = new THREE.Euler(), m = new THREE.Matrix4(), v = new THREE.Vector3()
   const mats = defs.map((b) => {
     assert.equal(b.shape, 'cuboid')
@@ -195,18 +204,35 @@ test('the treeline walker boxes along the steep follow the drawn ground and cove
       if (over < 3.7) off.push(`top ${over.toFixed(2)} m over the ground at (${hi.x.toFixed(1)}, ${hi.z.toFixed(1)})`)
     }
   assert.deepEqual(off, [])
-  // the row, 1 m up, inside a box every 25 cm
+  const inside = (x: number, y: number, z: number) =>
+    mats.some(({ args: [hx, hy, hz], inv }) => {
+      v.set(x, y, z).applyMatrix4(inv)
+      return Math.abs(v.x) <= hx && Math.abs(v.y) <= hy && Math.abs(v.z) <= hz
+    })
+  // the row as drawn (buildFirs: the inner row 3.1 m past the edge), inside a box every 25 cm from 0.3 m up to 3.6 m:
+  // where the grade changes, two boxes' end faces lean apart above the ground, and their joint stays shut to the top.
+  // The uphill end (s 273) is shut to 2 m, over a walker's 1.76 m: above that, the first box's end face leans down
+  // the slope.
   const F: RunFrame = { x: 0, z: 0, tx: 0, tz: 0, rx: 0, rz: 0 }
   const gaps: string[] = []
   for (const side of [-1, 1])
-    for (let s = TREELINE_COL.s0; s <= TREELINE_COL.s1; s += 0.25) {
+    for (let s = 273; s <= 315; s += 0.25) {
       frameAt(s, F)
-      const d = side * (halfWidth(s) + TREELINE_COL.off), x = F.x + F.rx * d, z = F.z + F.rz * d
-      const inside = mats.some(({ args: [hx, hy, hz], inv }) => {
-        v.set(x, meshH(x, z) + 1, z).applyMatrix4(inv)
-        return Math.abs(v.x) <= hx && Math.abs(v.y) <= hy && Math.abs(v.z) <= hz
-      })
-      if (!inside) gaps.push(`s ${s} side ${side}`)
+      const d = side * (halfWidth(s) + 3.1), x = F.x + F.rx * d, z = F.z + F.rz * d
+      for (const up of [0.3, 1, 2, 3, 3.6])
+        if ((up <= 2 || s >= 274) && !inside(x, meshH(x, z) + up, z)) gaps.push(`s ${s} side ${side}, ${up} m up`)
     }
   assert.deepEqual(gaps, [])
+  // and every fir drawn on that row along the steep stands in a box, 1 m up its trunk
+  const { matrices, count } = buildFirs({ cy: 0, r: 1 }, '#ffffff'), uv = { s: 0, d: 0 }
+  let firs = 0
+  const out: string[] = []
+  for (let i = 0; i < count; i++) {
+    const x = matrices[i * 16 + 12], z = matrices[i * 16 + 14]
+    if (!courseUV(x, z, uv) || uv.s < 273 || uv.s > 315 || Math.abs(pastRun(x, z) - 3.1) > 0.3) continue
+    firs++
+    if (!inside(x, meshH(x, z) + 1, z)) out.push(`the fir at (${x.toFixed(1)}, ${z.toFixed(1)}), s ${uv.s.toFixed(1)}`)
+  }
+  assert.ok(firs >= 10, `${firs} firs on the row along the steep`)
+  assert.deepEqual(out, [])
 })

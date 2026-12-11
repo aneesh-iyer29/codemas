@@ -147,12 +147,12 @@ export function pastRun(x: number, z: number): number {
 type DrawnSeg = readonly [number, number, number, number, number]
 
 /**
- * The colliders left near the run once its props are gone: a long box (a boundary run's, up to 30 m), and every box
- * runBoxes laid (`runs`, even one segment long), is cut where it comes within RUN_KEEP's boundary margin, keeping the
- * pieces either side, except along the run box's own segments that are drawn there (`runs` maps each run box to them:
- * their ends on the ground plan and the mesh's overhang past them), which keep it as far as they are drawn. The pieces'
- * ends are found to 8 mm. Anything smaller goes if it stands within RUN_SCATTER (its prop went with the same rule) or
- * reaches the shoulder, unless a kept prop put it there.
+ * The colliders left near the run once its props are gone: a box runBoxes laid (`runs`, even one segment long) keeps
+ * only its pieces along its own segments that are drawn (`runs` maps each run box to them: their ends on the ground plan
+ * and the mesh's overhang past them), in the run's boundary margin or out of it, since the run took segments out of
+ * its stretch; any other long box (over 2.5 m) is cut where it comes within RUN_KEEP's boundary margin, keeping the
+ * pieces either side. The pieces' ends are found to 8 mm. Anything smaller goes if it stands within RUN_SCATTER (its
+ * prop went with the same rule) or reaches the shoulder, unless a kept prop put it there.
  */
 function clearRunShapes(shapes: CShape[], keep: Set<CShape>, runs: ReadonlyMap<CShape, readonly DrawnSeg[]>): CShape[] {
   const out: CShape[] = []
@@ -171,14 +171,15 @@ function clearRunShapes(shapes: CShape[], keep: Set<CShape>, runs: ReadonlyMap<C
       continue
     }
     if (sh.kind === 'box' && (max(sh.hx, sh.hz) > 2.5 || runs.has(sh))) {
-      // along the long axis (local z, tilted by rx, or local x): keep the stretches clear of the margin, or on one of the
-      // run box's own drawn segments
+      // along the long axis (local z, tilted by rx, or local x): a run box keeps the stretches on its own drawn segments,
+      // past the margin too (the wall's at (453.5, -283.7) ran on 0.44 m past its drawn end there), another box the
+      // stretches clear of the margin
       const alongZ = sh.hz >= sh.hx, h = alongZ ? sh.hz : sh.hx, half = alongZ ? sh.hx : sh.hz
       const rx = sh.rx ?? 0, ry = sh.ry ?? 0, own = runs.get(sh)
       const ax = alongZ ? sin(ry) * cos(rx) : cos(ry), ay = alongZ ? -sin(rx) : 0, az = alongZ ? cos(ry) * cos(rx) : -sin(ry)
       const okAt = (t: number) => {
         const x = sh.x + ax * t, z = sh.z + az * t
-        return pastRun(x, z) - half >= bound || (own !== undefined && onDrawn(own, x, z))
+        return own !== undefined ? onDrawn(own, x, z) : pastRun(x, z) - half >= bound
       }
       // where okAt changes between a and b (okAt(a) !== okAt(b)): the last t on the kept side, to 8 mm
       const cut = (a: number, b: number) => {
