@@ -15,7 +15,7 @@ import { LIFT, roadNear, ROADS, TBAR } from '../biomes/ski'
 import { useTick } from './anim'
 import { beam, box, C, cyl, rod, torusGeo, type V3 } from './parts'
 import { cabinProp, chairProp, footingProp, tbarHangerProp, tbarTowerProp, towerHeadProp, towerShaftProp } from './structures'
-import { frameAt, P } from './layout'
+import { frameAt, lowestDrawn, P } from './layout'
 import { CHAIR_TOWERS, expressRope, type Loop, ropeLoop, sampleLoop, towerCableY } from './rope'
 import { chairS, UNLOAD_DECK } from './liftTiming'
 import { worldSec } from '../../../lib/worldTime'
@@ -37,6 +37,18 @@ const lazy = <T,>(make: () => T) => {
   return () => (v ??= make())
 }
 
+/** How far a tower's footing reaches under the drawn snow at the least, anywhere under its plate. */
+const FOOT_DEPTH = 0.3
+/** The footing prop's height span and a 17 × 17 grid of local points over its plate (its corners and edges included). */
+const footingSpan = lazy(() => {
+  const g = footingProp().solid!
+  g.computeBoundingBox()
+  const { min, max } = g.boundingBox!
+  const grid: [number, number][] = []
+  for (let a = 0; a <= 16; a++) for (let b = 0; b <= 16; b++) grid.push([max.x * (a / 8 - 1), max.z * (b / 8 - 1)])
+  return { bottom: min.y, top: max.y, grid }
+})
+
 /** Everything static of the lifts: tower shafts/heads/footings of every chair-type lift, cables, terminals. */
 const liftData = lazy(() => {
   {
@@ -44,10 +56,15 @@ const liftData = lazy(() => {
     const cables: Part[] = []
     const colliders: SkiShape[] = []
     const addTower = (x: number, z: number, H: number, yaw: number, s = 1) => {
-      const y = groundHeight(x, z) - 0.25
+      const g = groundHeight(x, z), y = g - 0.25
       shafts.push({ x, y, z, sx: s, sy: H, sz: s, ry: yaw })
       heads.push({ x, y: y + H + 0.17 * s, z, s, ry: yaw })
-      footings.push({ x, y: y + 0.25, z, s, ry: yaw })
+      // the footing's top stands as far out of the snow at the shaft as on level ground, and on a steep face it's
+      // stretched down until its foot is FOOT_DEPTH under the drawn snow everywhere under its plate (the backdrop
+      // lifts' downhill corners drop up to 2.4 m below the shaft)
+      const F = footingSpan(), top = g + F.top * s
+      const sy = (top - lowestDrawn(x, z, yaw, F.grid.map(([a, b]): [number, number] => [a * s, b * s])) + FOOT_DEPTH) / (F.top - F.bottom)
+      footings.push(sy > s ? { x, y: top - F.top * sy, z, s, sy, ry: yaw } : { x, y: y + 0.25, z, s, ry: yaw })
       if (Math.hypot(x, z) < 596) colliders.push({ kind: 'cyl', x, y: y + 2, z, r: 0.95 * s, hh: 2 })
       return towerCableY(x, z, H, s)
     }
@@ -221,6 +238,8 @@ const gondolaStation = (top: boolean) => {
 
 /** Colliders of every lift (tower bases, the T-bar drive house), for the sector's StaticColliders. */
 export const liftColliders = (): SkiShape[] => [...liftData().colliders, ...tbarData().colliders]
+/** Every chair-type lift tower's footing (tests: each reaches into the drawn snow all round it). */
+export const liftFootings = (): readonly Item[] => liftData().footings
 
 /**
  * Everything static of the lifts that isn't a tower shaft, baked into one mesh (+ one glow mesh): tower
