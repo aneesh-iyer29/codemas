@@ -4,7 +4,9 @@
  * sheet's Resume: hudKeys.ts), and the arrival toast says what the door on the porch does, across noon too (review of
  * review-fixes: a rider who had arrived earlier that day, finishing in the last seconds before noon, read "ride the red
  * sled again to open the door" in front of a door the latch kept open), and when noon passes between the push-off and
- * the finish, "best today" is the new day's (review of review-fixes-2: it was the day before's). Dev starts part way
+ * the finish, "best today" is the new day's (review of review-fixes-2: it was the day before's). Against a stand-in
+ * server (api.ts, 0004): "Fastest today" asked for as the ride starts, a run token at each push-off, and the arrival
+ * with that token, its time (a run from the top only) and the crashes since the last arrival. Dev starts part way
  * down (`at`), so no white fade is needed; the scene and the HUD load with the module but nothing renders.
  */
 import { test } from 'node:test'
@@ -160,4 +162,88 @@ test('noon passing between the push-off and the finish: "best today" is the new 
   assert.equal(toasts.length, 1)
   assert.equal(toasts[0].title, 'The door is open')
   assert.match(toasts[0].body ?? '', /^Down in \d:\d\d\.\d, your best today\.$/, toasts[0].body)
+})
+
+test('the server hears after the device: the board as the ride starts, a token at each push-off, the arrival with its time and crashes', async () => {
+  type Call = { fn: string; args?: Record<string, unknown> }
+  const calls: Call[] = []
+  let n = 0
+  const tok = (i: number) => `00000000-0000-4000-8000-${String(i).padStart(12, '0')}`
+  const settle = () => new Promise<void>((r) => setImmediate(r))
+  const was = { mode: kernel.mode, rpc: kernel.rpc, userId: kernel.userId, username: kernel.username }
+  Object.assign(kernel, {
+    mode: 'supabase',
+    userId: () => '00000000-0000-4000-8000-0000000000b1',
+    username: () => 'Tester1',
+    rpc: async (fn: string, args?: Record<string, unknown>) => {
+      calls.push({ fn, args })
+      if (fn === 'start_sled_run') return tok(++n)
+      if (fn === 'sled_board') return [{ username: 'frostbyte', best_ms: 47_900, day: today() }]
+      if (fn === 'record_sled_run') return { day: today(), best_ms: args?.p_ms ?? null, runs: 1, timed: args?.p_ms != null, rank: 1 }
+      throw new Error('NOT_FOUND')
+    },
+  })
+  const records = () => calls.filter((c) => c.fn === 'record_sled_run')
+  try {
+    setNow(new Date(releaseAt(5).getTime() + 3_600_000))
+    kernel.kv.write(dayKey(5), undefined)
+    // a run from the top, the guide bot riding it: the board comes in the entry, a token as the sled moves, the time at the end
+    ctx.params = { at: 0, bot: 1 }
+    mod.enter(C)
+    await settle()
+    assert.deepEqual(hudView().board, [{ username: 'frostbyte', best: 47_900 }])
+    for (let i = 0; i < 120 && sledState().phase !== 'riding'; i++) frame()
+    assert.equal(sledState().phase, 'riding')
+    assert.deepEqual(calls.map((c) => c.fn), ['sled_board', 'start_sled_run'])
+    for (let i = 0; i < 60 * 90 && !sledState().finished; i++) frame()
+    assert.ok(sledState().finished, 'the guide bot reached the bottom')
+    assert.ok(sledState().finishMs >= 40_000, `from the top: ${sledState().finishMs} ms, over the server's 40 s floor`)
+    await settle()
+    assert.deepEqual(records(), [{ fn: 'record_sled_run', args: { p_token: tok(1), p_ms: sledState().finishMs, p_crashes: 0, p_assist: 0 } }])
+    assert.equal(loadDay(5).best, sledState().finishMs)
+    mod.exit!('button')
+    // already moving at the top (a dev start): the guide bot rides it all the way, but there's no time to send
+    ctx.params = { at: 0, v: 12, bot: 1 }
+    mod.enter(C)
+    for (let i = 0; i < 60 * 90 && !sledState().finished; i++) frame()
+    assert.ok(sledState().finished, 'the guide bot reached the bottom again')
+    await settle()
+    assert.deepEqual(records()[1].args, { p_token: tok(2), p_ms: null, p_crashes: 0, p_assist: 0 })
+    mod.exit!('button')
+    // a crash on one ride, the arrival on the next: the crash goes with it. Both are dev starts part way down and already
+    // moving, so neither sends a time; each push-off has its own token
+    ctx.params = { at: FINISH_S - 100, v: 12 }
+    mod.enter(C)
+    for (let i = 0; i < 900 && sledState().phase !== 'crashed'; i++) frame({ moveX: 1 })
+    assert.equal(sledState().phase, 'crashed', 'steered off the course')
+    mod.exit!('button')
+    ctx.params = { at: FINISH_S - 1, v: 12 }
+    mod.enter(C)
+    for (let i = 0; i < 120 && !sledState().finished; i++) frame()
+    assert.ok(sledState().finished, 'over the line')
+    await settle()
+    assert.equal(records().length, 3)
+    assert.deepEqual(records()[2].args, { p_token: tok(4), p_ms: null, p_crashes: 1, p_assist: 0 })
+    mod.exit!('button')
+    // the next arrival starts the count again
+    ctx.params = { at: FINISH_S - 1, v: 12 }
+    mod.enter(C)
+    for (let i = 0; i < 120 && !sledState().finished; i++) frame()
+    await settle()
+    assert.deepEqual(records()[3].args, { p_token: tok(5), p_ms: null, p_crashes: 0, p_assist: 0 })
+    mod.exit!('button')
+    // a dev start 10 m down, sitting still, the guide bot pushing off: a ride long enough for the server's range, but
+    // the board times runs from the top only, so no time
+    ctx.params = { at: 10, bot: 1 }
+    mod.enter(C)
+    for (let i = 0; i < 60 * 90 && !sledState().finished; i++) frame()
+    assert.ok(sledState().finished, 'the guide bot reached the bottom from 10 m down')
+    assert.ok(sledState().finishMs >= 40_000, `${sledState().finishMs} ms: inside the server's range`)
+    await settle()
+    assert.deepEqual(records()[4].args, { p_token: tok(6), p_ms: null, p_crashes: 0, p_assist: 0 })
+    mod.exit!('button')
+  } finally {
+    Object.assign(kernel, was)
+    setNow(new Date())
+  }
 })

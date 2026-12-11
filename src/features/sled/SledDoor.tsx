@@ -3,20 +3,23 @@
  * strap hinges and brass knobs, in the doorway at the house's DOOR anchor; one instanced draw, no shadow. Shut, with a
  * fixed collider across the doorway, until this player has ridden down the hill today; then both leaves swing in 100°
  * over 1.2 s on the framework's panel ease, just as the ride hands back to walking on the porch, and each open leaf
- * has its own collider once they are past 60°. The latch and its step are door.ts's. Mounted by the sled's World, so
- * with the sled feature switched off the doorway is simply open.
+ * has its own collider once they are past 60°. The latch and its step are door.ts's. "Ridden down today" is this
+ * device's record joined with the server's (`my_sled`, asked when the door mounts, when the player changes and when
+ * the page comes back to view), so a run on another device opens it too. Mounted by the sled's World, so with the
+ * sled feature switched off the doorway is simply open.
  */
 import { useEffect, useMemo, useState } from 'react'
 import * as THREE from 'three'
 import { CuboidCollider, RigidBody } from '@react-three/rapier'
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js'
-import { activeId, useFeatureFrame } from '../../activity'
+import { activeId, kernel, useFeatureFrame } from '../../activity'
 import { player } from '../../lib/runtime'
 import { groundHeight } from '../../world/shape'
 import { DOOR, poiToWorld, worldToPoi } from '../../world/sectors/mill/anchors'
 import { box, paint, sledMaterial } from './sledProp'
 import { door, doorState, nextShut, OPEN_ANGLE, stepDoor } from './door'
 import { doorOpenToday } from './state'
+import { sledApi } from './api'
 
 // The doorway (house.ts), POI-local: 1.6 m between the jambs at x ±0.8, the front wall from z 5.7 to 6.0, the floor
 // 0.12 m up, the lintel at 2.62 m.
@@ -119,6 +122,21 @@ export default function SledDoor() {
     }
   }, [S])
   useEffect(() => () => mesh.geometry.dispose(), [mesh])
+  // the server's word on today joins this device's record (the latch reads it four times a second): when the door
+  // appears, when the player changes, and when the page comes back to view (a run on the phone while this tab waited)
+  useEffect(() => {
+    const sync = () => void sledApi().mine()
+    const shown = () => {
+      if (document.visibilityState === 'visible') sync()
+    }
+    sync()
+    document.addEventListener('visibilitychange', shown)
+    const off = kernel.onUser(sync)
+    return () => {
+      document.removeEventListener('visibilitychange', shown)
+      off()
+    }
+  }, [])
 
   useFeatureFrame((_, dt) => {
     // the latch, four times a second; a ride holds it as it was, so the leaves swing as walking resumes on the porch

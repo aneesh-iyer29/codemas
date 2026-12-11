@@ -16,6 +16,10 @@
  *   of the design's seated first person.
  * - The Giver colour: the world goes grey with reds kept (pushEnv 'sled'), colour returns with the furthest point
  *   reached this run, snaps back to grey in a crash's white hold, and floods past normal on arrival.
+ * - The server (api.ts, 0004) hears after this device: a run token asked for at each push-off, the arrival with its
+ *   time and crashes at the finish (a time only for a run from the top with no assist; a dev start part way down or
+ *   already moving sends none), and "Fastest today" asked for as the ride starts. None of it waits on the server, or
+ *   minds it failing.
  *
  * Params (strings from `?activity=sled&…`, or values from code): `at` (start at this s, at once, no fade), `d`, `v`
  * (start riding at this speed), `bot` (1 | guide | auto | keys | straight), `assist` (0 | 1 | 2), `grade` (freeze the
@@ -37,6 +41,7 @@ import { burst, drawn, trail } from './live'
 import { DECK_TOP, SEAT_BACK } from './sledProp'
 import { changeDay, doorOpenSince, EMPTY_DAY, fmtTime, hudActions, hudView, loadDay, setHudView, today, type Assist, type Cause, type SledDay } from './state'
 import { arrivalToast, door, openOnPorch } from './door'
+import { sledApi, type SledApi } from './api'
 import type { SledParams } from './entry'
 import { SledHud } from './SledHud'
 import { SledScene } from './SledScene'
@@ -108,6 +113,16 @@ let arrivalBody = ''
 let arrivalDown = ''
 let arrivedOn = 0
 let toasted = false
+/**
+ * The server: this run's token (start_sled_run, asked at every push-off, so a finish always has its own run's; null
+ * if none came), whether the board may time the run (from the top; not a dev start part way down or already moving),
+ * and the crashes since the last arrival, on the day they happened, across rides (sent with the next arrival that
+ * day; record_sled_run sums them).
+ */
+let api: SledApi = sledApi()
+let runToken: Promise<string | null> = Promise.resolve(null)
+let fair = true
+let crashesSince = { day: 0, n: 0 }
 let lean = 0
 const startEye = new THREE.Vector3()
 let startYaw = 0
@@ -235,6 +250,7 @@ function record(f: (d: SledDay) => void) {
  */
 function toTop(ctx: ActivityCtx<SledParams>, s: number, d: number, holdMs = 0) {
   stepper.reset(s, d)
+  fair = s === 0
   if (botKind) bot = makeBot(botKind, { delay: 0.25 })
   botWait = 0
   phase = 'ready'
@@ -299,6 +315,8 @@ function pushOff(ctx: ActivityCtx<SledParams>) {
     record((d) => {
       d.intro = true
     })
+  // the board's run token, asked for as the sled moves, so it is at least as old as the time it will vouch for
+  runToken = api.start()
 }
 
 function sub(st: SledState): StepResult {
@@ -332,6 +350,8 @@ function crash(ctx: ActivityCtx<SledParams>) {
   const cause = hit.cause
   const furthest = stepper.cur.furthest
   const easier = assist === 1
+  const cd = today()
+  crashesSince = { day: cd, n: crashesSince.day === cd ? crashesSince.n + 1 : 1 }
   record((d) => {
     d.crashes++
     if (easier) d.easierCrashes++
@@ -397,6 +417,11 @@ function finish(ctx: ActivityCtx<SledParams>) {
     if (a === 0) d.best = d.best === null ? ms : Math.min(d.best, ms)
     d.bestAny = d.bestAny === null ? ms : Math.min(d.bestAny, ms)
   })
+  // then the server: the arrival (its door on every device), and the time if the board may have it. record() never
+  // throws; what it answers joins today's record (the faster best of the two)
+  const pending = runToken, timed = fair, crashes = crashesSince.day === arrivedOn ? crashesSince.n : 0
+  crashesSince = { day: 0, n: 0 }
+  void pending.then((tk) => api.record({ token: tk, ms: timed ? ms : null, crashes, assist: a }))
   setHudView({ caption: 'You made it down', ready: false, card: null, skip: true, say: null })
   ctx.setHud({ hint: liveInput.touch ? null : { text: 'Skip', key: 'Esc' } })
 }
@@ -500,13 +525,20 @@ const mod: ActivityModule<SledParams> = {
     hudActions.skip = () => ctxRef?.end('escape')
     hudActions.leave = () => ctxRef?.end('button')
     if (typeof window !== 'undefined') window.addEventListener('blur', onBlur)
-    setHudView({ card: null, caption: null, say: null, skip: false, assist, unlocked: 0, ready: false })
+    setHudView({ card: null, caption: null, say: null, skip: false, assist, unlocked: 0, ready: false, board: [] })
+    // "Fastest today", asked for now so the entry fade covers the wait; the intro card shows it
+    api = sledApi()
+    const tb = token
+    void api.board().then((b) => {
+      if (tb === token) setHudView({ board: b })
+    })
     ctx.setHud({ chips: [{ id: 'time', text: '0:00.0' }, { id: 'try', text: 'Try 1' }], progress: 0 })
     const arrive = (holdMs: number) => {
       toTop(ctx, firstAt, firstD, holdMs)
       if (firstV > 0) {
         pushOff(ctx)
         stepper.cur.v = stepper.prev.v = firstV
+        fair = false
       }
       setHudView({ say: 'A hill. Deep snow. A sled.' })
     }

@@ -1,15 +1,17 @@
 /**
  * The sled's own HUD (sled.md §7), beside the framework's capsule, hint and paused sheet: the intro card on the first
- * ready of the day and the easier-run and guide offers (at the side, so the rider and the hill stay in view), the
+ * ready of the day, with "Fastest today" (api.ts: the server's board, or the demo names' in demo builds; none in
+ * production's local mode), and the easier-run and guide offers (at the side, so the rider and the hill stay in view), the
  * assist capsule, the arrival caption over the scene, the glide's skip button on touch (the hint says Esc elsewhere),
  * and a polite live region that announces the captions. Accent colours only (build-sled.md item 16); red stays in the world.
  */
 import { useSyncExternalStore } from 'react'
-import { HudSlot, input } from '../../activity'
+import { HudSlot, input, kernel } from '../../activity'
 import type { ActivityCtx } from '../../activity'
 import type { SledParams } from './entry'
 import { press, spaceUp } from './hudKeys'
-import { hudActions, hudView, subscribeHud } from './state'
+import { hudActions, hudView, loadDay, subscribeHud, type BoardRow } from './state'
+import { fastestRows } from './api'
 
 function Keys({ k }: { k: string[] }) {
   return (
@@ -18,6 +20,26 @@ function Keys({ k }: { k: string[] }) {
         <kbd key={x}>{x}</kbd>
       ))}
     </span>
+  )
+}
+
+/** "Fastest today" on the intro card: the board the ride asked for as it started (it comes in the entry fade, as a
+ *  rule), with the player's own best; nothing while there is no board. */
+function Fastest({ board }: { board: readonly BoardRow[] }) {
+  const rows = fastestRows(board, kernel.username(), loadDay().best)
+  if (!rows.length) return null
+  return (
+    <section className="sled-fast" aria-labelledby="sled-fast-title">
+      <h3 id="sled-fast-title">Fastest today</h3>
+      <ol>
+        {rows.map((r) => (
+          <li key={r.you ? '~you' : r.name} className={r.you ? 'you' : undefined}>
+            <span>{r.name}</span>
+            <span className="sled-time">{r.time}</span>
+          </li>
+        ))}
+      </ol>
+    </section>
   )
 }
 
@@ -56,6 +78,7 @@ export function SledHud({ ctx }: { ctx: ActivityCtx<SledParams> }) {
                 </li>
               </ul>
             )}
+            <Fastest board={v.board} />
             {/* on touch the capsule's × is the way out, and the card must stay clear of the action button */}
             {!touch && (
               <div className="sled-actions">
@@ -152,6 +175,16 @@ const CSS = `
 .sled-keys { display: inline-flex; gap: 4px; min-width: 56px; }
 .sled-keys kbd { min-width: 24px; height: 24px; border-radius: 7px; font-size: 12px; }
 .sled-actions { display: flex; gap: 8px; justify-content: flex-end; flex-wrap: wrap; }
+.sled-fast { margin: 0 0 12px; }
+.sled-fast h3 { margin: 0 0 6px; font-size: 13px; font-weight: 600; color: var(--text-2); }
+.sled-fast ol { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; font-size: 14px; }
+.sled-fast li { display: flex; justify-content: space-between; gap: 16px; }
+.sled-fast li span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sled-fast .sled-time { font-variant-numeric: tabular-nums; }
+.sled-fast li.you { color: var(--accent-strong); font-weight: 600; }
+/* the list is optional: where the whole card can't fit (a phone on its side) it gives way, never pushing the card off
+   the screen (the card alone is about 300 px tall below a 60 px inset, the list 106 px more) */
+@media (max-height: 500px) { .sled-fast { display: none; } }
 .sled-chipcard { display: flex; align-items: center; justify-content: center; gap: 10px; padding: 6px 6px 6px 14px; width: max-content; margin: 0 auto; pointer-events: auto; font-size: 14px; }
 .sled-chipcard:not(:has(span)) { padding-left: 6px; }
 .sled-skip { pointer-events: auto; padding: 0 20px; height: 44px; }
