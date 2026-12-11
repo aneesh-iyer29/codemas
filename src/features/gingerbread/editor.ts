@@ -14,7 +14,7 @@
  * The table holds one player's house, the one open() loaded for them. A change of player while it is open (the first
  * sign-in check finishing, or another account) reopens it for the new player, and until then Bake refuses and nothing
  * is written. A bake outlives a close or a reopen: its result changes the table only while the table still holds that
- * player's house.
+ * player's house, and a reopen whose read went out before it landed loads the baked house, not what it read.
  */
 import { create, type StoreApi, type UseBoundStore } from 'zustand'
 import { kernel, sendActivityEvent } from '../../activity'
@@ -25,6 +25,7 @@ import {
   BAKE_COOLDOWN,
   CANDY,
   EXTRA_MAX,
+  GRID,
   UNDO_MAX,
   cleanName,
   cloneBody,
@@ -41,8 +42,8 @@ import {
   type StarterKind,
 } from './format'
 import { houseNameProblem, NAME_BLOCKED } from './moderation'
-import { canPlace, keepOnShell, remapPieces, snap, type PlaceCheck, type SurfaceHit } from './surfaces'
-import type { GingerbreadApi } from './types'
+import { canPlace, keepOnShell, lineDir, remapPieces, snap, type PlaceCheck, type SurfaceHit } from './surfaces'
+import type { GbRow, GingerbreadApi } from './types'
 
 export type Tool = 'place' | 'erase'
 export type Sheet = null | 'name' | 'draft' | 'startOver' | 'colour'
@@ -91,9 +92,13 @@ export interface EditorState {
   sheet: Sheet
   /** The draft from last time while the draft card asks about it. */
   pending: HouseBody | null
+  /** open() is reading the player's house: the table on show is about to be replaced (the view drops a drag). */
+  loading: boolean
+  /** open() couldn't read the player's house: the table waits for another open(). */
+  failed: boolean
   /**
    * Loads the signed-in player's baked house and draft, and decides whether the draft card shows. Until close(), a
-   * change of player opens it again for the new one.
+   * change of player opens it again for the new one. A failed read sets `failed` instead of throwing.
    */
   open(station: number): Promise<void>
   /** Cancels a move, writes a waiting draft at once and stops following the player. */
@@ -103,8 +108,13 @@ export interface EditorState {
   /** The kind for new pieces, with its extra (a line's length in quarter metres, a size or a style; clamped). */
   setKind(kind: number, extra?: number): void
   setSheet(s: Sheet): void
-  /** A new piece where the ray hit, snapped (`fine`: the eighth-metre grid), if the rules allow it. */
-  place(hit: SurfaceHit, fine?: boolean): PlaceCheck
+  /**
+   * The piece place() would add for this hit, and whether the rules allow it, without adding it (the ghost). With a
+   * line tool, `to` is where a drag on the same surface ended: the line runs toward it (8 ways), as long as the drag.
+   */
+  preview(hit: SurfaceHit, fine?: boolean, to?: SurfaceHit): { piece: PieceV1 | null; check: PlaceCheck }
+  /** A new piece where the ray hit, snapped (`fine`: the eighth-metre grid), if the rules allow it (`to`: preview). */
+  place(hit: SurfaceHit, fine?: boolean, to?: SurfaceHit): PlaceCheck
   /** Moves piece `i` to the hit while the pointer is down (a preview): `commitMove` makes it one set. */
   move(i: number, hit: SurfaceHit, fine?: boolean): PlaceCheck
   commitMove(): void
@@ -160,6 +170,26 @@ function makePiece(sh: ShellV1, kind: number, s: number, u: number, v: number, r
 
 const OFF: PlaceCheck = { ok: false, reason: 'surface' }
 
+/**
+ * A line drawn by a drag from `a` to `b` on one surface: the nearest of its 8 directions and the drag's length in
+ * quarter metres (1 to 16). Null when the drag left the surface, or when it is too short to point anywhere.
+ */
+export function lineShape(a: SurfaceHit, b: SurfaceHit): { rot: number; extra: number } | null {
+  if (a.surface !== b.surface) return null
+  const du = b.u - a.u
+  const dv = b.v - a.v
+  const L = Math.hypot(du, dv)
+  if (L < GRID / 2) return null
+  let rot = 0
+  let best = -Infinity
+  for (let r = 0; r < 8; r++) {
+    const [x, y] = lineDir(a.surface, r)
+    const d = x * du + y * dv
+    if (d > best) [best, rot] = [d, r]
+  }
+  return { rot, extra: Math.max(1, Math.min(16, Math.round(L / GRID))) }
+}
+
 export function createEditor(deps: EditorDeps): UseBoundStore<StoreApi<EditorState>> {
   // the player open() loaded for: drafts are written, and bakes made, for them only
   let owner: string | null = null
@@ -174,6 +204,10 @@ export function createEditor(deps: EditorDeps): UseBoundStore<StoreApi<EditorSta
   let baking: string | null = null
   // each player's next bake, by epoch ms
   const nextBake = new Map<string, number>()
+  // each player's last bake that landed, numbered by `landings`: a read sent before it landed may come back without
+  // it, and one sent after has it (or knows better: the house was removed meanwhile)
+  let landings = 0
+  const landed = new Map<string, { rev: number; body: HouseBody; name: string; n: number }>()
   let moving: { i: number; before: PieceV1 } | null = null
   let cancelSave: (() => void) | null = null
 
@@ -248,6 +282,8 @@ export function createEditor(deps: EditorDeps): UseBoundStore<StoreApi<EditorSta
       redo: [],
       sheet: null,
       pending: null,
+      loading: false,
+      failed: false,
 
       async open(station) {
         const my = ++session
@@ -257,10 +293,27 @@ export function createEditor(deps: EditorDeps): UseBoundStore<StoreApi<EditorSta
         unUser ??= deps.onUser((id) => {
           if (id !== owner) get().open(stationAt).catch(reopenFailed)
         })
+        set({ loading: true, failed: false })
         const uid = deps.userId()
-        const mine = uid ? await deps.api.mine() : null
+        const sent = landings
+        let read: GbRow | null = null
+        try {
+          read = uid ? await deps.api.mine() : null
+        } catch (e) {
+          if (my !== session) return
+          console.error('[codemas] gingerbread: loading the house failed', e)
+          set({ loading: false, failed: true })
+          return
+        }
         if (my !== session) return
+        // what was begun on the table while it read belongs to the house it is about to replace: an autosave would
+        // write that house over the draft the card asks about, and a move's index points into it
+        cancelSave?.()
+        cancelSave = null
+        moving = null
         owner = uid
+        const last = uid ? landed.get(uid) : undefined
+        const mine = last && last.n > sent && (!read || last.rev > read.rev) ? last : read
         const fresh = starter('blank')
         startHash = houseHash(fresh)
         const baked = mine ? { rev: mine.rev, hash: houseHash(mine.body) } : null
@@ -282,6 +335,7 @@ export function createEditor(deps: EditorDeps): UseBoundStore<StoreApi<EditorSta
           redo: [],
           sheet: ask ? 'draft' : null,
           pending: ask ? draft : null,
+          loading: false,
         })
       },
 
@@ -291,6 +345,7 @@ export function createEditor(deps: EditorDeps): UseBoundStore<StoreApi<EditorSta
         unUser = null
         get().cancelMove()
         if (cancelSave) flush()
+        set({ loading: false })
       },
 
       select(i) {
@@ -309,13 +364,18 @@ export function createEditor(deps: EditorDeps): UseBoundStore<StoreApi<EditorSta
         set({ sheet })
       },
 
-      place(hit, fine = false) {
+      preview(hit, fine = false, to) {
         const s = get()
-        const [u, v] = snap(s.house.shell, hit, s.kind, fine, s.extra)
-        const p = makePiece(s.house.shell, s.kind, hit.surface, u, v, s.rot, s.color, s.extra)
-        if (!p) return OFF
-        const check = canPlace(s.house, p)
-        if (check.ok) push({ t: 'add', i: s.house.pieces.length, p })
+        const drawn = to && isLine(s.kind) ? lineShape(hit, to) : null
+        const rot = drawn?.rot ?? s.rot
+        const extra = drawn?.extra ?? s.extra
+        const [u, v] = snap(s.house.shell, hit, s.kind, fine, extra)
+        const piece = makePiece(s.house.shell, s.kind, hit.surface, u, v, rot, s.color, extra)
+        return { piece, check: piece ? canPlace(s.house, piece) : OFF }
+      },
+      place(hit, fine = false, to) {
+        const { piece, check } = get().preview(hit, fine, to)
+        if (piece && check.ok) push({ t: 'add', i: get().house.pieces.length, p: piece })
         return check
       },
       move(i, hit, fine = false) {
@@ -446,6 +506,7 @@ export function createEditor(deps: EditorDeps): UseBoundStore<StoreApi<EditorSta
         try {
           const r = await deps.api.save(raw, body)
           nextBake.set(uid, deps.now() + BAKE_COOLDOWN)
+          landed.set(uid, { rev: r.rev, body: cloneBody(body), name: cleanName(raw), n: ++landings })
           baking = null
           // the table may have closed and reopened meanwhile: only while it holds this player's house does the
           // result change it (edits made while it baked stay a draft)

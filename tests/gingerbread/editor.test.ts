@@ -3,11 +3,12 @@
  * indices (shell changes too), a move is one op, the stacks hold 200, the draft autosaves after 500 ms and the card
  * asks only when a baked house differs, and Bake checks the body and the name, keeps the cooldown and tells the others.
  * The table holds one player's house: a change of player reopens it, and a bake that lands late changes only its own
- * player's table.
+ * player's table. What was begun on the table while open() read goes with the house it replaces, and a reopen whose
+ * read went out before a bake landed loads the baked house.
  */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { applyOp, createEditor, draftKey, type EditorDeps } from '../../src/features/gingerbread/editor.ts'
+import { applyOp, createEditor, draftKey, lineShape, type EditorDeps } from '../../src/features/gingerbread/editor.ts'
 import {
   AUTOSAVE_MS,
   BAKE_COOLDOWN,
@@ -22,7 +23,7 @@ import {
   type HouseBody,
   type PieceV1,
 } from '../../src/features/gingerbread/format.ts'
-import { canPlace, remapPieces, type SurfaceHit } from '../../src/features/gingerbread/surfaces.ts'
+import { canPlace, lineEnd, lineLength, remapPieces, type SurfaceHit } from '../../src/features/gingerbread/surfaces.ts'
 import { NAME_BLOCKED, NAME_EMPTY } from '../../src/features/gingerbread/moderation.ts'
 import type { GbRow } from '../../src/features/gingerbread/types.ts'
 import { localGingerbread } from '../../src/features/gingerbread/api.ts'
@@ -48,7 +49,15 @@ const row = (body: HouseBody, rev: number, name = 'Mint Nook', owner = 'local-me
  * player's baked house and saves for the player signed in when the save was sent; `become` changes the player, and
  * `tell` is kernel.onUser hearing it.
  */
-type RigOptions = { mine?: GbRow | null; rows?: GbRow[]; user?: string | null; slow?: boolean; slowMine?: boolean }
+type RigOptions = {
+  mine?: GbRow | null
+  rows?: GbRow[]
+  user?: string | null
+  slow?: boolean
+  slowMine?: boolean
+  // a slow load reads the row when it answers, as a server that took the request late would
+  lateRead?: boolean
+}
 function rig(o: RigOptions = {}) {
   const { k, store, setUser } = fakeKernel({ user: o.user })
   const timers: (() => void)[] = []
@@ -61,6 +70,8 @@ function rig(o: RigOptions = {}) {
   const held: (() => void)[] = []
   const gates: (() => void)[] = []
   let mineCalls = 0
+  // the next load fails (after its gate, with slowMine)
+  let failNext = false
   let t = 1_000_000
   const deps: EditorDeps = {
     userId: () => k.userId(),
@@ -69,8 +80,13 @@ function rig(o: RigOptions = {}) {
       mine: async () => {
         mineCalls++
         const who = k.userId()
+        // read when the request goes out, as the server does
+        const snap = who ? (rows.get(who) ?? null) : null
+        const fail = failNext
+        failNext = false
         if (o.slowMine) await new Promise<void>((r) => gates.push(r))
-        return who ? (rows.get(who) ?? null) : null
+        if (fail) throw new Error('offline')
+        return o.lateRead && who ? (rows.get(who) ?? null) : snap
       },
       save: async (name, body) => {
         const who = k.userId()!
@@ -111,6 +127,7 @@ function rig(o: RigOptions = {}) {
     release: () => held.shift()?.(),
     letMine: (i = 0) => gates.splice(i, 1)[0]?.(),
     mineCalls: () => mineCalls,
+    failNext: () => void (failNext = true),
     become: (u: string | null) => setUser(u),
     tell: () => subs.forEach((cb) => cb(k.userId())),
     listening: () => subs.size,
@@ -691,4 +708,258 @@ test("the bake cooldown is each player's own", async () => {
   assert.deepEqual(await r.s().bake('Ay Nook'), { ok: false, error: 'RATE_LIMITED' })
   r.advance(BAKE_COOLDOWN)
   assert.deepEqual(await r.s().bake('Ay Nook'), { ok: true, rev: 2, hidden: false })
+})
+
+const gumdrop = (r: ReturnType<typeof rig>, n: number) => {
+  r.s().setKind(K.gumdrop)
+  return r.s().place(spots(r.s().house, K.gumdrop, S.board, grid(-3, 3), grid(-3, 3))[n]).ok
+}
+
+test('an edit made while open() reads goes with the old house, so the draft the card asks about stays', async () => {
+  const r = rig({ mine: row(starter('chalet'), 3), slowMine: true })
+  r.kv.write(draftKey('local-me'), { house: starter('tower'), baseRev: 3 })
+  const first = r.s().open(1)
+  r.letMine()
+  await first
+  assert.equal(r.s().sheet, 'draft')
+  r.s().close()
+  const again = r.s().open(1)
+  // an edit on the table still shown while the read is out (the sign-in check finishing mid-edit, say)
+  assert.equal(gumdrop(r, 0), true)
+  assert.equal(r.timers.length, 1)
+  r.letMine()
+  await again
+  assert.equal(r.s().sheet, 'draft')
+  assert.equal(r.timers.length, 0, 'its autosave went with it')
+  r.fire()
+  assert.ok(r.draft(), 'the draft the card asks about')
+  assert.equal(r.s().undo.length, 0)
+})
+
+test('a reopen whose read went out before a bake landed loads the baked house; a later read wins', async () => {
+  const r = rig({ mine: row(starter('chalet'), 3), slow: true, slowMine: true })
+  const first = r.s().open(1)
+  r.letMine()
+  await first
+  assert.equal(gumdrop(r, 0), true)
+  const edited = houseHash(r.s().house)
+  const baking = r.s().bake(' Mint  Nook ')
+  await tick()
+  r.s().close()
+  // the reopen's read goes out now, before the save lands, and comes back with rev 3 after it
+  const again = r.s().open(1)
+  r.release()
+  assert.deepEqual(await baking, { ok: true, rev: 4, hidden: false })
+  r.letMine()
+  await again
+  assert.equal(r.s().baked?.rev, 4)
+  assert.equal(houseHash(r.s().house), edited)
+  assert.equal(r.s().status, 'baked')
+  assert.equal(r.s().name, 'Mint Nook')
+  assert.equal(r.s().sheet, null)
+  assert.equal(r.draft(), null)
+  // a read sent after it landed is the server's word: a house removed meanwhile stays removed
+  r.rows.delete('local-me')
+  const third = r.s().open(1)
+  r.letMine()
+  await third
+  assert.equal(r.s().baked, null)
+  assert.equal(r.s().status, 'new')
+})
+
+test('a read sent before a bake landed that comes back newer (another window baked since) wins', async () => {
+  const r = rig({ mine: row(starter('chalet'), 3), slow: true, slowMine: true, lateRead: true })
+  const first = r.s().open(1)
+  r.letMine()
+  await first
+  assert.equal(gumdrop(r, 0), true)
+  const baking = r.s().bake('Mint Nook')
+  await tick()
+  r.s().close()
+  const again = r.s().open(1)
+  r.release()
+  assert.equal((await baking).ok, true)
+  // another window bakes the tower after it, before the reopen's read is answered
+  r.rows.set('local-me', row(starter('tower'), 5, 'Tall Nook'))
+  r.letMine()
+  await again
+  assert.equal(r.s().baked?.rev, 5)
+  assert.equal(houseHash(r.s().house), houseHash(starter('tower')))
+  assert.equal(r.s().name, 'Tall Nook')
+})
+
+test("a bake landing on another player's table leaves their draft and its card alone", async () => {
+  const r = rig({ rows: [row(starter('chalet'), 3), row(starter('tower'), 2, 'Bee House', 'local-b')], slow: true })
+  r.kv.write(draftKey('local-b'), { house: starter('cottage'), baseRev: 2 })
+  await r.s().open(1)
+  assert.equal(gumdrop(r, 0), true)
+  const baking = r.s().bake('Mint Nook')
+  await tick()
+  r.become('local-b')
+  r.tell()
+  await tick()
+  assert.equal(r.s().sheet, 'draft')
+  r.release()
+  assert.equal((await baking).ok, true)
+  r.fire()
+  assert.ok(r.draft('local-b'), "B's draft")
+  assert.equal(r.s().sheet, 'draft')
+  assert.equal(r.s().baked?.rev, 2)
+})
+
+test('close drops an open still reading: the table stays as it was', async () => {
+  const r = rig({ mine: row(starter('chalet'), 3), slowMine: true })
+  const first = r.s().open(1)
+  r.letMine()
+  await first
+  const second = r.s().open(2)
+  r.s().close()
+  r.letMine()
+  await second
+  assert.equal(r.s().station, 1)
+  assert.equal(r.listening(), 0)
+})
+
+test('open puts a move under way back at once, and drops a move begun while it reads', async () => {
+  const r = rig({ slowMine: true })
+  const first = r.s().open(1)
+  r.letMine()
+  await first
+  assert.equal(gumdrop(r, 0), true)
+  assert.equal(gumdrop(r, 10), true)
+  const board = spots(r.s().house, K.gumdrop, S.board, grid(-3, 3), grid(-3, 3))
+  const placed = r.s().house.pieces.map((p) => JSON.stringify(p))
+  const ops = r.s().undo.length
+  // meanwhile the server took another house from this player (another window): one gumdrop, somewhere else
+  const hit = board[20]
+  const sh = r.s().house.shell
+  const other = parsePiece(sh, [K.gumdrop, hit.surface, Math.round(hit.u / UNIT), Math.round(hit.v / UNIT), 0, 0])!
+  r.rows.set('local-me', row({ v: 1, shell: sh, pieces: [other] }, 1))
+  assert.equal(r.s().move(1, board[5]).ok, true)
+  const again = r.s().open(1)
+  assert.equal(JSON.stringify(r.s().house.pieces[1]), placed[1], 'the piece is back where it was')
+  r.s().commitMove()
+  assert.equal(r.s().undo.length, ops, 'and its move is no op')
+  // a move begun on the old table while the read is out
+  assert.equal(r.s().move(0, board[15]).ok, true)
+  r.letMine()
+  await again
+  assert.equal(JSON.stringify(r.s().house.pieces), JSON.stringify([other]))
+  r.s().commitMove()
+  assert.equal(r.s().undo.length, 0, 'a move begun on the house open() replaced is no op on the new one')
+  assert.equal(JSON.stringify(r.s().house.pieces), JSON.stringify([other]))
+})
+
+test('loading while open() reads; a failed read says so, keeps the table and waits for another open', async (t) => {
+  const logged = t.mock.method(console, 'error', () => {})
+  const r = rig({ mine: row(starter('chalet'), 3), slowMine: true })
+  assert.equal(r.s().loading, false)
+  const first = r.s().open(1)
+  assert.equal(r.s().loading, true)
+  r.letMine()
+  await first
+  assert.deepEqual([r.s().loading, r.s().failed], [false, false])
+  r.failNext()
+  const second = r.s().open(1)
+  r.letMine()
+  await second
+  assert.deepEqual([r.s().loading, r.s().failed], [false, true])
+  assert.equal(r.s().baked?.rev, 3, 'the table keeps what it had')
+  assert.equal(logged.mock.callCount(), 1)
+  const third = r.s().open(1)
+  assert.deepEqual([r.s().loading, r.s().failed], [true, false])
+  r.letMine()
+  await third
+  assert.deepEqual([r.s().loading, r.s().failed], [false, false])
+  // a failed read that a newer open overtook says nothing
+  r.failNext()
+  const fourth = r.s().open(1)
+  const fifth = r.s().open(1)
+  r.letMine(0)
+  await fourth
+  assert.deepEqual([r.s().loading, r.s().failed], [true, false])
+  r.letMine(0)
+  await fifth
+  assert.deepEqual([r.s().loading, r.s().failed], [false, false])
+  // close while it reads: not loading any more, and what it read is dropped
+  const sixth = r.s().open(2)
+  r.s().close()
+  assert.equal(r.s().loading, false)
+  r.letMine()
+  await sixth
+  assert.deepEqual([r.s().loading, r.s().station], [false, 1])
+  assert.equal(logged.mock.callCount(), 1)
+})
+
+test('preview shows the piece place would add and whether it may go, and changes nothing', async () => {
+  const r = rig()
+  await r.s().open(1)
+  r.s().setKind(K.gumdrop)
+  const [hit] = spots(r.s().house, K.gumdrop, S.board, grid(-3, 3), grid(-3, 3))
+  const before = r.s().house
+  const seen = r.s().preview(hit)
+  assert.deepEqual(seen.check, { ok: true })
+  assert.ok(seen.piece)
+  assert.equal(r.s().house, before)
+  assert.deepEqual([r.s().undo.length, r.s().status, r.timers.length], [0, 'new', 0])
+  assert.deepEqual(r.s().place(hit), { ok: true })
+  assert.deepEqual(r.s().house.pieces.at(-1), seen.piece)
+  assert.deepEqual(r.s().preview(hit), { piece: seen.piece, check: { ok: false, reason: 'dup' } })
+  // the fine grid, and a kind that can't go on that surface
+  const off = { surface: S.board, u: hit.u + 0.13, v: hit.v, t: 1 }
+  assert.equal(r.s().preview(off).piece?.[2], Math.round(hit.u / UNIT) + 2)
+  assert.equal(r.s().preview(off, true).piece?.[2], Math.round(hit.u / UNIT) + 1)
+  r.s().setKind(K.door)
+  const nowhere = r.s().preview({ surface: S.board, u: 0, v: 2.5, t: 1 })
+  assert.deepEqual(nowhere, { piece: null, check: { ok: false, reason: 'surface' } })
+})
+
+test('a line tool draws toward where the drag ended, as long as the drag; other tools ignore the drag', async () => {
+  const r = rig()
+  await r.s().open(1)
+  r.s().setKind(K.piping)
+  const at = (h: SurfaceHit, du: number, dv: number, surface = h.surface): SurfaceHit => ({
+    surface,
+    u: h.u + du,
+    v: h.v + dv,
+    t: 1,
+  })
+  const a: SurfaceHit = { surface: S.board, u: -2, v: 2.5, t: 1 }
+  /** The drawn line's far end, from its start, in metres. */
+  const reach = (to: SurfaceHit | undefined, from = a) => {
+    const p = r.s().preview(from, false, to).piece!
+    const [u, v] = lineEnd(p)
+    return [+(u - p[2] * UNIT).toFixed(3), +(v - p[3] * UNIT).toFixed(3), p[4], p[6]]
+  }
+  assert.deepEqual(reach(at(a, 1.5, 0)), [1.5, 0, 0, 6])
+  assert.deepEqual(reach(at(a, -0.75, 0)).slice(0, 2), [-0.75, 0])
+  assert.deepEqual(reach(at(a, 0, 1)).slice(0, 2), [0, 1])
+  assert.deepEqual(reach(at(a, 0, -1)).slice(0, 2), [0, -1])
+  // a diagonal is 45°, its length to the nearest quarter metre; a drag 16° off +u snaps to +u
+  const [du, dv, , ex] = reach(at(a, 1, 1))
+  assert.deepEqual([du, ex], [dv, 6])
+  assert.ok(Math.abs(Math.hypot(du, dv) - 1.5) < 1e-3)
+  assert.deepEqual(reach(at(a, 1, 0.3)), [1, 0, 0, 4])
+  // walls too: up the front wall is up, whichever way its frame turns
+  const w: SurfaceHit = { surface: S.front, u: 0.5, v: 0.5, t: 1 }
+  assert.deepEqual(reach(at(w, 0, 1), w).slice(0, 2), [0, 1])
+  assert.deepEqual(reach(at(w, -1, 0), w).slice(0, 2), [-1, 0])
+  // too short to point anywhere, or off the surface: the tool's own direction and length
+  const own = [lineLength(r.s().extra), 0, r.s().rot, r.s().extra]
+  assert.deepEqual(reach(at(a, 0.05, 0)), own)
+  assert.deepEqual(reach(at(a, 0, 2, S.front)), own)
+  assert.deepEqual(reach(undefined), own)
+  assert.equal(lineShape(a, at(a, 0, 2, S.front)), null)
+  // 16 quarter metres at most
+  assert.deepEqual(lineShape(a, at(a, 6, 0)), { rot: 0, extra: 16 })
+  // place adds what preview drew, and undo takes it off
+  const drawn = r.s().preview(a, false, at(a, 1.5, 0))
+  assert.deepEqual(drawn.check, { ok: true })
+  assert.deepEqual(r.s().place(a, false, at(a, 1.5, 0)), { ok: true })
+  assert.deepEqual(r.s().house.pieces.at(-1), drawn.piece)
+  r.s().undoOp()
+  assert.equal(r.s().house.pieces.length, 0)
+  // a gumdrop ignores the drag
+  r.s().setKind(K.gumdrop)
+  assert.deepEqual(r.s().preview(a, false, at(a, 1.5, 1.5)), r.s().preview(a))
 })
