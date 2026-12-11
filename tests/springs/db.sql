@@ -236,10 +236,14 @@ begin
   perform pg_temp.age('public', 'b8', 24 * 3600 - 1);
   j := public.read_book('sky-bath');
   if (j ->> 'today')::int <> 10 or (j ->> 'total')::int <> 11 then raise exception 'FAIL: 25 h and just under 24 h old count as %', j; end if;
+  -- exactly 24 hours old is yesterday's
+  perform pg_temp.age('public', 'b8', 24 * 3600);
+  j := public.read_book('sky-bath');
+  if (j ->> 'today')::int <> 9 or (j ->> 'total')::int <> 11 then raise exception 'FAIL: exactly 24 h old counts as %', j; end if;
   perform pg_temp.val(format('update public.profiles set username = %L where id = %L returning 1', 'bather_one', current_setting('book.b1')));
   perform pg_temp.val(format('delete from public.profiles where id = %L returning 1', current_setting('book.b2')));
   j := public.read_book('sky-bath');
-  if j <> '{"today": 9, "total": 10, "mine": true,
+  if j <> '{"today": 8, "total": 10, "mine": true,
             "recent": ["tester2", "tester1", "bather_one", "bather_3", "bather_4", "bather_5", "bather_6", "bather_7"]}'::jsonb then
     raise exception 'FAIL: after a rename and a deleted profile the book reads %', j;
   end if;
