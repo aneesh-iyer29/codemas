@@ -3,15 +3,17 @@
  * ctx: the run's paused sheet tells the HUD when it is up and down (so a focused sled button leaves Enter to the
  * sheet's Resume: hudKeys.ts), and the arrival toast says what the door on the porch does, across noon too (review of
  * review-fixes: a rider who had arrived earlier that day, finishing in the last seconds before noon, read "ride the red
- * sled again to open the door" in front of a door the latch kept open). Dev starts part way down (`at`), so no white
- * fade is needed; the scene and the HUD load with the module but nothing renders.
+ * sled again to open the door" in front of a door the latch kept open), and when noon passes between the push-off and
+ * the finish, "best today" is the new day's (review of review-fixes-2: it was the day before's). Dev starts part way
+ * down (`at`), so no white fade is needed; the scene and the HUD load with the module but nothing renders.
  */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import * as THREE from 'three'
 import mod, { sledState } from '../../src/features/sled/SledActivity'
 import { door } from '../../src/features/sled/door'
-import { hudView, today } from '../../src/features/sled/state'
+import { dayKey, hudView, loadDay, today } from '../../src/features/sled/state'
+import { kernel } from '../../src/activity'
 import { setNow } from '../../src/lib/clock'
 import { releaseAt } from '../../src/lib/config'
 import { useGame } from '../../src/lib/store'
@@ -70,6 +72,15 @@ test("the run's paused sheet tells the HUD it is up and down: Esc, the window's 
   mod.exit!('button')
   assert.equal(hudView().sheet, false)
   assert.equal(listeners.get('blur')?.size ?? 0, 0, 'the blur listener goes with the run')
+  // a run entered again with its sheet still up (no exit between) starts with it down: pushing off works at once
+  mod.enter(C)
+  mod.requestExit!(C)
+  assert.equal(hudView().sheet, true)
+  mod.enter(C)
+  assert.equal(hudView().sheet, false)
+  frame({ primaryPressed: true })
+  assert.equal(sledState().phase, 'riding')
+  mod.exit!('button')
 })
 
 /** A ride from 1 m above the finish line at `when`, and the hand-back on the porch at `back`, the door as given. */
@@ -115,4 +126,38 @@ test('the arrival toast says what the door on the porch does, before noon and ac
     Object.assign(door, wasDoor)
     setNow(new Date())
   }
+})
+
+test('noon passing between the push-off and the finish: "best today" is the new day\'s, not the day before\'s', () => {
+  const n = 7
+  const noon = releaseAt(n + 1).getTime()
+  const wasDoor = { ...door }
+  const toasts: { title: string; body?: string }[] = []
+  const was = useGame.getState().toast
+  useGame.setState({ toast: (t: { title: string; body?: string }) => void toasts.push(t) } as never)
+  try {
+    // Day 7's best is 0:01.0, faster than this ride's few seconds; Day 8 has no record yet
+    kernel.kv.write(dayKey(n), { best: 1000, bestAny: 1000, runs: 1, arrived: true })
+    kernel.kv.write(dayKey(n + 1), undefined)
+    setNow(new Date(noon - 1000))
+    ctx.params = { at: FINISH_S - 30, v: 12 }
+    mod.enter(C)
+    assert.equal(today(), n)
+    assert.equal(loadDay().best, 1000)
+    // noon passes on the way down
+    setNow(new Date(noon + 1000))
+    for (let i = 0; i < 600 && !sledState().finished; i++) frame()
+    assert.ok(sledState().finished, 'over the line')
+    assert.ok(sledState().finishMs > 1000, `the ride took ${sledState().finishMs} ms`)
+    setNow(new Date(noon + 9000))
+    Object.assign(door, { mounted: true, force: null, shut: true })
+    mod.exit!('button')
+  } finally {
+    useGame.setState({ toast: was } as never)
+    Object.assign(door, wasDoor)
+    setNow(new Date())
+  }
+  assert.equal(toasts.length, 1)
+  assert.equal(toasts[0].title, 'The door is open')
+  assert.match(toasts[0].body ?? '', /^Down in \d:\d\d\.\d, your best today\.$/, toasts[0].body)
 })

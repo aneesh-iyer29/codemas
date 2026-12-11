@@ -381,13 +381,14 @@ function finish(ctx: ActivityCtx<SledParams>) {
   floodT = 0
   pushGrade(FLOOD, true)
   trail.on = false
-  // the door opens: today's record says so (the door reads it), written before anything can fail
+  // the door opens: today's record says so (the door reads it), written before anything can fail. Today is the
+  // finish's: if noon passed on the way down, rec (loaded by enter()) is the day before's, and so is its best
+  arrivedOn = today()
   const t = fmtTime(finishMs)
-  const best = rec.best
+  const best = loadDay(arrivedOn).best
   arrivalBody =
     assist === 2 ? 'Down with a guide.' : assist === 1 ? `Down on the easier run in ${t}.` : best === null || finishMs <= best ? `Down in ${t}, your best today.` : `Down in ${t}. Your best today is ${fmtTime(best)}.`
   arrivalDown = assist === 2 ? 'Down with a guide.' : assist === 1 ? `Down on the easier run in ${t}.` : `Down in ${t}.`
-  arrivedOn = today()
   const ms = finishMs, a = assist, furthest = st.furthest
   record((d) => {
     d.arrived = true
@@ -405,7 +406,8 @@ function toastArrival() {
   toasted = true
   // the door as the porch finds it: open by the day's record (this run's arrival while its day lasts), or held open
   // through the ride, which the latch keeps open within 4 m even after noon; shut if noon passed on the way down and it
-  // was shut. Past noon the run's "best today" is the day before's, so the toast gives the time alone.
+  // was shut. finish() took "best today" from the finish's day; if noon has passed since (on the glide), that is the
+  // day before's, so the toast gives the time alone.
   const open = openOnPorch(door.force ?? doorOpenSince(arrivedOn))
   const t = arrivalToast(open, today() === arrivedOn ? arrivalBody : arrivalDown, arrivalDown)
   toast(t.title, t.body, t.tone)
