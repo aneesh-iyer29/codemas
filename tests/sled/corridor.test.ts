@@ -207,8 +207,9 @@ function bare(f: Family, it: Item, cov: (x: number, y: number, z: number) => boo
 
 test("what's left of a cut boundary keeps its colliders to its drawn ends", () => {
   // the boxes are cut off the segments that went, but not off a kept one's own length: before, five cut ends of
-  // hedges and walls (θ 58.9–72.9) could be walked into by 0.5–1.3 m. A run box is laid again in 0.5 m steps, so a
-  // piece may stop a few cm short of a tip (4 cm at worst, at θ 61.0); the capsule's radius is 0.38 m.
+  // hedges and walls (θ 58.9–72.9) could be walked into by 0.5–1.3 m. A run box is laid again as pieces whose ends
+  // are found to 8 mm, and a piece may still stop a few cm short of a tip (4 cm at worst, at θ 61.0); the capsule's
+  // radius is 0.38 m.
   const covP = covering(plain.shapes), covR = covering(railed.shapes)
   let n = 0
   for (const f of ['hedge', 'hedgeFar', 'wall', 'fence'] as const) {
@@ -264,8 +265,10 @@ function drawnPieces(L: Layout): (x: number, z: number, grow: number, skip?: str
     })
 }
 
-test('and no further: colliders stop within 0.25 m of a cut tip, and nothing of a removed piece stays solid', () => {
-  // (no test saw a removed stub's box left standing, kept boxes run on 1–2 m past their ends, or no cutting at all)
+test('and no further: colliders stop within 0.1 m of a cut tip, and nothing of a removed piece stays solid', () => {
+  // (no test saw a removed stub's box left standing, kept boxes run on 1–2 m past their ends, or no cutting at all.
+  // A piece's end is found to 8 mm and a kept segment owns 8 cm past its tip, so this holds wherever the 0.5 m samples
+  // fall: before, a kept box could run on up to 0.45 m and only the samples kept it under 0.25 m)
   const covR = covering(railed.shapes), onR = drawnPieces(railed), onP = drawnPieces(plain)
   const p = new THREE.Vector3()
   let cut = 0
@@ -281,7 +284,7 @@ test('and no further: colliders stop within 0.25 m of a cut tip, and nothing of 
         p.set(tip + (dir * 0.3) / sx, 0.6, 0).applyMatrix4(o.matrix)
         if (onR(p.x, p.z, 0, key(it)) || !onP(p.x, p.z, 0, key(it))) return
         cut++
-        assert.ok(past[q] <= 0.25, `${f} at θ ${theta(it.x, it.z).toFixed(2)} d ${dOf(it.x, it.z).toFixed(2)}: a collider runs ${past[q].toFixed(2)} m past its cut end`)
+        assert.ok(past[q] <= 0.1, `${f} at θ ${theta(it.x, it.z).toFixed(2)} d ${dOf(it.x, it.z).toFixed(2)}: a collider runs ${past[q].toFixed(2)} m past its cut end`)
       })
     }
   }

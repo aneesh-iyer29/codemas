@@ -1614,15 +1614,20 @@ export function buildLayout(boxes?: Partial<Record<Family, THREE.Box3 | null>>):
           keptSegs.push([it.x + c * bx.min.x, it.z - sn * bx.min.x, it.x + c * bx.max.x, it.z - sn * bx.max.x])
         }
     }
-    const onSeg = (segs: [number, number, number, number][], x: number, z: number) =>
+    // within 0.45 m of a segment: round its ends (a gone one's slack), or only alongside it, 8 cm past its drawn ends
+    // for the angle between a segment and its run's box (a kept one: so a collider stops at its tip, not up to 0.45 m
+    // past it: review of review-fixes-2)
+    const onSeg = (segs: [number, number, number, number][], x: number, z: number, ends: boolean) =>
       segs.some(([x0, z0, x1, z1]) => {
         const dx = x1 - x0, dz = z1 - z0, l2 = dx * dx + dz * dz || 1
-        const t = Math.min(1, Math.max(0, ((x - x0) * dx + (z - z0) * dz) / l2))
+        const u = ((x - x0) * dx + (z - z0) * dz) / l2, e = 0.08 / Math.sqrt(l2)
+        if (!ends && (u < -e || u > 1 + e)) return false
+        const t = Math.min(1, Math.max(0, u))
         return hypot(x0 + dx * t - x, z0 + dz * t - z) < 0.45
       })
     shapes = cutShapes(
       shapes.filter((sh) => !goneCols.has(sh)),
-      goneSegs.length ? (x, z) => onSeg(goneSegs, x, z) && !onSeg(keptSegs, x, z) : undefined,
+      goneSegs.length ? (x, z) => onSeg(goneSegs, x, z, true) && !onSeg(keptSegs, x, z, false) : undefined,
     )
     crit.sheep = crit.sheep.filter((c) => railClear(c.x, c.z, 1.2))
   }

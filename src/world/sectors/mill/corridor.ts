@@ -54,15 +54,16 @@ export function instanceClear(it: Item, box: THREE.Box3 | null | undefined, pad 
   return boxClear(x0 - pad, z0 - pad, x1 + pad, z1 + pad)
 }
 
-/** Sample step (m) along a long box, and the shortest piece worth keeping. */
-const STEP = 0.5, MIN_PIECE = 0.6
+/** Sample step (m) along a long box, the shortest piece worth keeping, and the halvings that find a piece's ends. */
+const STEP = 0.5, MIN_PIECE = 0.6, HALVINGS = 6
 
 /**
  * The colliders that keep out of the corridor. A long box (a boundary run's, up to 30 m) that doesn't pass is laid
- * again as pieces along its length: each piece starts at a sample and runs on as far as it still passes the survey's
- * own test, so the pieces stop short of the corridor wherever the run enters it. `avoid` (world x, z) marks more of a
- * long box's length to leave open: a field gate's place and the stretch between it and the corridor. Anything else
- * stays only if it passes as it is.
+ * again as pieces along its length: each piece spans the samples that pass the survey's own test, and its ends are
+ * then found between the last sample that passes and the first that doesn't, to 8 mm (0.5 m halved 6 times), so the
+ * pieces stop at the corridor wherever the run enters it, not up to a sample's step short of it or past it.
+ * `avoid` (world x, z) marks more of a long box's length to leave open: a gone segment's stretch, a field gate's place,
+ * the stretch between a gate and the corridor. Anything else stays only if it passes as it is.
  */
 export function cutShapes(shapes: readonly CShape[], avoid?: (x: number, z: number) => boolean): CShape[] {
   const out: CShape[] = []
@@ -90,6 +91,16 @@ export function cutShapes(shapes: readonly CShape[], avoid?: (x: number, z: numb
       out.push(sh)
       continue
     }
+    const free = (u: number) => !avoid || !avoid(sh.x + ax * u, sh.z + az * u)
+    // from `good` (passes) toward `no` (doesn't): the last point found to pass
+    const edge = (good: number, no: number, pass: (u: number) => boolean) => {
+      for (let k = 0; k < HALVINGS; k++) {
+        const m = (good + no) / 2
+        if (pass(m)) good = m
+        else no = m
+      }
+      return good
+    }
     for (let i = 0; i < n; ) {
       if (!open(i, i + 1) || !shapeClear(piece(t(i), t(i + 1)))) {
         i++
@@ -97,7 +108,10 @@ export function cutShapes(shapes: readonly CShape[], avoid?: (x: number, z: numb
       }
       let j = i + 1
       while (j < n && open(j + 1, j + 1) && shapeClear(piece(t(i), t(j + 1)))) j++
-      if (t(j) - t(i) >= MIN_PIECE) out.push(piece(t(i), t(j)))
+      const b = j
+      const a = i > 0 ? edge(t(i), t(i - 1), (u) => free(u) && shapeClear(piece(u, t(b)))) : t(i)
+      const e = b < n ? edge(t(b), t(b + 1), (u) => free(u) && shapeClear(piece(a, u))) : t(b)
+      if (e - a >= MIN_PIECE) out.push(piece(a, e))
       i = j
     }
   }
