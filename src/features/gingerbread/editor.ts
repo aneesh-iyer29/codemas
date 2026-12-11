@@ -10,6 +10,11 @@
  * - shell: the shell before and after, with every piece before and after (remapPieces keeps, nudges or removes each
  *   one), so undo puts back the exact pieces at their exact indices;
  * - replace: the whole house before and after (start over, a starter, or the draft from last time).
+ *
+ * The table holds one player's house, the one open() loaded for them. A change of player while it is open (the first
+ * sign-in check finishing, or another account) reopens it for the new player, and until then Bake refuses and nothing
+ * is written. A bake outlives a close or a reopen: its result changes the table only while the table still holds that
+ * player's house.
  */
 import { create, type StoreApi, type UseBoundStore } from 'zustand'
 import { kernel, sendActivityEvent } from '../../activity'
@@ -63,6 +68,8 @@ export interface EditorDeps {
   now(): number
   /** An activity event to everyone else (sendActivityEvent). */
   event(name: string, payload: unknown): void
+  /** Calls `cb` whenever the signed-in player changes (kernel.onUser); returns the unsubscribe. */
+  onUser(cb: (id: string | null) => void): () => void
 }
 
 export interface EditorState {
@@ -84,9 +91,12 @@ export interface EditorState {
   sheet: Sheet
   /** The draft from last time while the draft card asks about it. */
   pending: HouseBody | null
-  /** Loads the baked house and the draft, and decides whether the draft card shows. */
+  /**
+   * Loads the signed-in player's baked house and draft, and decides whether the draft card shows. Until close(), a
+   * change of player opens it again for the new one.
+   */
   open(station: number): Promise<void>
-  /** Ends a move and writes a waiting draft at once. */
+  /** Cancels a move, writes a waiting draft at once and stops following the player. */
   close(): void
   select(i: number | null): void
   setTool(t: Tool): void
@@ -112,6 +122,7 @@ export interface EditorState {
   dropDraft(): void
   undoOp(): void
   redoOp(): void
+  /** Saves the house on the table under `name` (PLAYER_CHANGED: it isn't the signed-in player's house). */
   bake(name: string): Promise<BakeResult>
   /** Esc: closes the open sheet or popover and returns true, else false (the framework then ends the activity). */
   escape(): boolean
@@ -150,29 +161,45 @@ function makePiece(sh: ShellV1, kind: number, s: number, u: number, v: number, r
 const OFF: PlaceCheck = { ok: false, reason: 'surface' }
 
 export function createEditor(deps: EditorDeps): UseBoundStore<StoreApi<EditorState>> {
-  // the player open() loaded for: drafts are written under their id only
+  // the player open() loaded for: drafts are written, and bakes made, for them only
   let owner: string | null = null
   // the house a player with nothing baked starts from: 'new' until it changes
   let startHash = ''
-  let baking = false
-  let nextBake = 0
+  // bumped by open() and close(): an open() that finds it moved on drops what it loaded
+  let session = 0
+  // the station open() was last asked for, for a reopen
+  let stationAt = 0
+  let unUser: (() => void) | null = null
+  // the player whose bake is under way (it outlives a close and a reopen)
+  let baking: string | null = null
+  // each player's next bake, by epoch ms
+  const nextBake = new Map<string, number>()
   let moving: { i: number; before: PieceV1 } | null = null
   let cancelSave: (() => void) | null = null
 
   return create<EditorState>()((set, get) => {
     const statusOf = (h: HouseBody, baked = get().baked): Status => {
-      if (baking) return 'baking'
+      if (baking !== null && baking === owner) return 'baking'
       const hash = houseHash(h)
       if (baked) return hash === baked.hash ? 'baked' : 'draft'
       return hash === startHash ? 'new' : 'draft'
     }
 
+    /** The house without a move still under way: the moving piece where it was when the move began. */
+    const committed = (): HouseBody => {
+      const h = get().house
+      if (!moving || !h.pieces[moving.i]) return h
+      const pieces = h.pieces.slice()
+      pieces[moving.i] = copy(moving.before)
+      return { v: 1, shell: h.shell, pieces }
+    }
     /** Writes the draft now: the house and the rev it was based on, or nothing once it's the baked house. */
     const flush = () => {
       cancelSave?.()
       cancelSave = null
       if (!owner || deps.userId() !== owner) return
-      const { house, baked } = get()
+      const { baked } = get()
+      const house = committed()
       if (baked && houseHash(house) === baked.hash) deps.kv.write(draftKey(owner), undefined)
       else deps.kv.write(draftKey(owner), { house: JSON.parse(serializeHouse(house)), baseRev: baked?.rev ?? 0 })
     }
@@ -197,6 +224,7 @@ export function createEditor(deps: EditorDeps): UseBoundStore<StoreApi<EditorSta
       if (!after || samePiece(after, before)) return
       changed(s.house, { undo: [...s.undo, { t: 'set', i, before, after } as Op].slice(-UNDO_MAX), redo: [] })
     }
+    const reopenFailed = (e: unknown) => console.error('[codemas] gingerbread: reopening the table failed', e)
     const readDraft = (uid: string): HouseBody | null => {
       const raw = deps.kv.read<unknown>(draftKey(uid), null)
       if (!isObj(raw)) return null
@@ -222,11 +250,16 @@ export function createEditor(deps: EditorDeps): UseBoundStore<StoreApi<EditorSta
       pending: null,
 
       async open(station) {
+        const my = ++session
+        stationAt = station
+        get().cancelMove()
         if (cancelSave) flush()
-        moving = null
-        baking = false
+        unUser ??= deps.onUser((id) => {
+          if (id !== owner) get().open(stationAt).catch(reopenFailed)
+        })
         const uid = deps.userId()
         const mine = uid ? await deps.api.mine() : null
+        if (my !== session) return
         owner = uid
         const fresh = starter('blank')
         startHash = houseHash(fresh)
@@ -253,6 +286,9 @@ export function createEditor(deps: EditorDeps): UseBoundStore<StoreApi<EditorSta
       },
 
       close() {
+        session++
+        unUser?.()
+        unUser = null
         get().cancelMove()
         if (cancelSave) flush()
       },
@@ -390,10 +426,12 @@ export function createEditor(deps: EditorDeps): UseBoundStore<StoreApi<EditorSta
 
       async bake(raw) {
         settle()
-        if (baking) return { ok: false, error: 'BUSY' }
+        if (baking !== null) return { ok: false, error: 'BUSY' }
         const uid = deps.userId()
         if (!uid) return { ok: false, error: 'NOT_SIGNED_IN' }
-        if (deps.now() < nextBake) return { ok: false, error: 'RATE_LIMITED' }
+        // the house on the table is the player's open() loaded for: after a change of player, until it reopens
+        if (uid !== owner) return { ok: false, error: 'PLAYER_CHANGED' }
+        if (deps.now() < (nextBake.get(uid) ?? 0)) return { ok: false, error: 'RATE_LIMITED' }
         const body = get().house
         const text = serializeHouse(body)
         // the round trip, and keepOnShell as both backends run it (they refuse a body it changes)
@@ -403,20 +441,30 @@ export function createEditor(deps: EditorDeps): UseBoundStore<StoreApi<EditorSta
         }
         const problem = houseNameProblem(raw)
         if (problem) return { ok: false, error: problem === NAME_BLOCKED ? 'NAME_NOT_ALLOWED' : 'BAD_NAME', message: problem }
-        baking = true
+        baking = uid
         set({ status: 'baking' })
         try {
           const r = await deps.api.save(raw, body)
-          nextBake = deps.now() + BAKE_COOLDOWN
-          baking = false
-          // edits made while it baked stay a draft
-          const baked = { rev: r.rev, hash: houseHash(body) }
-          set({ baked, name: cleanName(raw), status: statusOf(get().house, baked) })
-          if (owner === uid) flush()
+          nextBake.set(uid, deps.now() + BAKE_COOLDOWN)
+          baking = null
+          // the table may have closed and reopened meanwhile: only while it holds this player's house does the
+          // result change it (edits made while it baked stay a draft)
+          if (owner === uid) {
+            const baked = { rev: r.rev, hash: houseHash(body) }
+            const s = get()
+            // reopened before it landed, with the card asking about the draft it baked: nothing left to ask, so
+            // (with nothing done on the table since) that house goes on the table
+            if (s.pending && houseHash(s.pending) === baked.hash && !s.undo.length && !s.redo.length && !moving) {
+              const sheet = s.sheet === 'draft' ? null : s.sheet
+              set({ house: cloneBody(s.pending), pending: null, sheet, selected: null })
+            }
+            set({ baked, name: cleanName(raw), status: statusOf(get().house, baked) })
+            flush()
+          }
           deps.event('gb', { o: uid, r: r.rev })
           return { ok: true, rev: r.rev, hidden: r.hidden }
         } catch (e) {
-          baking = false
+          baking = null
           set({ status: statusOf(get().house) })
           return { ok: false, error: e instanceof Error ? e.message : 'ERROR' }
         }
@@ -445,5 +493,6 @@ export function gameEditor(): UseBoundStore<StoreApi<EditorState>> {
     },
     now: () => Date.now(),
     event: sendActivityEvent,
+    onUser: (cb) => kernel.onUser(cb),
   }))
 }

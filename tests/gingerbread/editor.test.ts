@@ -2,6 +2,8 @@
  * The editor store (gingerbread.md §3.6–§3.7, §9.3): every op undoes and redoes to the exact pieces at their exact
  * indices (shell changes too), a move is one op, the stacks hold 200, the draft autosaves after 500 ms and the card
  * asks only when a baked house differs, and Bake checks the body and the name, keeps the cooldown and tells the others.
+ * The table holds one player's house: a change of player reopens it, and a bake that lands late changes only its own
+ * player's table.
  */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
@@ -15,6 +17,7 @@ import {
   UNIT,
   houseHash,
   parsePiece,
+  parseHouse,
   starter,
   type HouseBody,
   type PieceV1,
@@ -27,9 +30,9 @@ import { setNow } from '../../src/lib/clock.ts'
 import { releaseAt } from '../../src/lib/config.ts'
 import { fakeKernel } from './kernel.ts'
 
-const row = (body: HouseBody, rev: number, name = 'Mint Nook'): GbRow => ({
-  owner: 'local-me',
-  username: 'me',
+const row = (body: HouseBody, rev: number, name = 'Mint Nook', owner = 'local-me'): GbRow => ({
+  owner,
+  username: owner.replace(/^local-/, ''),
   name,
   hearts: 0,
   rev,
@@ -40,25 +43,42 @@ const row = (body: HouseBody, rev: number, name = 'Mint Nook'): GbRow => ({
   hidden: false,
 })
 
-/** An editor over a fake kernel, a fake backend, hand-run timers and a hand-moved clock. */
-function rig(o: { mine?: GbRow | null; user?: string | null; slow?: boolean } = {}) {
-  const { k, store } = fakeKernel({ user: o.user })
+/**
+ * An editor over a fake kernel, a fake backend, hand-run timers and a hand-moved clock. The backend holds each
+ * player's baked house and saves for the player signed in when the save was sent; `become` changes the player, and
+ * `tell` is kernel.onUser hearing it.
+ */
+type RigOptions = { mine?: GbRow | null; rows?: GbRow[]; user?: string | null; slow?: boolean; slowMine?: boolean }
+function rig(o: RigOptions = {}) {
+  const { k, store, setUser } = fakeKernel({ user: o.user })
   const timers: (() => void)[] = []
   const events: [string, unknown][] = []
-  const saves: [string, HouseBody][] = []
-  let mine = o.mine ?? null
+  const saves: [string, HouseBody, string][] = []
+  const rows = new Map<string, GbRow>((o.rows ?? []).map((r) => [r.owner, r]))
+  if (o.mine) rows.set('local-me', o.mine)
+  const subs = new Set<(id: string | null) => void>()
+  // slow saves waiting for release(), slow loads waiting for letMine()
+  const held: (() => void)[] = []
+  const gates: (() => void)[] = []
+  let mineCalls = 0
   let t = 1_000_000
-  let release: (() => void) | null = null
   const deps: EditorDeps = {
     userId: () => k.userId(),
     kv: k.kv,
     api: {
-      mine: async () => mine,
+      mine: async () => {
+        mineCalls++
+        const who = k.userId()
+        if (o.slowMine) await new Promise<void>((r) => gates.push(r))
+        return who ? (rows.get(who) ?? null) : null
+      },
       save: async (name, body) => {
-        if (o.slow) await new Promise<void>((r) => (release = r))
-        saves.push([name, body])
-        mine = row(body, (mine?.rev ?? 0) + 1, name)
-        return { rev: mine.rev, created_at: mine.created_at, hidden: false }
+        const who = k.userId()!
+        if (o.slow) await new Promise<void>((r) => held.push(r))
+        saves.push([name, body, who])
+        const r = row(body, (rows.get(who)?.rev ?? 0) + 1, name, who)
+        rows.set(who, r)
+        return { rev: r.rev, created_at: r.created_at, hidden: false }
       },
     },
     later: (f) => {
@@ -70,21 +90,33 @@ function rig(o: { mine?: GbRow | null; user?: string | null; slow?: boolean } = 
     },
     now: () => t,
     event: (n, p) => void events.push([n, p]),
+    onUser: (cb) => {
+      subs.add(cb)
+      return () => void subs.delete(cb)
+    },
   }
   const ed = createEditor(deps)
   return {
     ed,
     s: () => ed.getState(),
     store,
+    kv: k.kv,
     timers,
     events,
     saves,
-    draft: () => k.kv.read<unknown>(draftKey('local-me'), null),
+    rows,
+    draft: (uid = 'local-me') => k.kv.read<unknown>(draftKey(uid), null),
     advance: (ms: number) => (t += ms),
     fire: () => timers.splice(0).forEach((f) => f()),
-    release: () => release?.(),
+    release: () => held.shift()?.(),
+    letMine: (i = 0) => gates.splice(i, 1)[0]?.(),
+    mineCalls: () => mineCalls,
+    become: (u: string | null) => setUser(u),
+    tell: () => subs.forEach((cb) => cb(k.userId())),
+    listening: () => subs.size,
   }
 }
+const tick = () => new Promise((res) => setImmediate(res))
 
 /** Hits on `surface` where a fresh `kind` fits the house, on the quarter-metre grid. */
 function spots(h: HouseBody, kind: number, surface: number, us: number[], vs: number[]): SurfaceHit[] {
@@ -381,7 +413,7 @@ test('edits made while it bakes stay a draft, and a second bake waits its turn',
   assert.equal((r.draft() as { baseRev: number }).baseRev, 1)
 })
 
-test('over the local backend: a bake reads back as the baked house, and opening again asks nothing', async () => {
+test('over localGingerbread (in memory, not Supabase): a bake reads back, and opening again asks nothing', async () => {
   const { k } = fakeKernel()
   const timers: (() => void)[] = []
   const deps: EditorDeps = {
@@ -391,6 +423,7 @@ test('over the local backend: a bake reads back as the baked house, and opening 
     later: (f) => (timers.push(f), () => {}),
     now: () => 1_000_000,
     event: () => {},
+    onUser: () => () => {},
   }
   setNow(new Date(releaseAt(1).getTime() - 60_000))
   try {
@@ -413,4 +446,249 @@ test('over the local backend: a bake reads back as the baked house, and opening 
   } finally {
     setNow(new Date())
   }
+})
+
+test("a change of player reopens the table, and Bake never saves one player's house as another's", async () => {
+  const tower = starter('tower')
+  // A decorates, then B is signed in: until the table hears it, Bake refuses and nothing is written for anyone
+  const r = rig({ user: 'local-a', rows: [row(tower, 7, 'Bee House', 'local-b')] })
+  await r.s().open(1)
+  r.s().setKind(K.gumdrop)
+  r.s().place(spots(r.s().house, K.gumdrop, S.board, grid(-3, 3), grid(-3, 3))[0])
+  r.become('local-b')
+  assert.deepEqual(await r.s().bake('Mint Nook'), { ok: false, error: 'PLAYER_CHANGED' })
+  r.fire()
+  assert.equal(r.draft('local-a'), null, 'no draft once the player changed')
+  assert.equal(r.draft('local-b'), null)
+  // it hears it: B's house, at the same station
+  r.tell()
+  await tick()
+  assert.equal(houseHash(r.s().house), houseHash(tower))
+  assert.equal(r.s().name, 'Bee House')
+  assert.equal(r.s().station, 1)
+  assert.equal(r.s().undo.length, 0)
+  r.s().place(spots(r.s().house, K.gumdrop, S.board, grid(-3, 3), grid(-3, 3))[0])
+  assert.deepEqual(await r.s().bake('Bee House'), { ok: true, rev: 8, hidden: false })
+  const saved = r.saves.map(([, b, who]) => [who, b.shell, b.pieces.length])
+  assert.deepEqual(saved, [['local-b', tower.shell, tower.pieces.length + 1]])
+  // opened before the first sign-in check: the starter is nobody's, and A's real house loads
+  const chalet = starter('chalet')
+  const n = rig({ user: null, rows: [row(chalet, 4, 'Old', 'local-a')] })
+  await n.s().open(2)
+  n.s().setKind(K.gumdrop)
+  n.s().place(spots(n.s().house, K.gumdrop, S.board, grid(-3, 3), grid(-3, 3))[0])
+  n.become('local-a')
+  assert.deepEqual(await n.s().bake('Mint Nook'), { ok: false, error: 'PLAYER_CHANGED' })
+  n.tell()
+  await tick()
+  assert.equal(houseHash(n.s().house), houseHash(chalet))
+  assert.deepEqual(n.s().baked, { rev: 4, hash: houseHash(chalet) })
+  assert.equal(n.s().name, 'Old')
+  assert.equal(n.s().status, 'baked')
+  assert.equal(n.s().station, 2)
+  assert.equal(n.saves.length, 0)
+  // a notice for the player it already holds changes nothing (the undo history stays)
+  n.s().place(spots(n.s().house, K.gumdrop, S.board, grid(-3, 3), grid(-3, 3))[0])
+  const calls = n.mineCalls()
+  n.tell()
+  await tick()
+  assert.equal(n.mineCalls(), calls)
+  assert.equal(n.s().undo.length, 1)
+  // closed, it stops following the player
+  assert.equal(n.listening(), 1)
+  n.s().close()
+  assert.equal(n.listening(), 0)
+})
+
+test("a bake landing after a close or a reopen changes only its own player's table", async () => {
+  // A bakes and closes, B opens, then A's bake lands
+  const tower = starter('tower')
+  const r = rig({ user: 'local-a', slow: true, rows: [row(tower, 7, 'Bee House', 'local-b')] })
+  await r.s().open(1)
+  r.s().setKind(K.gumdrop)
+  r.s().place(spots(r.s().house, K.gumdrop, S.board, grid(-3, 3), grid(-3, 3))[0])
+  const a = r.s().bake('Ay Nook')
+  r.s().close()
+  r.become('local-b')
+  await r.s().open(1)
+  assert.equal(r.s().status, 'baked', "B's table isn't baking A's house")
+  assert.deepEqual(await r.s().bake('Bee House'), { ok: false, error: 'BUSY' }, 'one bake at a time on a device')
+  r.release()
+  assert.deepEqual(await a, { ok: true, rev: 1, hidden: false })
+  assert.equal(r.rows.get('local-a')?.name, 'Ay Nook', "A's bake is A's")
+  assert.deepEqual(r.s().baked, { rev: 7, hash: houseHash(tower) })
+  assert.equal(r.s().name, 'Bee House')
+  assert.equal(r.s().status, 'baked')
+  r.s().setKind(K.gumdrop)
+  r.s().place(spots(r.s().house, K.gumdrop, S.board, grid(-3, 3), grid(-3, 3))[0])
+  r.fire()
+  assert.equal((r.draft('local-b') as { baseRev: number }).baseRev, 7, "B's draft is based on B's rev")
+  // the same player closes and opens again while their bake is under way: still theirs, still baking
+  const q = rig({ slow: true })
+  await q.s().open(1)
+  q.s().setKind(K.gumdrop)
+  q.s().place(spots(q.s().house, K.gumdrop, S.board, grid(-3, 3), grid(-3, 3))[0])
+  const first = q.s().bake('Mint Nook')
+  q.s().close()
+  await q.s().open(1)
+  assert.equal(q.s().status, 'baking')
+  assert.deepEqual(await q.s().bake('Mint Nook'), { ok: false, error: 'BUSY' })
+  q.release()
+  assert.deepEqual(await first, { ok: true, rev: 1, hidden: false })
+  assert.equal(q.saves.length, 1)
+  assert.deepEqual(q.s().baked, { rev: 1, hash: houseHash(q.saves[0][1]) })
+  assert.equal(houseHash(q.s().house), houseHash(q.saves[0][1]))
+  assert.equal(q.s().status, 'baked')
+  assert.equal(q.s().sheet, null)
+  assert.equal(q.draft(), null)
+})
+
+test('opened again before its bake landed, the card about the draft it baked closes when it lands', async () => {
+  const chalet = starter('chalet')
+  const reopen = async (edit: boolean) => {
+    const r = rig({ slow: true, mine: row(chalet, 3) })
+    await r.s().open(1)
+    r.s().setKind(K.gumdrop)
+    r.s().place(spots(r.s().house, K.gumdrop, S.board, grid(-3, 3), grid(-3, 3))[0])
+    const body = r.s().house
+    const baking = r.s().bake('Mint Nook')
+    r.s().close()
+    await r.s().open(1)
+    assert.equal(r.s().sheet, 'draft', 'the server still has rev 3, so the card asks about the draft')
+    assert.equal(houseHash(r.s().house), houseHash(chalet))
+    if (edit) r.s().setShell({ w: r.s().house.shell.w + 1 })
+    r.release()
+    assert.deepEqual(await baking, { ok: true, rev: 4, hidden: false })
+    return { r, body }
+  }
+  const { r, body } = await reopen(false)
+  assert.equal(r.s().sheet, null)
+  assert.equal(r.s().pending, null)
+  assert.equal(houseHash(r.s().house), houseHash(body))
+  assert.deepEqual(r.s().baked, { rev: 4, hash: houseHash(body) })
+  assert.equal(r.s().status, 'baked')
+  assert.equal(r.draft(), null)
+  // something done on the table since it opened: the card stays for the player to answer
+  const kept = await reopen(true)
+  assert.equal(kept.r.s().sheet, 'draft')
+  assert.equal(houseHash(kept.r.s().pending!), houseHash(kept.body))
+  assert.equal(kept.r.s().status, 'draft')
+})
+
+test('the autosave never keeps a move preview, and close cancels a move', async () => {
+  const r = rig()
+  await r.s().open(1)
+  r.s().setKind(K.gumdrop)
+  const board = spots(r.s().house, K.gumdrop, S.board, grid(-3, 3), grid(-3, 3))
+  r.s().place(board[0])
+  const placed = r.s().house.pieces[0]
+  assert.deepEqual(r.s().move(0, board[20]), { ok: true })
+  assert.notDeepEqual(r.s().house.pieces[0], placed, 'the preview')
+  r.fire()
+  assert.deepEqual((r.draft() as { house: HouseBody }).house.pieces[0], placed, 'the autosave falls due mid-move')
+  r.s().cancelMove()
+  r.s().close()
+  const again = rig()
+  for (const [key, v] of r.store) again.store.set(key, v)
+  await again.s().open(1)
+  assert.deepEqual(again.s().house.pieces[0], placed)
+  // closing during a move puts the piece back, with nothing added to undo
+  await r.s().open(1)
+  r.s().move(0, board[20])
+  r.s().close()
+  assert.deepEqual(r.s().house.pieces[0], placed)
+  assert.equal(r.s().undo.length, 0)
+})
+
+test('the draft card never forgets the draft of a player it was not opened for', async () => {
+  const r = rig({ user: 'local-a', rows: [row(starter('chalet'), 3, 'Mint Nook', 'local-a')] })
+  await r.s().open(1)
+  r.s().setKind(K.gumdrop)
+  r.s().place(spots(r.s().house, K.gumdrop, S.board, grid(-3, 3), grid(-3, 3))[0])
+  r.s().close()
+  await r.s().open(1)
+  assert.equal(r.s().sheet, 'draft')
+  r.become('local-b')
+  r.s().dropDraft()
+  assert.equal(r.s().sheet, null)
+  assert.ok(r.draft('local-a'), "A's draft stays")
+})
+
+test('a move commits as one set that empties redo, and moving another piece commits the first', async () => {
+  const r = rig()
+  await r.s().open(1)
+  r.s().setKind(K.gumdrop)
+  const board = spots(r.s().house, K.gumdrop, S.board, grid(-3, 3), grid(-3, 3))
+  r.s().place(board[0])
+  r.s().place(board[1])
+  r.s().undoOp()
+  assert.equal(r.s().redo.length, 1)
+  r.s().move(0, board[20])
+  r.s().commitMove()
+  assert.equal(r.s().redo.length, 0)
+  assert.deepEqual(r.s().undo.map((op) => op.t), ['add', 'set'])
+  assert.deepEqual(r.s().place(board[1]), { ok: true })
+  r.s().move(0, board[30])
+  r.s().move(1, board[40])
+  assert.deepEqual(r.s().undo.map((op) => op.t), ['add', 'set', 'add', 'set'], 'the first move is its own set')
+  r.s().commitMove()
+  assert.deepEqual(r.s().undo.map((op) => op.t), ['add', 'set', 'add', 'set', 'set'])
+  const last = r.s().undo[4]
+  assert.ok(last.t === 'set' && last.i === 1)
+})
+
+test('open writes a waiting draft first, reads drafts as the backends do, and an older open never wins', async () => {
+  const r = rig()
+  await r.s().open(1)
+  r.s().setKind(K.gumdrop)
+  r.s().place(spots(r.s().house, K.gumdrop, S.board, grid(-3, 3), grid(-3, 3))[0])
+  assert.equal(r.draft(), null)
+  const reopening = r.s().open(2)
+  assert.equal((r.draft() as { house: HouseBody }).house.pieces.length, 1, 'written before anything loads')
+  assert.equal(r.timers.length, 0)
+  await reopening
+  assert.equal(r.s().house.pieces.length, 1)
+  // through keepOnShell, as both backends read a body: two windows in one place keep the first
+  const blank = starter('blank')
+  const w = spots(blank, K.window, S.front, grid(-3, 3), grid(-3, 3))[0]
+  const win = parsePiece(blank.shell, [K.window, S.front, Math.round(w.u / UNIT), Math.round(w.v / UNIT), 0, 0])!
+  const two = { v: 1, shell: blank.shell, pieces: [win, win] }
+  assert.equal(parseHouse(two)?.pieces.length, 2, 'parseHouse alone keeps both')
+  const d = rig()
+  d.kv.write(draftKey('local-me'), { house: two, baseRev: 0 })
+  await d.s().open(1)
+  assert.deepEqual(d.s().house.pieces, [win])
+  // A's load comes back after B's: B's table stays
+  const rows = [row(starter('tower'), 7, 'Bee House', 'local-b'), row(starter('chalet'), 2, 'Ay Nook', 'local-a')]
+  const o = rig({ user: 'local-a', slowMine: true, rows })
+  const opening = o.s().open(1)
+  o.become('local-b')
+  const later = o.s().open(2)
+  o.letMine(1)
+  await later
+  o.letMine(0)
+  await opening
+  assert.equal(o.s().name, 'Bee House')
+  assert.equal(o.s().station, 2)
+})
+
+test("the bake cooldown is each player's own", async () => {
+  const r = rig({ user: 'local-a' })
+  const decorate = () => r.s().place(spots(r.s().house, K.gumdrop, S.board, grid(-3, 3), grid(-3, 3))[0])
+  await r.s().open(1)
+  r.s().setKind(K.gumdrop)
+  decorate()
+  assert.deepEqual(await r.s().bake('Ay Nook'), { ok: true, rev: 1, hidden: false })
+  r.become('local-b')
+  r.tell()
+  await tick()
+  decorate()
+  assert.deepEqual(await r.s().bake('Bee House'), { ok: true, rev: 1, hidden: false }, "A's cooldown isn't B's")
+  r.become('local-a')
+  r.tell()
+  await tick()
+  decorate()
+  assert.deepEqual(await r.s().bake('Ay Nook'), { ok: false, error: 'RATE_LIMITED' })
+  r.advance(BAKE_COOLDOWN)
+  assert.deepEqual(await r.s().bake('Ay Nook'), { ok: true, rev: 2, hidden: false })
 })
