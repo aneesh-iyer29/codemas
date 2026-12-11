@@ -49,7 +49,7 @@ export interface Plot {
   z: number
   /** The house's yaw in the POI frame: its front (house +z) faces the path. */
   yaw: number
-  /** The name plate's post (POI-local), at the board's path edge. */
+  /** The name plate's post (POI-local), PLATE_OUT outside the board's path edge (off the board, where yard pieces go). */
   plate: readonly [number, number]
   /** The plate's yaw: facing the path, turned 20° toward the tree. */
   plateYaw: number
@@ -60,11 +60,13 @@ export const PLOT_BOARD = 7
 /** The keep-out disc layout.ts clears round each plot's centre (m). */
 export const PLOT_KEEP_R = 5.4
 const TURN = (20 * Math.PI) / 180
+/** How far (m) outside its board's path edge a name plate's post stands. */
+export const PLATE_OUT = 0.3
 
 function plot(id: string, x: number, z: number): Plot {
   const right = x > 0
   // right plates sit at the board's tree end and left plates at its tent end, clear of the path lamps
-  const plate: [number, number] = right ? [x - PLOT_BOARD / 2 + 0.4, z + 2.3] : [x + PLOT_BOARD / 2 - 0.4, z - 2.3]
+  const plate: [number, number] = right ? [x - PLOT_BOARD / 2 - PLATE_OUT, z + 2.3] : [x + PLOT_BOARD / 2 + PLATE_OUT, z - 2.3]
   return {
     id,
     x,
@@ -108,3 +110,7 @@ export const STAND_X = 15.7
 export const STAND_YAW = -Math.PI / 2
 /** The gallery lectern (POI-local) and its yaw (facing the aisle). */
 export const LECTERN = { x: 17.0, z: 21.3, yaw: -Math.PI / 2 } as const
+/** The turntables' top: a 1:12 model's board rests on it. */
+export const TURNTABLE_TOP = TABLE_TOP + 0.08
+/** The showcase cake stand (POI-local) and its top tier's height, where the 1:10 model's board rests. */
+export const SHOWCASE = { x: 14.2, z: 21.5, top: 0.95 } as const

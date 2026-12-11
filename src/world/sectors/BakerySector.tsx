@@ -22,6 +22,7 @@ import * as PR from './bakery/props'
 import * as LM from './bakery/landmarks'
 import { candy, choco, crystal, frost, plain, pour, pourMatte, pourTime, puff } from './bakery/mats'
 import { meshHeight, ribbon } from './bakery/ribbon'
+import { clearCorridor, clearSpans, pointsClear, propBox } from './bakery/corridor'
 import { HOUR, makeLayout, type Layout } from './bakery/layout'
 
 export { HOUR }
@@ -134,7 +135,10 @@ function flowing(u: number, v: number, out: THREE.Color) {
   out.set('#5e341f').lerp(_tc.set('#7a4528'), 0.5 + 0.5 * s)
 }
 
-function caramelPath(L: Layout) {
+/** The caramel path's width (m) and how many vertices it has across. */
+const PATH_W = 4.6, PATH_ACROSS = 6
+/** The caramel path's ribbons, from the arch to the bakery: one each side of the wafer bridge, cut at the railway. */
+export function caramelPath(L: Layout) {
   const rb = Math.hypot(L.bridge.x, L.bridge.z)
   const seg = (r0: number, r1: number) => {
     const n = Math.max(1, Math.ceil((r1 - r0) / 4))
@@ -143,9 +147,24 @@ function caramelPath(L: Layout) {
       const p = polar(HOUR, r0 + ((r1 - r0) * i) / n, 0)
       pts.push([p.x, p.z])
     }
-    return ribbon(pts, () => 4.6, { across: 6, step: 0.3, lift: 0.06, onMesh: true, paint: caramel })
+    return ribbon(pts, () => PATH_W, { across: PATH_ACROSS, step: 0.3, lift: 0.06, onMesh: true, paint: caramel })
   }
-  return [seg(100.5, rb - L.bridge.len / 2 + 0.4), seg(rb + L.bridge.len / 2 - 0.4, 309)]
+  // the railway crosses the path: it stops short of the corridor either side and of the halt's reserve (its every
+  // vertex across clears them, bakery/corridor.ts)
+  const xz: number[] = []
+  const rowClear = (r: number) => {
+    const c = polar(HOUR, r, 0), ux = c.x / r, uz = c.z / r
+    xz.length = 0
+    for (let k = 0; k <= PATH_ACROSS; k++) {
+      const s = (k / PATH_ACROSS - 0.5) * PATH_W
+      xz.push(c.x - uz * s, c.z + ux * s)
+    }
+    return pointsClear(xz)
+  }
+  return [
+    [100.5, rb - L.bridge.len / 2 + 0.4],
+    [rb + L.bridge.len / 2 - 0.4, 309],
+  ].flatMap(([r0, r1]) => clearSpans(r0, r1, rowClear).map(([a, b]) => seg(a, b)))
 }
 
 /** A strip over the river's bed between two river indices, lying on the drawn ground (rows every 1.5 m). */
@@ -247,30 +266,46 @@ function useGroundGridCheck() {
   }, [scene])
 }
 
+/**
+ * The layout's instanced families as drawn (each with its prop), the path lamps and every collider (the layout's and
+ * the grotto's big crystals), with the railway's corridor taken out (bakery/corridor.ts: whatever the layout put within
+ * 6 m of the line or in the halt's reserve goes, with the colliders it owns). Pure: a test runs it in Node.
+ */
+export function placedParts(L: Layout) {
+  const fam = Object.entries(FAMS).map(([name, f]) => {
+    let items = [...(L.items[name] ?? [])]
+    for (const extra of f.also ?? []) items = items.concat(L.items[extra] ?? [])
+    if (name === 'gumdropsBig') items = items.concat(L.stones)
+    if (name === 'cookieBitten') items.push({ ...L.bigCookie, s: 2.1 })
+    return { name, f, prop: f.prop(), items }
+  })
+  const grotto = LM.grottoProp()
+  const shapes: Shape[] = [...L.shapes]
+  {
+    const c = Math.cos(L.grotto.ry), s = Math.sin(L.grotto.ry)
+    for (const [lx, lz, r] of grotto.posts) {
+      const x = L.grotto.x + lx * c + lz * s, z = L.grotto.z - lx * s + lz * c
+      shapes.push({ kind: 'cyl', x, y: L.grotto.y + 3, z, r: Math.max(0.5, r), hh: 3.2 })
+    }
+  }
+  const lamp = PR.lampProp()
+  const cleared = clearCorridor(
+    { ...Object.fromEntries(fam.map((e) => [e.name, e.items])), lamps: L.lamps },
+    { ...Object.fromEntries(fam.map((e) => [e.name, propBox(e.prop)])), lamps: propBox(lamp) },
+    shapes,
+  )
+  for (const e of fam) e.items = cleared.items[e.name]
+  return { fam, grotto, lamp, lamps: cleared.items.lamps, shapes: cleared.shapes, removed: cleared.removed }
+}
+
 export function BakerySector() {
   const L = useMemo(() => makeLayout(), [])
   useGroundGridCheck()
 
   const built = useMemo(() => {
-    const fam = Object.entries(FAMS).map(([name, f]) => {
-      let items = [...(L.items[name] ?? [])]
-      for (const extra of f.also ?? []) items = items.concat(L.items[extra] ?? [])
-      if (name === 'gumdropsBig') items = items.concat(L.stones)
-      if (name === 'cookieBitten') items.push({ ...L.bigCookie, s: 2.1 })
-      return { name, f, prop: f.prop(), items }
-    })
-    const grotto = LM.grottoProp()
+    const { fam, grotto, lamp, lamps, shapes } = placedParts(L)
     const cup = LM.giantCupcake()
     const gumball = LM.gumballMachine()
-    // colliders: the layout's, plus the grotto's big crystals
-    const shapes: Shape[] = [...L.shapes]
-    {
-      const c = Math.cos(L.grotto.ry), s = Math.sin(L.grotto.ry)
-      for (const [lx, lz, r] of grotto.posts) {
-        const x = L.grotto.x + lx * c + lz * s, z = L.grotto.z - lx * s + lz * c
-        shapes.push({ kind: 'cyl', x, y: L.grotto.y + 3, z, r: Math.max(0.5, r), hh: 3.2 })
-      }
-    }
     // the plunge pool (world space): its streaks fan out from where the curtain meets it
     const F = L.falls
     const cz = LM.FALLS_FACE + 2.2
@@ -278,6 +313,7 @@ export function BakerySector() {
     return {
       fam,
       shapes,
+      lamps,
       arch: LM.caneArch(),
       cup,
       grotto,
@@ -299,7 +335,7 @@ export function BakerySector() {
       fire: LM.campfire(),
       flame: LM.flameGeo(),
       chocBar: LM.chocBar(),
-      lamp: PR.lampProp(),
+      lamp,
       wafer: PR.waferFenceProp(),
       tile: PR.tileProp(),
       path: caramelPath(L),
@@ -520,7 +556,7 @@ export function BakerySector() {
       ))}
       <Family name="cottages" prop={B.cottageA} mat={frost()} items={L.cottages.A} shadow />
       <Family name="cottagesRound" prop={B.cottageB} mat={frost()} items={L.cottages.B} shadow />
-      <Family name="lamps" prop={B.lamp} mat={candy()} items={L.lamps} />
+      <Family name="lamps" prop={B.lamp} mat={candy()} items={B.lamps} />
       <Family name="caneFence" prop={B.caneFence} mat={candy()} items={L.caneFence} cull={240} />
       <Family name="waferFence" prop={B.wafer} mat={frost()} items={L.waferFences} cull={240} />
       <Family name="chocTiles" prop={B.tile} mat={choco()} items={L.tiles} cull={230} />

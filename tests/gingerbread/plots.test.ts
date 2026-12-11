@@ -4,7 +4,7 @@
  */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { LANE_PLOTS_WORLD, PLOTS, PLOT_BOARD, POI_X, POI_YAW, POI_Z, STATIONS, TENT, LECTERN, poiToWorld, worldToPoi } from '../../src/features/gingerbread/plots.ts'
+import { LANE_PLOTS_WORLD, PLATE_OUT, PLOTS, PLOT_BOARD, POI_X, POI_YAW, POI_Z, STATIONS, TENT, LECTERN, poiToWorld, worldToPoi } from '../../src/features/gingerbread/plots.ts'
 import { ALWAYS } from '../../src/features/gingerbread/demo.ts'
 import { railBlocked, trackCoords } from '../../src/world/rail/route.ts'
 import { riverAt, RQ } from '../../src/world/sectors/biomes/bakery.ts'
@@ -71,11 +71,14 @@ test('river-side boards keep 5 m from the bank top, with the ground under each w
   }
 })
 
-test('boards don’t overlap each other or the path, and plates sit at their board’s path edge', () => {
+test('boards don’t overlap each other or the path, and plates stand just off their board’s path edge', () => {
   for (const p of PLOTS) {
     assert.ok(Math.abs(p.x) - PLOT_BOARD / 2 >= 4.2, `${p.id} reaches the path border`)
     for (const q of PLOTS) if (q !== p && Math.sign(q.x) === Math.sign(p.x)) assert.ok(Math.abs(q.z - p.z) >= PLOT_BOARD + 0.4, `${p.id} and ${q.id}`)
-    assert.ok(Math.abs(Math.abs(p.plate[0]) - (Math.abs(p.x) - PLOT_BOARD / 2 + 0.4)) < 1e-9)
+    // off the board (where yard pieces may go) by PLATE_OUT, and clear of the path's gumdrop border (centres at lateral
+    // 3.39 at most)
+    assert.ok(Math.abs(Math.abs(p.plate[0]) - (Math.abs(p.x) - PLOT_BOARD / 2 - PLATE_OUT)) < 1e-9)
+    assert.ok(Math.abs(p.plate[0]) < Math.abs(p.x) - PLOT_BOARD / 2 && Math.abs(p.plate[0]) > 3.7)
     assert.ok(Math.abs(p.plate[1] - p.z) <= PLOT_BOARD / 2)
     // the house faces the path: its +z turned by yaw points toward x = 0
     assert.ok(Math.sin(p.yaw) * -Math.sign(p.x) > 0.99)

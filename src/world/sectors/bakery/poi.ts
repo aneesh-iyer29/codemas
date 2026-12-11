@@ -20,6 +20,9 @@
 import * as THREE from 'three'
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js'
 import type { Prop, Shape } from '../scatter'
+import { poiToWorld } from '../../../features/gingerbread/plots'
+import { railClear } from '../../rail/clear'
+import { baseHeight, groundHeight } from '../../shape'
 import { build, caneGeo, grng, gumdropGeo, lathe, mintBall, paintFaces, planarTube, swirlDisc, tf, type CPart, type V3 } from './geo'
 import { gumdropGate } from './landmarks'
 import {
@@ -1240,7 +1243,13 @@ function bits(): Bit[] {
     else if (t < 0.94) bit('corn', '#ffffff', 1.1 + rand() * 0.4)
     else bit('mush', ['#ff7fb0', '#9b6bff', '#3fbf6f', '#ffd23f'][Math.floor(rand() * 4)], 1.4 + rand() * 0.6)
   }
-  return (BITS = out)
+  // the railway passes the pad's tree side (build-gingerbread item 12): a candy within 6 m of its centreline or in the
+  // Gingerbread Lane halt's reserve, or where its bed moved the ground (it would stand buried or float), isn't put down.
+  // Taken out after the scatter, so the rest are as they were.
+  return (BITS = out.filter((b) => {
+    const [x, z] = poiToWorld(b.x, b.z)
+    return railClear(x, z, b.s) && Math.abs(groundHeight(x, z) - baseHeight(x, z)) <= 0.1
+  }))
 }
 export function garden(): { candy: Prop; soft: Prop } {
   const candy: CPart[] = []

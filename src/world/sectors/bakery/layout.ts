@@ -21,6 +21,8 @@
  */
 import * as THREE from 'three'
 import { groundHeight, rng } from '../../shape'
+import { PLOTS, poiToWorld } from '../../../features/gingerbread/plots'
+import { railClear } from '../../rail/clear'
 import { railBlocked } from '../../rail/route'
 import { blocked, polar, sectorAngle, SECTOR_INNER, SECTOR_OUTER, sectorOffset } from '../frame'
 import { scatterDisc, scatterWedge, yawToward, yawToTree, type Item, type Shape } from '../scatter'
@@ -42,6 +44,15 @@ const BUDGET = 424
 export const CUPCAKE_SCALE = 1.2
 /** The cookie with a bite's scale (BakerySector draws `bigCookie` at it). */
 const BIG_COOKIE_S = 2.1
+/** How much further out (m) than its site the gumball machine stands, clear of the railway's corridor. */
+export const GUMBALL_OUT = 3
+/**
+ * Half the side of a square round a path lamp's foot that holds all of it (its crook reaches 0.78 m over the path,
+ * 0.22 m either side), with the corridor pass's 0.15 m: railClear's footprint for it.
+ */
+export const LAMP_RHO = 1
+/** Gingerbread Lane's name-plate posts (world x, z), which a lamp moved out of the corridor keeps 1.5 m from. */
+const PLATES = PLOTS.map((p) => poiToWorld(p.plate[0], p.plate[1]))
 
 // ---- palettes -------------------------------------------------------------------------------------------------------
 export const PAL = {
@@ -409,10 +420,16 @@ export function makeLayout() {
   const grotto: Place = { x: GROTTO.x, y: groundHeight(GROTTO.x, GROTTO.z), z: GROTTO.z, ry: yawToTree(GROTTO.x, GROTTO.z) }
   keep(GROTTO.x, GROTTO.z, 12)
 
-  const gumball: Place = { x: GUMBALL.x, y: settle(GUMBALL.x, GUMBALL.z, 3.5) - 0.15, z: GUMBALL.z, ry: 0 }
+  // the machine stands GUMBALL_OUT further out than its site, so nothing of it is within 6 m of the railway's
+  // centreline (build-gingerbread item 12: at the site its globe and the gumballs spilled at its chute reached d 4.1, now
+  // d 7.0), and the rail's bed leaves the ground under it as it was (within 0.1 m). The site's own keep disc and the
+  // hummocks' avoid disc stay where they were, so no random draw in the layout changes; the 7 m disc still holds the
+  // moved stand.
+  const [gbx, gbz] = bxz(GUMBALL.r + GUMBALL_OUT, GUMBALL.off)
+  const gumball: Place = { x: gbx, y: settle(gbx, gbz, 3.5) - 0.15, z: gbz, ry: 0 }
   {
     const tp = P(262, 0)
-    gumball.ry = yawToward(GUMBALL.x, GUMBALL.z, tp.x, tp.z)
+    gumball.ry = yawToward(gbx, gbz, tp.x, tp.z)
   }
   // T Bakery 4: the stand (its lathe: 3.1 m round over the 0.45 m plinth, narrowing to 2.7 at 2.4 m and 2.35 at 4.2 m):
   // 2.95 up to 1.75 m (at most 0.09 m proud of the taper), 0.9 m over the ground on the stand's high side so that its top
@@ -422,7 +439,7 @@ export function makeLayout() {
   late.push({ kind: 'cyl', x: gumball.x, y: gumball.y + 3.5, z: gumball.z, r: 2.57, hh: 1.75 })
   late.push({ kind: 'box', x: gumball.x + Math.sin(gumball.ry) * 2.95, y: gumball.y + 1.23, z: gumball.z + Math.cos(gumball.ry) * 2.95, hx: 0.75, hy: 0.47, hz: 0.55, ry: gumball.ry })
   shapes.push({ kind: 'ball', x: gumball.x, y: gumball.y + GUMBALL_GLOBE.y, z: gumball.z, r: GUMBALL_GLOBE.r })
-  keep(gumball.x, gumball.z, 7)
+  keep(GUMBALL.x, GUMBALL.z, 7)
 
   // the falls: the plunge pool (a level bowl in the terrain) where the gorge opens; the cliff's lip up on the valley floor
   // (the stream above ends at r ≈ 647.5: the lip sits just above the valley floor there, and the cliff's notch reaches
@@ -717,8 +734,22 @@ export function makeLayout() {
   for (let r = 112, i = 0; r <= 300; r += 21, i++) {
     if (Math.abs(r - ARCH.r) < 6 || Math.hypot(P(r, 0).x - cross.x, P(r, 0).z - cross.z) < 11) continue
     const side = i % 2 ? 1 : -1
-    const p = P(r, Math.asin((side * 3.9) / r) / DEG)
-    const c = P(r, 0)
+    // a lamp the railway's corridor would take (the one at r 280 stands on the line) moves in toward the clearing to the
+    // first place its crook clears the corridor, across the path if a lane plate's post would stand within 1.5 m of it
+    // (build-gingerbread item 12); with no such place in 12 m it isn't put up
+    const foot = (rr: number, sd: number) => P(rr, Math.asin((sd * 3.9) / rr) / DEG)
+    let rl = r, sd = side
+    for (; rl > r - 12; rl -= 0.5) {
+      const ok = (q: { x: number; z: number }) => railClear(q.x, q.z, LAMP_RHO) && (rl === r || !PLATES.some(([px, pz]) => Math.hypot(px - q.x, pz - q.z) < 1.5))
+      if (ok(foot(rl, side))) break
+      if (rl !== r && ok(foot(rl, -side))) {
+        sd = -side
+        break
+      }
+    }
+    if (rl <= r - 12) continue
+    const p = foot(rl, sd)
+    const c = P(rl, 0)
     // the crook (local +X) reaches over the path
     const ry = Math.atan2(-(c.z - p.z), c.x - p.x)
     lamps.push({ x: p.x, y: groundHeight(p.x, p.z) - 0.1, z: p.z, ry })
