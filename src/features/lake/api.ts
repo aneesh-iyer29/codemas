@@ -179,11 +179,12 @@ export function memoryLake(n: number): LakeApi {
  * asks lake_follow_me after the player's own name or coat changes (0008).
  */
 const watchOwnLook: WatchLook = (cb) => {
-  const of = (s: ReturnType<typeof useGame.getState>): OwnLook => ({
-    id: s.user?.id ?? null,
-    username: s.profile?.username ?? null,
-    coat: s.profile?.avatar.coat ?? null,
-  })
+  // the profile only while it's this player's: setUser stores a new player before their profile loads, and the last
+  // player's name and coat under the new id would read as a change of look (an extra lake_follow_me)
+  const of = (s: ReturnType<typeof useGame.getState>): OwnLook => {
+    const p = s.user && s.profile?.id === s.user.id ? s.profile : null
+    return { id: s.user?.id ?? null, username: p?.username ?? null, coat: p?.avatar.coat ?? null }
+  }
   let last = of(useGame.getState())
   cb(last)
   return useGame.subscribe((s) => {

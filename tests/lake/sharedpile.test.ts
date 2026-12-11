@@ -2,7 +2,8 @@
  * The page's pile in Supabase mode: lakeApi() is the shared pile (supabaseLake), and the pile store tells my gifts by
  * name ('name:<username>', the only key the shared pile has, since it never hands out account ids): isMine, the mine
  * count, and the recount when my username arrives after my id (the profile loads after sign-in), changes, or goes.
- * lakeApi() hands supabaseLake the store's look, so a saved coat asks lake_follow_me FOLLOW_DELAY_MS later.
+ * lakeApi() hands supabaseLake the store's look, so a saved coat asks lake_follow_me FOLLOW_DELAY_MS later, and a
+ * switch to another player (whose profile loads after their id) asks only for the new player's first read.
  * When the pile disagrees with this tab about my name (I was renamed in another tab), the tab reads my profile again.
  * A file of its own: lakeApi() is made once per page, here once per test process, so the kernel is put in Supabase
  * mode before anything asks for it.
@@ -16,7 +17,7 @@ import { applyChange, isMine, startPile, stopPile, usePile } from '../../src/fea
 import { rowToGift } from '../../src/features/lake/supabaseLake.ts'
 import { backend } from '../../src/lib/backend.ts'
 import { useGame } from '../../src/lib/store.ts'
-import type { Profile } from '../../src/lib/types.ts'
+import type { AuthUser, Profile } from '../../src/lib/types.ts'
 
 const row = (slot: number, username: string) => ({
   slot,
@@ -51,7 +52,7 @@ Object.assign(kernel, {
   },
 })
 
-const profile = (username: string): Profile => ({ id: 'uuid-x', full_name: 'X', username, avatar: {} })
+const profile = (username: string, id = 'uuid-x'): Profile => ({ id, full_name: 'X', username, avatar: {} })
 const settle = async () => {
   for (let i = 0; i < 20; i++) await new Promise<void>((r) => setImmediate(r))
 }
@@ -88,12 +89,12 @@ test('my gifts go by my name: isMine, the count, and the recount as my username 
 
 test("the store's player: the first read asks lake_follow_me, and a saved coat asks again FOLLOW_DELAY_MS later", async (t) => {
   t.mock.timers.enable({ apis: ['setTimeout'] })
-  useGame.setState({ user: { id: 'uuid-y' }, profile: profile('yan') })
+  useGame.setState({ user: { id: 'uuid-y' }, profile: profile('yan', 'uuid-y') })
   const before = follows()
   startPile()
   await settle()
   assert.equal(follows(), before + 1, 'the first read for this player')
-  useGame.setState({ profile: { ...profile('yan'), avatar: { coat: '#123456' } as Profile['avatar'] } })
+  useGame.setState({ profile: { ...profile('yan', 'uuid-y'), avatar: { coat: '#123456' } as Profile['avatar'] } })
   t.mock.timers.tick(FOLLOW_DELAY_MS - 1)
   assert.equal(follows(), before + 1)
   t.mock.timers.tick(1)
@@ -175,4 +176,24 @@ test('a profile read that comes back after another player signed in here, or for
   assert.equal(useGame.getState().profile?.username, 'xena')
   stopPile()
   useGame.setState({ user: null, profile: null })
+})
+
+test("a switch to another player asks once, for their first read: the last player's name under the new id isn't a change", async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const ready = useGame.getState()
+  // the store's own refresh after a sign-in reads questions and progress: not this test's business
+  useGame.setState({ user: { id: 'uuid-a' }, profile: profile('anna', 'uuid-a'), phase: 'ready', refresh: async () => {} })
+  startPile()
+  await settle()
+  const before = follows()
+  // B signs in from a ready A: setUser stores B, then B's profile once it loads
+  t.mock.method(backend, 'getProfile', async () => ({ ...profile('bea', 'uuid-b'), avatar: { coat: '#00aa00' } as Profile['avatar'] }))
+  await useGame.getState().setUser({ id: 'uuid-b' } as AuthUser)
+  await settle()
+  assert.equal(useGame.getState().profile?.username, 'bea')
+  t.mock.timers.tick(30_000)
+  await settle()
+  assert.equal(follows(), before + 1, "only B's first read")
+  stopPile()
+  useGame.setState({ user: null, profile: null, refresh: ready.refresh })
 })
