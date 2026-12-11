@@ -7,7 +7,7 @@
  * their own ride. Pure (no three, no React): World draws it from `rider` (riderArt.ts). While it rides, a frame
  * costs the physics' one or two fixed steps; while it waits, a distance check.
  */
-import { frameAt, gradeAt, RUN_LEN, type RunFrame } from '../../world/sectors/mill/run'
+import { frameAt, RUN_LEN, type RunFrame } from '../../world/sectors/mill/run'
 import { runSurfaceY } from '../../world/sectors/mill/ground'
 import { botInput, DT, makeBot, newHit, SledStepper, step, STEP_FINISH, STEP_OK, tuningFor, type SledInput, type SledState, type StepResult, type Tuning } from './physics'
 import { glideLine, glideSpeeds, glideY } from './glide'
@@ -24,13 +24,13 @@ export const RIDER = {
   /** seconds to fade in at the top, and out where it leaves */
   fadeIn: 0.8,
   fadeOut: 1.2,
-  /** the glow's opacity when it is fully there */
-  opacity: 0.35,
+  /** the glow's opacity when it is fully there: enough to read from the fields over sunlit snow (the lead's 07:19 call) */
+  opacity: 0.6,
 } as const
 
 export type RiderPhase = 'wait' | 'ride' | 'glide'
 
-/** The rider now, in world metres (`yaw` a player yaw, `pitch` the snow's under the sled): World draws it from these */
+/** The rider now, in world metres (`yaw` a player yaw, `pitch` and `roll` the snow's under the sled): World draws it */
 export const rider = {
   phase: 'wait' as RiderPhase,
   /** seconds of walking near the run left before the next one sets off */
@@ -44,6 +44,8 @@ export const rider = {
   z: 0,
   yaw: 0,
   pitch: 0,
+  /** the snow's bank across the sled (the ride's own formula, as `pitch` is), so both runners sit on it */
+  roll: 0,
   /** how much of it shows, 0–1 (the glow's opacity is RIDER.opacity times this) */
   alpha: 0,
   /** its course place, speed and run time while it rides (the glide leaves them as they were at the finish) */
@@ -144,6 +146,13 @@ export function stepRider(dt: number, near: boolean, walking: boolean, rand: () 
 }
 
 const F: RunFrame = { x: 0, z: 0, tx: 0, tz: 0, rx: 0, rz: 0 }
+const F2: RunFrame = { x: 0, z: 0, tx: 0, tz: 0, rx: 0, rz: 0 }
+
+/** The drawn snow at course (s, d). */
+function surf(s: number, d: number): number {
+  frameAt(s, F2)
+  return runSurfaceY(s, d, F2.x + F2.rx * d, F2.z + F2.rz * d)
+}
 
 /** On the run: the sled between the stepper's last two states, as the ride draws its own. */
 function placeRide() {
@@ -156,7 +165,10 @@ function placeRide() {
   rider.z = z
   rider.y = runSurfaceY(s, d, x, z)
   rider.yaw = Math.atan2(-(F.tx * cs + F.rx * sn), -(F.tz * cs + F.rz * sn))
-  rider.pitch = s >= 0 && s <= RUN_LEN ? -Math.atan(gradeAt(s)) : 0
+  // the snow's tilt under the sled as the ride takes its own (SledActivity's placeRun): along its heading over 1 m,
+  // across it over 0.6 m, so both runners sit on the snow through the banks
+  rider.pitch = Math.atan2(surf(s + 0.5 * cs, d + 0.5 * sn) - surf(s - 0.5 * cs, d - 0.5 * sn), 1)
+  rider.roll = Math.atan2(surf(s - 0.3 * sn, d + 0.3 * cs) - surf(s + 0.3 * sn, d - 0.3 * cs), 0.6)
   rider.s = s
   rider.d = d
   rider.v = p.v + (c.v - p.v) * a
@@ -198,6 +210,7 @@ function placeGlide(dt: number) {
   rider.y = G.y
   if (hx * hx + hz * hz > 1e-6) rider.yaw = Math.atan2(-hx, -hz)
   rider.pitch = damp(rider.pitch, 0, 6, dt)
+  rider.roll = damp(rider.roll, 0, 6, dt)
 }
 
 let PTS: Float64Array | null = null

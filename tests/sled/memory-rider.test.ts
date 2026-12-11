@@ -2,13 +2,20 @@
  * The memory rider (src/features/sled/memoryRider.ts; sled.md §6 "Always alive", build-sled.md item 10). Its wait runs
  * only while the local player walks near the run. At either end of its cap it rides the Guide's line to the finish with
  * no crash, glides in to the porch and fades out there. It leaves, fading where it is, once the local player starts an
- * activity. The same ride comes out the same at any frame rate.
+ * activity. The same ride comes out the same at any frame rate. Its runners sit on the drawn snow through the banks
+ * (pitch and roll from the snow, as the ride's own sled; the review of memory-rider: pitched by the grade alone they sat
+ * up to 9.5 cm off it). It is drawn in deep amber at 0.6 behind a depth-only pass of itself (riderArt.ts; the lead's
+ * 07:19 call: readable from the fields, and not X-rayed up close).
  */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
+import * as THREE from 'three'
 import { nearRun, resetRider, rider, RIDER, startRider, stepRider } from '../../src/features/sled/memoryRider'
+import { riderFrame, riderGeometry, riderMesh } from '../../src/features/sled/riderArt'
+import { glideY } from '../../src/features/sled/glide'
 import { PORCH, worldToPoi } from '../../src/world/sectors/mill/anchors'
-import { frameAt, RUN_LEN, type RunFrame } from '../../src/world/sectors/mill/run'
+import { courseUV, frameAt, halfWidth, RUN_LEN, SHOULDER, type RunFrame } from '../../src/world/sectors/mill/run'
+import { runSurfaceY } from '../../src/world/sectors/mill/ground'
 
 const always = (v: number) => () => v
 
@@ -119,4 +126,86 @@ test('near the run is within 450 m of its centreline', () => {
   let far = 0
   for (let a = 0; a < Math.PI * 2; a += 0.1) if (!nearRun(F.x + Math.cos(a) * 1200, F.z + Math.sin(a) * 1200)) far++
   assert.ok(far > 40, `1.2 km from the run's middle is mostly out of range (${far} of 63)`)
+})
+
+/** The drawn snow under world (x, z): the run's surface on it, the glide's ground off it. */
+const uv = { s: 0, d: 0 }
+const snow = (x: number, z: number) => (courseUV(x, z, uv) && uv.s <= RUN_LEN && Math.abs(uv.d) <= halfWidth(uv.s) + SHOULDER ? runSurfaceY(uv.s, uv.d, x, z) : glideY(x, z))
+/** The runners' four ends, sled-local (x ±0.21, z from −0.50 to +0.54: sledProp.ts), and each one's gap to the snow (m)
+ *  under the rider's pose: three's 'YXZ' order (yaw, then pitch, then roll), as riderFrame sets it. */
+const ENDS = [[-0.21, -0.5], [0.21, -0.5], [-0.21, 0.54], [0.21, 0.54]]
+function soleGaps(): number[] {
+  const cy = Math.cos(rider.yaw), sy = Math.sin(rider.yaw), cp = Math.cos(rider.pitch), sp = Math.sin(rider.pitch)
+  const cr = Math.cos(rider.roll), sr = Math.sin(rider.roll)
+  return ENDS.map(([lx, lz]) => {
+    const x1 = lx * cr, y1 = lx * sr
+    const y2 = y1 * cp - lz * sp, z2 = y1 * sp + lz * cp
+    return rider.y + y2 - snow(rider.x + x1 * cy + z2 * sy, rider.z - x1 * sy + z2 * cy)
+  })
+}
+
+test('its runners sit on the drawn snow through the banks: every end within 5 cm on every frame of a ride', () => {
+  for (const r of [0, 0.5, 1]) {
+    startRider(always(r))
+    let worst = 0, at = 0, frames = 0
+    while (rider.phase === 'ride' && frames < 60 * 120) {
+      stepRider(1 / 60, true, true, always(0.5))
+      if (rider.phase !== 'ride') break
+      frames++
+      for (const g of soleGaps())
+        if (Math.abs(g) > Math.abs(worst)) {
+          worst = g
+          at = rider.s
+        }
+    }
+    assert.ok(frames > 60 * 40, `a whole ride: ${frames} frames`)
+    assert.ok(Math.abs(worst) <= 0.05, `cap ${rider.cap.toFixed(2)}: a runner end ${(worst * 100).toFixed(1)} cm off the snow at s ${at.toFixed(1)}`)
+  }
+  resetRider()
+})
+
+test('the glide eases any tilt out: pitch and roll level off on the way to the porch', () => {
+  startRider(always(0.5))
+  let n = 0
+  while (rider.phase === 'ride' && n++ < 60 * 120) stepRider(1 / 60, true, true, always(0.5))
+  assert.equal(rider.phase, 'glide')
+  // as if it came off the line on a tilt
+  rider.pitch = 0.2
+  rider.roll = -0.2
+  for (let i = 0; i < 60; i++) stepRider(1 / 60, true, true, always(0.5))
+  assert.ok(Math.abs(rider.pitch) < 0.01 && Math.abs(rider.roll) < 0.01, `pitch ${rider.pitch.toFixed(3)}, roll ${rider.roll.toFixed(3)} after 1 s of the glide`)
+  resetRider()
+})
+
+test('drawn in deep amber at 0.6, behind a depth-only pass of itself that moves, shows and hides with it', () => {
+  const m = riderMesh()
+  const glow = m.material as THREE.MeshBasicMaterial
+  assert.equal(glow.color.getHexString(), new THREE.Color('#ff9a1f').getHexString())
+  assert.equal(RIDER.opacity, 0.6)
+  assert.equal(glow.transparent, true)
+  assert.equal(glow.depthWrite, false, 'the glow writes no depth')
+  assert.equal(m.children.length, 1)
+  const depth = m.children[0] as THREE.Mesh
+  const dm = depth.material as THREE.MeshBasicMaterial
+  assert.equal(depth.geometry, riderGeometry(), 'the same silhouette')
+  assert.equal(dm.colorWrite, false, 'no colour')
+  assert.equal(dm.depthWrite, true, "the silhouette's nearest depth")
+  assert.equal(dm.transparent, true, 'in the transparent queue: after the opaque world it blends over')
+  assert.equal(depth.renderOrder, m.renderOrder - 1, 'one step ahead of the glow')
+  assert.deepEqual([depth.position.toArray(), depth.rotation.toArray().slice(0, 3)], [[0, 0, 0], [0, 0, 0]], 'at the glow\'s own place')
+  assert.equal(m.visible, false, 'hidden until one sets off')
+  // a frame of a ride: the pose (roll included) and the opacity times the fade-in
+  const F: RunFrame = { x: 0, z: 0, tx: 0, tz: 0, rx: 0, rz: 0 }
+  frameAt(200, F)
+  const cam = new THREE.Vector3(F.x, 0, F.z)
+  startRider(always(0.5))
+  for (let i = 0; i < 30; i++) riderFrame(m, cam, 1 / 60)
+  assert.equal(m.visible, true)
+  assert.deepEqual([m.position.x, m.position.y, m.position.z], [rider.x, rider.y, rider.z])
+  assert.deepEqual([m.rotation.x, m.rotation.y, m.rotation.z, m.rotation.order], [rider.pitch, rider.yaw, rider.roll, 'YXZ'])
+  assert.ok(rider.alpha > 0 && rider.alpha < 1)
+  assert.ok(Math.abs(glow.opacity - 0.6 * rider.alpha) < 1e-9)
+  resetRider()
+  riderFrame(m, cam, 1 / 60)
+  assert.equal(m.visible, false, 'waiting again: hidden, and its depth pass with it')
 })

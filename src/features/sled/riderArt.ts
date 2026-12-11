@@ -1,7 +1,9 @@
 /**
  * The memory rider as drawn (sled.md §5 "Memory rider"): a merged low-poly silhouette, the sled with a figure sitting
- * on it (body, legs and arms as capsules, a head, a scarf with its tail out behind), in a warm gold glow at opacity
- * 0.35. One draw while it rides or fades out, none while it waits; no shadow and no name tag (it is not a player).
+ * on it (body, legs and arms as capsules, a head, a scarf with its tail out behind), in a deep amber glow at opacity
+ * 0.6, deep enough to read from the fields over sunlit snow. A depth-only pass of the same silhouette goes first, so
+ * only its nearest surface blends: no far arm or deck showing through the body, no doubled amber where parts cross.
+ * Two draws while it rides or fades out, none while it waits; no shadow and no name tag (it is not a player).
  * World mounts `riderMesh()` and runs `riderFrame` in its one frame loop; the controller is memoryRider.ts.
  */
 import * as THREE from 'three'
@@ -10,7 +12,7 @@ import { activeId } from '../../activity'
 import { nearRun, rider, RIDER, stepRider } from './memoryRider'
 import { DECK_TOP, SEAT_BACK, sledGeometry } from './sledProp'
 
-const GOLD = '#ffc864'
+const GOLD = '#ff9a1f'
 const UP = new THREE.Vector3(0, 1, 0)
 
 type V3 = [number, number, number]
@@ -62,18 +64,38 @@ export function riderGeometry(): THREE.BufferGeometry {
 }
 
 let mat: THREE.MeshBasicMaterial | null = null
+let depthMat: THREE.MeshBasicMaterial | null = null
 
-/** The warm gold glow: unlit, see-through at RIDER.opacity (times its fade), writing no depth. Shared. */
+/**
+ * The amber glow: unlit (no sun or shade on it; the composer's grade and ACES pass map it like everything else),
+ * see-through at RIDER.opacity (times its fade), writing no depth. Shared.
+ */
 function riderMaterial(): THREE.MeshBasicMaterial {
-  return (mat ??= new THREE.MeshBasicMaterial({ color: GOLD, transparent: true, opacity: RIDER.opacity, depthWrite: false, toneMapped: false }))
+  return (mat ??= new THREE.MeshBasicMaterial({ color: GOLD, transparent: true, opacity: RIDER.opacity, depthWrite: false }))
 }
 
-/** The rider's mesh, hidden until one sets off. Never cast or receive a shadow. */
+/**
+ * The depth-only pass: no colour, the silhouette's nearest depth. In the transparent queue (drawn after everything
+ * opaque, so the world behind is there to blend over), just ahead of the glow, which then passes the depth test only
+ * on that nearest surface.
+ */
+function depthMaterial(): THREE.MeshBasicMaterial {
+  return (depthMat ??= new THREE.MeshBasicMaterial({ colorWrite: false, depthWrite: true, transparent: true }))
+}
+
+/**
+ * The rider's mesh (the glow), hidden until one sets off, with its depth pass as a child: it moves, shows and hides
+ * with it, and draws one step earlier (renderOrder −1). Neither casts or receives a shadow.
+ */
 export function riderMesh(): THREE.Mesh {
   const m = new THREE.Mesh(riderGeometry(), riderMaterial())
   m.name = 'sled-memory-rider'
   m.visible = false
   m.rotation.order = 'YXZ'
+  const depth = new THREE.Mesh(riderGeometry(), depthMaterial())
+  depth.name = 'sled-memory-rider-depth'
+  depth.renderOrder = m.renderOrder - 1
+  m.add(depth)
   return m
 }
 
@@ -83,6 +105,6 @@ export function riderFrame(m: THREE.Mesh, cam: THREE.Vector3, dt: number): void 
   m.visible = shown
   if (!shown) return
   m.position.set(rider.x, rider.y, rider.z)
-  m.rotation.set(rider.pitch, rider.yaw, 0)
+  m.rotation.set(rider.pitch, rider.yaw, rider.roll)
   riderMaterial().opacity = RIDER.opacity * rider.alpha
 }

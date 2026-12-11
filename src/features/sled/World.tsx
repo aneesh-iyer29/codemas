@@ -2,7 +2,7 @@
  * The sled feature's world, mounted near the mill and along the run: the red sled lying by the front gate where a
  * ride starts (its prompt is in entry.ts), a red sled under every other rider (one instanced draw, on their avatars'
  * roots, tilted to the run's slope from their `act.s`: every rider Players draws, out to 160 m), the memory rider
- * (memoryRider.ts, drawn by riderArt.ts: one draw while it rides) and the house's front door (SledDoor.tsx). None casts
+ * (memoryRider.ts, drawn by riderArt.ts: two draws while it rides) and the house's front door (SledDoor.tsx). None casts
  * a shadow (the feature's one added caster is the course's near firs). One frame loop: the remote sleds and the rider.
  */
 import { useEffect, useMemo } from 'react'
@@ -29,10 +29,10 @@ const _p = new THREE.Vector3()
 const _e = new THREE.Euler(0, 0, 0, 'YXZ')
 const ONE = new THREE.Vector3(1, 1, 1)
 
-// the nearest riders this frame, nearest first: squared distance, then x, y, z, yaw and s for each
 /** dev: the memory rider held where it is (`__codemas.sled.rider({ hold: true })`), for pictures */
 let held = false
 
+// the nearest riders this frame, nearest first: squared distance, then x, y, z, yaw and s for each
 const nearKey = new Float64Array(MAX)
 const nearDat = new Float64Array(MAX * 5)
 let nearN = 0
