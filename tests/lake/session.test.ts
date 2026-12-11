@@ -37,6 +37,11 @@ g.window ??= {
   cancelAnimationFrame: (id: ReturnType<typeof setTimeout>) => clearTimeout(id),
   devicePixelRatio: 1,
 }
+// the veil steps on requestAnimationFrame, and prefersReducedMotion reads matchMedia's answer each time (the tests
+// below turn it on)
+g.requestAnimationFrame ??= (f: (t: number) => void) => setTimeout(() => f(performance.now()), 16)
+const reducedMotion = { matches: false, addEventListener: noop, removeEventListener: noop }
+g.matchMedia ??= (q: string) => (q === '(prefers-reduced-motion: reduce)' ? reducedMotion : { matches: false, addEventListener: noop, removeEventListener: noop })
 g.document ??= {
   querySelector: () => null,
   pointerLockElement: null,
@@ -196,10 +201,11 @@ async function scriptTree(answer: () => Promise<CatchResult>) {
 
 /**
  * The session spaces its catches 6.25 s apart from the last on the real clock, so each test here waits longer than the
- * one before. That wait runs on the mocked timers (enabled before the gift comes up): they run on until it asks.
+ * one before. That wait runs on the mocked timers (enabled before the gift comes up): they run on until it has asked
+ * `n` times in all.
  */
-async function passCatchGap(t: TestContext, tree: { asked: () => number }) {
-  for (let i = 0; i < 40 && !tree.asked(); i++) {
+async function passCatchGap(t: TestContext, tree: { asked: () => number }, n = 1) {
+  for (let i = 0; i < 40 && tree.asked() < n; i++) {
     t.mock.timers.tick(5000)
     await settle()
   }
@@ -284,11 +290,15 @@ test('a gift the tree refuses lands for onlookers as soon as the refusal is in, 
   assert.equal(current(), null)
 })
 
-test("a first gift that the tree's late answer makes golden gets no cutaway: its card named it plain", async (t) => {
+test("a first gift that the tree's late answer makes golden gets no cutaway (its card named it plain): the next gift has it, once", async (t) => {
   const { useFishUi } = await import('../../src/features/lake/run')
   const me = await newPlayer('local-gold')
   let answer!: (r: CatchResult) => void
-  const tree = await scriptTree(() => new Promise((r) => (answer = r)))
+  // the first catch waits for the answer below; the ones after it are answered at once, plain
+  let calls = 0
+  const tree = await scriptTree(() =>
+    ++calls === 1 ? new Promise((r) => (answer = r)) : Promise.resolve({ gift: me.gift(false), replaced: null, count: calls }),
+  )
   try {
     await sitAt('poi-2')
     t.mock.timers.enable({ apis: ['setTimeout'] })
@@ -303,9 +313,63 @@ test("a first gift that the tree's late answer makes golden gets no cutaway: its
     for (let i = 0; i < 300 && run.reveal; i++) activityTick(DT)
     assert.equal(run.reveal, 0, 'the card ended')
     assert.equal(useFishUi.getState().caption, null, 'no cutaway')
+    // the next gift has it (a frame with the button up first: the next press needs one)
+    activityTick(DT)
+    await reelInGift()
+    await passCatchGap(t, tree, 2)
+    for (let i = 0; i < 300 && run.reveal; i++) activityTick(DT)
+    assert.equal(useFishUi.getState().caption, 'Your gift is under the tree', 'the cutaway the first gift put off')
+    for (let i = 0; i < 200 && useFishUi.getState().caption; i++) activityTick(DT)
+    assert.equal(useFishUi.getState().caption, null, 'the cutaway ended')
+    // and only that one: the gift after it has none
+    activityTick(DT)
+    await reelInGift()
+    await passCatchGap(t, tree, 3)
+    for (let i = 0; i < 300 && run.reveal; i++) activityTick(DT)
+    assert.equal(run.reveal, 0, 'the third card ended')
+    assert.equal(useFishUi.getState().caption, null, 'no second cutaway')
   } finally {
     tree.restore()
     me.done()
+    await stopFishing(t)
+  }
+  assert.equal(current(), null)
+})
+
+test("a cutaway put off is that player's own: the next to sign in, who has caught gifts before, doesn't get it", async (t) => {
+  const { useFishUi } = await import('../../src/features/lake/run')
+  const { saveProgress } = await import('../../src/lib/progress')
+  // B has caught gifts on this device before
+  const b0 = await newPlayer('local-owed-b')
+  await saveProgress('lake', { v: 1, gifts: 3, boots: 0, fish: 0 })
+  b0.done()
+  const a = await newPlayer('local-owed-a')
+  let answer!: (r: CatchResult) => void
+  let calls = 0
+  const tree = await scriptTree(() =>
+    ++calls === 1 ? new Promise((r) => (answer = r)) : Promise.resolve({ gift: a.gift(false), replaced: null, count: calls }),
+  )
+  try {
+    await sitAt('poi-2')
+    t.mock.timers.enable({ apis: ['setTimeout'] })
+    await reelInGift()
+    await passCatchGap(t, tree)
+    for (let i = 0; i < 200 && run.reveal !== 2; i++) activityTick(DT)
+    answer({ gift: a.gift(true), replaced: null, count: 1 })
+    await settle()
+    for (let i = 0; i < 300 && run.reveal; i++) activityTick(DT)
+    assert.equal(useFishUi.getState().caption, null, "A's cutaway is put off")
+    // B signs in meanwhile (another tab switched accounts) and catches one: not B's first, and A's cutaway isn't B's
+    await newPlayer('local-owed-b')
+    activityTick(DT)
+    await reelInGift()
+    await passCatchGap(t, tree, 2)
+    for (let i = 0; i < 300 && run.reveal; i++) activityTick(DT)
+    assert.equal(run.reveal, 0, "B's card ended")
+    assert.equal(useFishUi.getState().caption, null, 'no cutaway for B')
+  } finally {
+    tree.restore()
+    a.done()
     await stopFishing(t)
   }
   assert.equal(current(), null)
@@ -332,6 +396,57 @@ test('M during the first-gift cutaway ends fishing without the veil: under the m
     tree.restore()
     me.done()
     useGame.setState({ mode: 'play' })
+    await stopFishing(t)
+  }
+  assert.equal(current(), null)
+})
+
+test('Esc during the first-gift cutaway ends fishing behind the veil, which then lifts', async (t) => {
+  const { useFishUi } = await import('../../src/features/lake/run')
+  const { useVeil } = await import('../../src/activity/transitions')
+  const { escapeActivity } = await import('../../src/activity/driver')
+  const me = await newPlayer('local-esc')
+  const tree = await scriptTree(async () => ({ gift: me.gift(false), replaced: null, count: 1 }))
+  try {
+    await sitAt('poi-2')
+    t.mock.timers.enable({ apis: ['setTimeout'] })
+    await reelInGift()
+    await passCatchGap(t, tree)
+    for (let i = 0; i < 300 && run.reveal; i++) activityTick(DT)
+    assert.notEqual(useFishUi.getState().caption, null, 'the cutaway is on')
+    // the veil runs on the real clock
+    t.mock.timers.reset()
+    escapeActivity()
+    activityTick(DT)
+    assert.equal(run.active, false, 'Esc ended fishing')
+    assert.equal(useVeil.getState().on, true, 'behind the veil')
+    for (let i = 0; i < 100 && useVeil.getState().on; i++) await new Promise((r) => setTimeout(r, 20))
+    assert.equal(useVeil.getState().on, false, 'the veil lifts')
+  } finally {
+    tree.restore()
+    me.done()
+    await stopFishing(t)
+  }
+  assert.equal(current(), null)
+})
+
+test('a first gift under reduced motion gets no cutaway', async (t) => {
+  const { useFishUi } = await import('../../src/features/lake/run')
+  const me = await newPlayer('local-still')
+  const tree = await scriptTree(async () => ({ gift: me.gift(false), replaced: null, count: 1 }))
+  reducedMotion.matches = true
+  try {
+    await sitAt('poi-2')
+    t.mock.timers.enable({ apis: ['setTimeout'] })
+    await reelInGift()
+    await passCatchGap(t, tree)
+    for (let i = 0; i < 300 && run.reveal; i++) activityTick(DT)
+    assert.equal(run.reveal, 0, 'the card ended')
+    assert.equal(useFishUi.getState().caption, null, 'no cutaway')
+  } finally {
+    reducedMotion.matches = false
+    tree.restore()
+    me.done()
     await stopFishing(t)
   }
   assert.equal(current(), null)

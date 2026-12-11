@@ -45,9 +45,17 @@ const FISH_NAMES: [string, string][] = [
 const CUT_SECONDS = 2
 const CUT_CAPTION = 'Your gift is under the tree'
 const CUT_LAND = 0.45
-/** Seconds into the cutaway (-1: none), whether this reveal is your first gift ever, and where the cutaway looks. */
+/**
+ * Seconds into the cutaway (-1: none), whether this reveal has the first-gift cutaway (your first gift ever, or the next
+ * gift when that one put it off), and where the cutaway looks.
+ */
 let cut = -1
 let firstGift = false
+/**
+ * Your first gift's cutaway, put off: the tree's late answer made that gift golden after its card named it plain, so
+ * your next gift has the cutaway instead. It still plays once.
+ */
+let cutOwed = false
 const cutEye = new THREE.Vector3()
 const cutTarget = new THREE.Vector3()
 const cutBlock: number[] = []
@@ -110,6 +118,7 @@ function loadProg() {
   const gen = ++progGen
   prog = { v: 1, gifts: 0, boots: 0, fish: 0 }
   progLoaded = false
+  cutOwed = false
   loadProgress<Progress>('lake', prog)
     .then((p) => {
       if (gen !== progGen) return
@@ -211,7 +220,7 @@ function tipFor(phase: number): string | null {
 
 function startReveal() {
   const s = run.sim!
-  firstGift = s.kind === KIND.GIFT && progLoaded && prog.gifts === 0
+  firstGift = s.kind === KIND.GIFT && ((progLoaded && prog.gifts === 0) || cutOwed)
   run.reveal = 1
   run.revealT = 0
   run.kind = s.kind
@@ -317,8 +326,11 @@ function endReveal() {
   // your first gift ever: two seconds at the tree to watch it land. Never under reduced motion; not when it lands in a
   // slot kept clear of an unsolved hide, which a full pile's replacement can do (it isn't drawn there); and not when
   // the tree's answer came after the card and made it golden: the card named it plain, and the cut would show it
-  // golden, with a halo
+  // golden, with a halo. That last one only puts it off: your next gift has the cutaway instead (whichever reason
+  // stops that one, it stays owed until a cutaway plays)
   if (firstGift && result && !failed && result.gift.golden === run.golden && !prefersReducedMotion() && !currentAvoid().includes(result.gift.slot)) startCut(result.gift.slot)
+  if (cut >= 0) cutOwed = false
+  else if (firstGift && result && !failed && result.gift.golden !== run.golden) cutOwed = true
   firstGift = false
   // the press that skipped the card doesn't start the next drop
   armed = false
