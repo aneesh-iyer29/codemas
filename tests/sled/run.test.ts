@@ -5,11 +5,15 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import {
+  COURSE_BOX,
   OBSTACLES,
   RIBBON_LIFT,
   RUN_LEN,
   SHOULDER,
+  carveAtUV,
+  courseAtUV,
   courseUV,
+  curvatureAt,
   frameAt,
   halfWidth,
   inCorridor,
@@ -23,6 +27,7 @@ import {
 import { DT, EASIER, STEP_CRASH, STEP_OK, TUNING, newHit, newState, step, type SledInput, type Tuning } from '../../src/features/sled/physics'
 import { groundHeight, rng } from '../../src/world/shape'
 import { BIOMES } from '../../src/world/sectors/biomes'
+import { xzToUV } from '../../src/world/sectors/biomes/mill'
 import { clockPos, POIS } from '../../src/lib/config'
 
 test('frameAt is continuous: position, tangent and the offset frame have no jumps', () => {
@@ -135,4 +140,56 @@ test('the crash line is at |d| = w + 2.5 (and 1.5 m further out on the easier ru
     const groomed = oneStep(s, 0.4 * w, TUNING), shoulder = oneStep(s, w + 1, TUNING)
     assert.ok(shoulder.st.v < groomed.st.v - (3 * DT) * 0.9, `s ${s} shoulder drag`)
   }
+})
+
+test("the carve's sides: it reaches w + 15.5 m out (0.92/|c| inside a bend) and no further, from s −20 to the end + 8, and fades out before its grid ends", () => {
+  const RC = { h: 0, w: 0 }, CU = { s: 0, d: 0 }
+  // its reach, in each point's own course coordinates (where two stretches of the run come close, each carves its side)
+  let carved = 0
+  const far: string[] = []
+  for (let u = COURSE_BOX.u0; u < COURSE_BOX.u1; u += 1.3)
+    for (let v = COURSE_BOX.v0; v < COURSE_BOX.v1; v += 1.3) {
+      if (!carveAtUV(u, v, RC)) continue
+      carved++
+      assert.ok(courseAtUV(u, v, CU))
+      const w = halfWidth(CU.s), c = curvatureAt(CU.s)
+      const reach = c * CU.d > 0 ? Math.min(w + 15.5, 0.92 / Math.abs(c)) : w + 15.5
+      if (!(RC.w > 0 && RC.w <= 1 && Math.abs(CU.d) < reach && CU.s >= -20 && CU.s <= RUN_LEN + 8))
+        far.push(`(${u.toFixed(1)}, ${v.toFixed(1)}): s ${CU.s.toFixed(1)} d ${CU.d.toFixed(1)} weight ${RC.w.toFixed(3)}`)
+    }
+  assert.ok(carved > 5000, `${carved} carved points`)
+  assert.deepEqual(far, [])
+  // where its grid ends, the carve has faded out: of two points 0.1 m apart, one off the grid, the other's weight is
+  // under 0.5%. Across the band every 2 m of s, and along s behind the start (s −26 … −4) every metre across: a cell
+  // short of a corner there once dropped it at 4–9%, a 0.5 m step in the ground at u 856.
+  const F: RunFrame = { x: 0, z: 0, tx: 0, tz: 0, rx: 0, rz: 0 }
+  const at = (s: number, d: number) => {
+    frameAt(s, F)
+    const [u, v] = xzToUV(F.x + F.rx * d, F.z + F.rz * d)
+    return { on: courseAtUV(u, v, CU), k: carveAtUV(u, v, RC) ? RC.w : 0 }
+  }
+  const cliffs: string[] = []
+  const pair = (p: ReturnType<typeof at>, q: ReturnType<typeof at>, where: string) => {
+    if (p.on !== q.on && Math.max(p.k, q.k) >= 0.005) cliffs.push(`${where}: weight ${Math.max(p.k, q.k).toFixed(3)} beside the grid's end`)
+  }
+  for (let s = -20; s <= RUN_LEN + 7; s += 2) {
+    const w = halfWidth(s)
+    for (const side of [-1, 1]) {
+      let p = at(s, side * (w + 3))
+      for (let a = w + 3.1; a <= w + 19; a += 0.1) {
+        const q = at(s, side * a)
+        pair(p, q, `s ${s} d ${(side * a).toFixed(1)}`)
+        p = q
+      }
+    }
+  }
+  for (let d = -26; d <= 26; d += 1) {
+    let p = at(-26, d)
+    for (let s = -25.9; s <= -4; s += 0.1) {
+      const q = at(s, d)
+      pair(p, q, `s ${s.toFixed(1)} d ${d}`)
+      p = q
+    }
+  }
+  assert.deepEqual(cliffs, [])
 })

@@ -341,14 +341,18 @@ export function obstacleWorld(o: Obstacle, out: Float32Array | Float64Array | nu
 // ---------------------------------------------------------------------------------------------------------------------
 // courseUV: (s, d) at a world point, from a 2 m grid over the corridor in the sector frame (sled.md §4.4)
 
-/** The band the grid covers: |d| ≤ halfWidth + BAND, s from BAND_S0 to BAND_S1. */
-const BAND = 18, BAND_S0 = -20, BAND_S1 = LAST + 10
+/**
+ * The band: |d| ≤ halfWidth + BAND, s from BAND_S0 to BAND_S1. The grid covers it and 4 m more behind the start
+ * (GRID_S0), so every 2 m cell the carve's fade over the platform's back edge reaches (s −20 … −8) has its four corners:
+ * a cell short of one there dropped the carve at 4–9% weight, a 0.5 m step in the backdrop's ground behind the start.
+ */
+const BAND = 18, BAND_S0 = -20, BAND_S1 = LAST + 10, GRID_S0 = BAND_S0 - 4
 const CELL = 2
 /** The grid's box in the sector frame (u, v). A caller with u, v in hand tests this before courseAtUV. */
 export const COURSE_BOX = (() => {
   let u0 = 1e9, u1 = -1e9, v0 = 1e9, v1 = -1e9
   const f = { x: 0, z: 0, tx: 0, tz: 0, rx: 0, rz: 0 } as RunFrame
-  for (let s = BAND_S0; s <= BAND_S1; s += 1) {
+  for (let s = GRID_S0; s <= BAND_S1; s += 1) {
     frameAt(s, f)
     const e = halfWidth(s) + BAND + 2
     for (const d of [-e, e]) {
@@ -391,7 +395,7 @@ function buildGrid() {
   const best = new Float32Array(n).fill(Infinity)
   const f = { x: 0, z: 0, tx: 0, tz: 0, rx: 0, rz: 0 } as RunFrame
   // splat every 0.25 m of s along the normal, keeping each node's nearest-to-centreline sample
-  for (let s = BAND_S0; s <= BAND_S1; s += 0.25) {
+  for (let s = GRID_S0; s <= BAND_S1; s += 0.25) {
     frameAt(s, f)
     const e = halfWidth(s) + BAND + 1
     for (let d = -e; d <= e; d += 0.5) {
@@ -414,7 +418,7 @@ function buildGrid() {
       if (gs[k] !== gs[k]) continue
       const u = COURSE_BOX.u0 + iu * CELL, v = COURSE_BOX.v0 + iv * CELL
       project(u * SA + v * CA, -u * CA + v * SA, gs[k], gd[k], 4, o)
-      if (Math.abs(o.d) <= halfWidth(o.s) + BAND && o.s >= BAND_S0 && o.s <= BAND_S1) {
+      if (Math.abs(o.d) <= halfWidth(o.s) + BAND && o.s >= GRID_S0 && o.s <= BAND_S1) {
         gs[k] = o.s
         gd[k] = o.d
       } else {
@@ -428,7 +432,7 @@ function buildGrid() {
 }
 
 /**
- * The course coordinates of a sector-frame point: false outside the band (|d| beyond halfWidth + 18, or s before −20
+ * The course coordinates of a sector-frame point: false outside the band (|d| beyond halfWidth + 18, or s before −24
  * or past the end + 10). A bilinear read of the grid, then two Newton steps, so a round trip through toWorld comes back
  * within a few millimetres. Allocation-free; builds the grid (a few ms) on the first call.
  */
