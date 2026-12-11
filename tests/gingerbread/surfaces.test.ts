@@ -312,6 +312,16 @@ test('keepOnShell drops what has no room on its shell, and keeps starters, sampl
     [K.window, S.back, 2, 8, 0, 0, 0], // over the one before
   ])
   assert.deepEqual(keepOnShell(hostile).pieces, [[K.window, S.back, 0, 8, 0, 0, 0]])
+  // nothing past the board's edge, where it would stand on the next plot, a line's far end included
+  for (const board of ['round', 'square'] as const) {
+    const edge = house([
+      [K.gumdrop, S.board, 29, 0, 0, 0, 1], // 0.125 m past the edge
+      [K.piping, S.board, 20, 0, 0, 0, 5], // its far end 0.25 m past it
+      [K.gumdrop, S.board, 28, 0, 0, 0, 1], // on the edge
+      [K.piping, S.board, 20, 0, 0, 0, 4], // its far end on the edge
+    ], { board })
+    assert.deepEqual(keepOnShell(edge).pieces, [[K.gumdrop, S.board, 28, 0, 0, 0, 1], [K.piping, S.board, 20, 0, 0, 0, 4]], board)
+  }
   // the review's body, 8 to 17 m off the board, the walls and the roof: parseHouse checks only the raw range
   const review = [[6, 0, 96, 96, 0, 0, 1], [6, 0, -64, -64, 0, 0, 1], [1, 1, 0, 96, 0, 0, 3], [2, 5, 96, 96, 0, 0, 0], [3, 1, -64, -64, 0, 0, 2]]
   for (const shell of [{}, { plan: 'round', roof: 'cone' }, { roof: 'hip' }]) {

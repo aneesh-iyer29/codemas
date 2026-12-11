@@ -319,6 +319,8 @@ export function localGingerbread(k: Kernel): GingerbreadApi {
       if (owner === uid) fail('OWN_HOUSE')
       if (isSample(owner)) {
         if (!sampleHearts(k)) return on ? fail('NOT_FOUND') : 0
+        // a sample not baked yet (or none such) is a missing house: no heart, nothing spent, and a take-back answers 0
+        if (!(await sampleRows(k, heartedSamples(uid))).some((r) => r.owner === owner)) return on ? fail('NOT_FOUND') : 0
         await limit(uid, 'heart', 60_000, HEART_RATE)
         await k.kv.update<unknown>(heartsKey(uid), [], (raw) => {
           const set = new Set(isStrArr(raw) ? raw : [])
@@ -326,8 +328,7 @@ export function localGingerbread(k: Kernel): GingerbreadApi {
           else set.delete(owner)
           return [...set]
         })
-        const row = (await sampleRows(k, heartedSamples(uid))).find((r) => r.owner === owner)
-        return row ? row.hearts : fail('NOT_FOUND')
+        return (await sampleRows(k, heartedSamples(uid))).find((r) => r.owner === owner)?.hearts ?? 0
       }
       const target = own(pool(), owner)
       if (on && (!target || target.hidden)) fail('NOT_FOUND')

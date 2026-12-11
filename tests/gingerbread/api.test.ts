@@ -2,10 +2,12 @@
  * The local backend (gingerbread.md §6.4, §12): bakes and the 10 s gap, the name and body checks, Day 1, hearts and
  * their recount, take-backs, no hearts or reports on your own house, three reporters hiding a house its owner still
  * sees, removals that keep the first bake's date and the reports, samples that follow the clock (bakers and hearts
- * only in the demo), the gallery's order and pages, and garbage in storage. Then the Supabase backend's gallery total.
+ * only in the demo), the gallery's order and pages, and garbage in storage. Then the Supabase backend's gallery total,
+ * and the names it calls 0007's functions and their arguments by.
  */
 import { test, afterEach, beforeEach } from 'node:test'
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
 import { fakeKernel, type Store } from './kernel.ts'
 import { localGingerbread, cleanPool, supabaseGingerbread } from '../../src/features/gingerbread/api.ts'
 import { starter, type HouseBody } from '../../src/features/gingerbread/format.ts'
@@ -224,6 +226,21 @@ test('the demo: samples show bakers, grow hearts with ?asof, and take local hear
   assert.ok((await gb.gallery({ sort: 'hearted' })).rows.some((r) => r.owner === s2[0].owner))
 })
 
+test('the demo: a sample not baked yet, or none such, takes no heart and spends nothing; a take-back answers 0', async () => {
+  const { k, store } = fakeKernel({ demo: true })
+  const gb = localGingerbread(k)
+  setNow(new Date(day1 + 30 * 3_600_000))
+  const baked = new Set((await gb.samples()).map((r) => r.owner))
+  const unbaked = Array.from({ length: 12 }, (_, i) => `sample:${i + 1}`).find((o) => !baked.has(o))!
+  assert.ok(unbaked)
+  for (const owner of [unbaked, 'sample:99']) {
+    await rejects(gb.heart(owner, true), 'NOT_FOUND')
+    assert.equal(await gb.heart(owner, false), 0, owner)
+  }
+  const written = [...store.keys()].filter((key) => /^codemas:gb:(log|hearts):/.test(key))
+  assert.deepEqual(written, [], 'no rate token spent and no heart written')
+})
+
 test('the gallery: newest, most loved, your hearts, search and pages', async () => {
   const store: Store = new Map()
   const names = ['Mint Manor', 'Plum Hall', 'Toffee Nook', 'Honey Den', 'Cocoa Keep']
@@ -295,4 +312,50 @@ test('the Supabase gallery: a page past the end still reads the total from the f
   assert.equal(head.total, 30)
   assert.equal(head.rows[0].name, 'Mint Nook')
   assert.equal(asked.length, 3, 'the first page carries its own total')
+})
+
+test('the Supabase backend calls each of 0007’s functions by its name and argument names, the same in both editions', async () => {
+  const sql = readFileSync(new URL('../../supabase/migrations/0007_gingerbread.sql', import.meta.url), 'utf8')
+  /** Each function's argument names in a schema, and the ones without a default. */
+  const sigs = (schema: string) => {
+    const out = new Map<string, { all: string[]; needed: string[] }>()
+    for (const m of sql.matchAll(new RegExp(`create function ${schema}\\.(\\w+)\\(([^)]*)\\)`, 'g'))) {
+      const args = m[2].split(',').map((a) => a.trim()).filter(Boolean)
+      const name = (a: string) => a.split(/\s+/)[0]
+      out.set(m[1], { all: args.map(name), needed: args.filter((a) => !/\bdefault\b/.test(a)).map(name) })
+    }
+    return out
+  }
+  const beta = sigs('public')
+  const live = sigs('live')
+  assert.ok(beta.size >= 7)
+  assert.deepEqual([...live.entries()].sort(), [...beta.entries()].sort(), 'live has the same functions and arguments')
+  const { k: local } = fakeKernel()
+  const calls: [string, string[]][] = []
+  const k = {
+    ...local,
+    mode: 'supabase' as const,
+    userId: () => 'u1',
+    rpc: async <T,>(fn: string, args?: Record<string, unknown>): Promise<T> => {
+      calls.push([fn, Object.keys(args ?? {})])
+      return (fn === 'save_gingerbread' ? { rev: 1, created_at: '2026-12-15T00:00:00Z', hidden: false } : fn === 'heart_gingerbread' ? 1 : []) as T
+    },
+  }
+  const gb = supabaseGingerbread(k)
+  await gb.mine()
+  await gb.get('u2')
+  await gb.lane()
+  await gb.gallery({ sort: 'loved', query: 'mint', offset: 0, limit: 24 })
+  await gb.save('Mint Hut', house)
+  await gb.remove()
+  await gb.heart('u2', true)
+  await gb.report('u2', 'name')
+  const called = [...new Set(calls.map(([fn]) => fn))].sort()
+  assert.deepEqual(called, ['delete_gingerbread', 'gingerbread_gallery', 'gingerbread_house', 'gingerbread_lane', 'heart_gingerbread', 'report_gingerbread', 'save_gingerbread'])
+  for (const [fn, keys] of calls) {
+    const sig = beta.get(fn)
+    assert.ok(sig, `${fn} is one of 0007's functions`)
+    assert.deepEqual(keys.filter((a) => !sig.all.includes(a)), [], `${fn} takes no argument by another name`)
+    assert.deepEqual(sig.needed.filter((a) => !keys.includes(a)), [], `${fn} gets every argument it needs`)
+  }
 })

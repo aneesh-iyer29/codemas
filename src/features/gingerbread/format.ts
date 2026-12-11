@@ -365,11 +365,22 @@ function int(x: unknown, lo: number, hi: number, dflt: number): number {
 const pick = <T extends string>(x: unknown, list: readonly T[], dflt: T): T => (list.includes(x as T) ? (x as T) : dflt)
 
 /**
- * A house name as it's stored, the server's way (save_gingerbread): NFKC first, so pasted fancy letters, full-width
- * forms and decomposed accents become the plain letters they stand for, then runs of spaces, tabs and line breaks
- * made one space, and trimmed.
+ * Characters newer Unicode gives NFKC forms that the server's Postgres (an older Unicode) doesn't: U+A7F1 and the
+ * Legacy Computing Supplement, U+1CC00 to U+1CEBF. cleanName leaves them as they are, as the server does.
  */
-export const cleanName = (s: string) => s.normalize('NFKC').replace(/[\t\n\v\f\r ]+/g, ' ').trim()
+const NFKC_NEWER = new RegExp(`([${String.fromCodePoint(0xa7f1)}${String.fromCodePoint(0x1cc00)}-${String.fromCodePoint(0x1cebf)}])`, 'u')
+/**
+ * A house name as it's stored, the server's way (save_gingerbread): NFKC first, so pasted fancy letters, full-width
+ * forms and decomposed accents become the plain letters they stand for (all but NFKC_NEWER, with the text between
+ * them normalized on its own), then runs of spaces, tabs and line breaks made one space, and trimmed.
+ */
+export const cleanName = (s: string) =>
+  s
+    .split(NFKC_NEWER)
+    .map((part, i) => (i % 2 ? part : part.normalize('NFKC')))
+    .join('')
+    .replace(/[\t\n\v\f\r ]+/g, ' ')
+    .trim()
 /** The first `n` code points of a string (never half a surrogate pair). */
 export const cutName = (s: string, n: number = LIMITS.name) => (s.length <= n ? s : [...s].slice(0, n).join(''))
 

@@ -341,6 +341,12 @@ export function surfaceSpan(sh: ShellV1, s: number): { u: number; v0: number; v1
   }
 }
 
+/** A flat surface's outline in (u, v), counter-clockwise (a copy); null for the board, curved surfaces and missing ones. */
+export function planePoly(sh: ShellV1, s: number): number[] | null {
+  const f = surfaces(sh)[s]
+  return f && f.kind === 'plane' ? f.poly.slice() : null
+}
+
 // ---- frames --------------------------------------------------------------------------------------------------------
 
 /** Writes the point and frame at (u, v) metres on surface `s`. False if the surface doesn't exist. */
@@ -1058,14 +1064,21 @@ export function remapPieces(
 
 // ---- the trust boundary --------------------------------------------------------------------------------------------
 
-/** Whether a stored piece is where its shell has room for it: within REMAP_REACH of its surface, not inside the house. */
+/**
+ * How far (m) off its surface keepOnShell keeps a piece: REMAP_REACH, but nothing past the board's edge, where it would
+ * stand on the next plot (an honest one sits at least 0.22 m inside).
+ */
+export const keepReach = (s: number) => (s === S.board ? 0 : REMAP_REACH)
+
+/** Whether a stored piece is where its shell has room for it: within keepReach of its surface, not inside the house. */
 function onShell(sh: ShellV1, D: Dims, p: PieceV1): boolean {
   const [k, s, u8, v8] = p
   if (!kindFits(sh, k, s)) return false
   const u = u8 * UNIT
   const v = v8 * UNIT
   const R = REMAP_REACH
-  const off = (uu: number, vv: number) => surfaceSdf(sh, s, uu, vv) > R
+  const reach = keepReach(s)
+  const off = (uu: number, vv: number) => surfaceSdf(sh, s, uu, vv) > reach
   if (off(u, v)) return false
   if (isOpening(k)) {
     const [u0, v0, u1, v1] = openingRect(p)
@@ -1083,11 +1096,11 @@ function onShell(sh: ShellV1, D: Dims, p: PieceV1): boolean {
 
 /**
  * A received or stored house's pieces, kept to its plot (the hostile-house check): drops each piece whose anchor (a
- * line's far end and an opening's corners too) is more than REMAP_REACH off its surface or hidden inside the house,
- * and each door or window that overlaps one kept before it. Coarse on purpose: unlike fitsSurface and canPlace it
- * doesn't move with MARGIN, FOOT or the dup rule, so a house that was fine when baked stays whole. Returns the house
- * itself when nothing goes. Run it wherever a body comes in: rows from the server and the local pool, the draft, and
- * before each save (a body that changes is BAD_HOUSE).
+ * line's far end and an opening's corners too) is more than keepReach off its surface (REMAP_REACH, or past the
+ * board's edge) or hidden inside the house, and each door or window that overlaps one kept before it. Coarse on
+ * purpose: unlike fitsSurface and canPlace it doesn't move with MARGIN, FOOT or the dup rule, so a house that was fine
+ * when baked stays whole. Returns the house itself when nothing goes. Run it wherever a body comes in: rows from the
+ * server and the local pool, the draft, and before each save (a body that changes is BAD_HOUSE).
  */
 export function keepOnShell<T extends HouseBody>(h: T): T {
   const sh = h.shell
