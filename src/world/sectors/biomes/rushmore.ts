@@ -261,6 +261,26 @@ export const SITE_RD = {
   blast: [398, 9.8], lookout: [690, -10.5],
 } as const satisfies Record<string, readonly [number, number]>
 
+/**
+ * The quarry spur's points in the world, the one copy: the quarry yard's (4, −2) and (14, 12), a bend 6 m east of
+ * halfway, and the sculptors' camp's (6, 4). The two sites' frames are rushmore/layout.ts's SITES: each stands at its
+ * SITE_RD and faces the point given here, the quarry (−4, −185), the camp (0, −348). The layout lays the spur's sleepers
+ * and flatcars along these points and `buildRails` draws its rails along them; `onSpur` keeps the shared forest off.
+ */
+let spurAt: [number, number][] | null = null
+export function spurPoints(): readonly (readonly [number, number])[] {
+  if (!spurAt) {
+    const at = (rd: readonly [number, number], to: [number, number], lx: number, lz: number): [number, number] => {
+      const [cx, cz] = rp(rd[0], rd[1])
+      const yaw = Math.atan2(to[0] - cx, to[1] - cz), c = Math.cos(yaw), s = Math.sin(yaw)
+      return [cx + lx * c + lz * s, cz - lx * s + lz * c]
+    }
+    const b = at(SITE_RD.quarry, [-4, -185], 14, 12), e = at(SITE_RD.sculptors, [0, -348], 6, 4)
+    spurAt = [at(SITE_RD.quarry, [-4, -185], 4, -2), b, [(b[0] + e[0]) / 2 + 6, (b[1] + e[1]) / 2], e]
+  }
+  return spurAt
+}
+
 // ---------------------------------------------------------------------------------------------------------
 // Level ground for the working sites (the uplands are calmed around them).
 
@@ -557,21 +577,9 @@ function rocks(x: number, z: number, r: number) {
   return (r > 400 ? 1 : 0.75) * padCalm(x, z)
 }
 
-/**
- * The quarry spur's rails (rushmore/layout.ts `spur`: the quarry yard's (4, −2) and (14, 12), a bend 6 m east of
- * halfway, the sculptors' camp's (6, 4)), in the world. The shared forest keeps 2.5 m off them, after every draw.
- */
-let spur: [number, number][] | null = null
+/** Within w of the quarry spur's centreline (`spurPoints`): the shared forest keeps 2.5 m off its rails, after every draw. */
 function onSpur(x: number, z: number, w: number) {
-  if (!spur) {
-    const at = (rd: readonly [number, number], to: [number, number], lx: number, lz: number): [number, number] => {
-      const [cx, cz] = rp(rd[0], rd[1])
-      const yaw = Math.atan2(to[0] - cx, to[1] - cz), c = Math.cos(yaw), s = Math.sin(yaw)
-      return [cx + lx * c + lz * s, cz - lx * s + lz * c]
-    }
-    const b = at(SITE_RD.quarry, [-4, -185], 14, 12), e = at(SITE_RD.sculptors, [0, -348], 6, 4)
-    spur = [at(SITE_RD.quarry, [-4, -185], 4, -2), b, [(b[0] + e[0]) / 2 + 6, (b[1] + e[1]) / 2], e]
-  }
+  const spur = spurPoints()
   for (let i = 1; i < spur.length; i++) {
     const [ax, az] = spur[i - 1], [bx, bz] = spur[i], dx = bx - ax, dz = bz - az
     const t = clamp(((x - ax) * dx + (z - az) * dz) / (dx * dx + dz * dz), 0, 1)

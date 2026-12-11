@@ -13,7 +13,7 @@ import { blocked } from '../frame'
 import { groundDisc, groundStrip, scatterDisc, scatterWedge, type Item, type Shape, slopeAt } from '../scatter'
 import {
   ARCH_AT, ARCH_S, BUTTES, butteRadius, canyonDepth, canyonFloorHalf, canyonPoint, canyonRim, CANYON_FORD_S, CANYON_LEN, inCanyon, onButteBand,
-  onButteTop, PORTAL_AT, portalLocal, ponderosaGrove, RAMP, rp, SITE_RD,
+  onButteTop, PORTAL_AT, portalLocal, ponderosaGrove, RAMP, rp, SITE_RD, spurPoints,
 } from '../biomes/rushmore'
 import { noise, ridged, smoothstep } from '../biomes/util'
 import { Asm } from './asm'
@@ -888,15 +888,8 @@ export const L = (() => {
   }
 
   // --- the rail spur: from the quarry yard out to the sculptors' camp ---------------------------------------
-  // (two more copies of these four points: buildRails below, and biomes/rushmore.ts onSpur, the pine veto that keeps the
-  // shared forest 2.5 m off the rails. Move all three together.)
-  const spur: [number, number][] = (() => {
-    const q = SITES.quarry, c = SITES.sculptors
-    const [ax, az] = toWorld(4, -2, q.x, q.z, q.yaw)
-    const [bx, bz] = toWorld(14, 12, q.x, q.z, q.yaw)
-    const [ex, ez] = toWorld(6, 4, c.x, c.z, c.yaw)
-    return [[ax, az], [bx, bz], [(bx + ex) / 2 + 6, (bz + ez) / 2], [ex, ez]]
-  })()
+  // (its points are biomes/rushmore.ts spurPoints(), which buildRails and the forest's pine veto read too)
+  const spur = spurPoints().map(([x, z]): [number, number] => [x, z])
   // the mine tramway: out of the portal to the foot of the tipple ramp
   const tram: [number, number][] = [portalLocal(0, -1.5), portalLocal(0, 9), portalLocal(0.5, 18.5)]
   for (const line of [spur, tram]) {
@@ -1177,6 +1170,22 @@ export const L = (() => {
     const under = (it: Item, boxes: [number, number, number, number][]) => boxes.some((o) => it.x > o[0] && it.x < o[2] && it.z > o[1] && it.z < o[3])
     const siteBoxes = sites.map(([x, z]) => [x - 2.5, z - 2.5, x + 2.5, z + 2.5] as [number, number, number, number])
     for (const k of Object.keys(BOX)) for (const it of lists[k]) if ((SMALL.has(k) && under(it, placed)) || under(it, siteBoxes)) dropped.add(it)
+    // the spur's own dressing: a scatter item whose low footprint (its box; for a tall pine or a snag, the trunk's flare,
+    // 1 m round a unit) comes within 0.7 m of the centreline where the spur's rails are drawn goes too, after its draws
+    // like the rest. The flatcars and the yard's hand-placed pieces aren't scatter, so they stay, and a moved prop can't
+    // be there: the spur's sleepers are solid to the slide.
+    {
+      const W = 0.7
+      const FLARE = new Set(['pinesTall', 'snags'])
+      const moved = new Set(movers.map(([, it]) => it))
+      const strips = railPieces(spur).flatMap((sg) => sg.on.map(([u0, u1]) => ({ ...sg, u0, u1 })))
+      for (const k of ['pinesTall', 'pinesYoung', 'snags', 'junipers', 'sage', 'grass', 'scree', 'yuccas', 'pears', 'boulders', 'slabs', 'cairns', 'stumps', 'fallen', 'tumbleweeds', 'skulls', 'burrows'])
+        for (const it of lists[k]) {
+          if (dropped.has(it) || moved.has(it)) continue
+          const s = it.s ?? 1
+          if (FLARE.has(k) ? strips.some((st) => discOnStrip(it.x, it.z, s, st, W)) : strips.some((st) => boxOnStrip(it, BOX[k], st, W))) dropped.add(it)
+        }
+    }
     const gone = new Set<Shape>()
     for (const it of dropped) for (const c of feet.get(key(it.x, it.z)) ?? []) gone.add(c)
     for (const k of Object.keys(BOX)) {
@@ -1315,40 +1324,74 @@ export function buildDecals() {
 }
 
 /**
- * Iron rails along the spur and the tramway (one merged mesh). The spur's points are layout()'s `spur` again, and
- * biomes/rushmore.ts onSpur (the pine veto) has a third copy: move all three together.
+ * A rail line's drawn stretches: for each segment its start, direction and length, and the 2 m pieces drawn along it as
+ * [from, to]. A piece with an end within 3.2 m of the ring line's centreline is left out: the diamond's rails take
+ * over there (train.md §4.5, §4.8). `buildRails` draws the pieces, and the corridor pass keeps the spur's dressing off.
  */
-const _tc = { s: 0, d: 0 }
+type RailSeg = { ax: number; az: number; dx: number; dz: number; len: number; on: [number, number][] }
+function railPieces(line: readonly (readonly [number, number])[]): RailSeg[] {
+  const tc = { s: 0, d: 0 }
+  const segs: RailSeg[] = []
+  for (let i = 0; i < line.length - 1; i++) {
+    const [ax, az] = line[i], [bx, bz] = line[i + 1]
+    const len = Math.hypot(bx - ax, bz - az)
+    const dx = (bx - ax) / len, dz = (bz - az) / len
+    const n = Math.max(1, Math.ceil(len / 2))
+    const on: [number, number][] = []
+    for (let k = 0; k < n; k++) {
+      const t0 = (k / n) * len, t1 = ((k + 1) / n) * len
+      trackCoords(ax + dx * t0, az + dz * t0, tc)
+      const d0 = Math.abs(tc.d)
+      trackCoords(ax + dx * t1, az + dz * t1, tc)
+      if (Math.min(d0, Math.abs(tc.d)) >= 3.2) on.push([t0, t1])
+    }
+    segs.push({ ax, az, dx, dz, len, on })
+  }
+  return segs
+}
+
+/** A strip along a segment: from u0 to u1 along it, w either side of its centreline. */
+type Strip = { ax: number; az: number; dx: number; dz: number; u0: number; u1: number }
+/** Whether a disc (centre x, z, radius r) reaches into the strip (u0…u1 along, |v| < w across). */
+function discOnStrip(x: number, z: number, r: number, st: Strip, w: number) {
+  const px = x - st.ax, pz = z - st.az
+  const u = px * st.dx + pz * st.dz, v = -px * st.dz + pz * st.dx
+  const du = Math.max(st.u0 - u, 0, u - st.u1), dv = Math.max(Math.abs(v) - w, 0)
+  return du * du + dv * dv < r * r
+}
+/** Whether an item's turned and scaled geometry box (rail/clear.ts's convention) overlaps the strip: two rectangles, four axes. */
+function boxOnStrip(it: { x: number; z: number; ry?: number; s?: number; sx?: number; sz?: number }, b: LocalBox, st: Strip, w: number) {
+  const sx = it.sx ?? it.s ?? 1, sz = it.sz ?? it.s ?? 1
+  const c = Math.cos(it.ry ?? 0), sn = Math.sin(it.ry ?? 0)
+  const box: number[] = [], strip: number[] = []
+  for (const lx of [b[0] * sx, b[1] * sx]) for (const lz of [b[2] * sz, b[3] * sz]) box.push(it.x + lx * c + lz * sn, it.z - lx * sn + lz * c)
+  for (const u of [st.u0, st.u1]) for (const v of [-w, w]) strip.push(st.ax + st.dx * u - st.dz * v, st.az + st.dz * u + st.dx * v)
+  for (const [nx, nz] of [[st.dx, st.dz], [-st.dz, st.dx], [c, -sn], [sn, c]]) {
+    let a0 = Infinity, a1 = -Infinity, b0 = Infinity, b1 = -Infinity
+    for (let i = 0; i < 8; i += 2) {
+      const pa = box[i] * nx + box[i + 1] * nz, pb = strip[i] * nx + strip[i + 1] * nz
+      a0 = Math.min(a0, pa)
+      a1 = Math.max(a1, pa)
+      b0 = Math.min(b0, pb)
+      b1 = Math.max(b1, pb)
+    }
+    if (a1 <= b0 || b1 <= a0) return false
+  }
+  return true
+}
+
+/** Iron rails along the spur (biomes/rushmore.ts spurPoints()) and the tramway (one merged mesh). */
 export function buildRails() {
   const a = new Asm()
-  const lines: [number, number][][] = []
-  const q = SITES.quarry, c = SITES.sculptors
-  lines.push([toWorld(4, -2, q.x, q.z, q.yaw), toWorld(14, 12, q.x, q.z, q.yaw)])
-  const [bx, bz] = toWorld(14, 12, q.x, q.z, q.yaw)
-  const [ex, ez] = toWorld(6, 4, c.x, c.z, c.yaw)
-  lines.push([[bx, bz], [(bx + ex) / 2 + 6, (bz + ez) / 2], [ex, ez]])
-  lines.push([portalLocal(0, -1.5), portalLocal(0, 9), portalLocal(0.5, 18.5)])
-  for (const line of lines) {
-    for (let i = 0; i < line.length - 1; i++) {
-      const [ax, az] = line[i], [bx2, bz2] = line[i + 1]
-      const len = Math.hypot(bx2 - ax, bz2 - az)
-      const dx = (bx2 - ax) / len, dz = (bz2 - az) / len
-      const n = Math.max(1, Math.ceil(len / 2))
-      for (let k = 0; k < n; k++) {
-        const t0 = (k / n) * len, t1 = ((k + 1) / n) * len
-        // (the spur's rails stop 3.2 m short of the ring line, where the diamond's take over: train.md §4.5, §4.8)
-        trackCoords(ax + dx * t0, az + dz * t0, _tc)
-        const d0 = Math.abs(_tc.d)
-        trackCoords(ax + dx * t1, az + dz * t1, _tc)
-        if (Math.min(d0, Math.abs(_tc.d)) < 3.2) continue
+  const lines: (readonly (readonly [number, number])[])[] = [spurPoints(), [portalLocal(0, -1.5), portalLocal(0, 9), portalLocal(0.5, 18.5)]]
+  for (const line of lines)
+    for (const { ax, az, dx, dz, on } of railPieces(line))
+      for (const [t0, t1] of on)
         for (const side of [-0.55, 0.55]) {
           const x0 = ax + dx * t0 - dz * side, z0 = az + dz * t0 + dx * side
           const x1 = ax + dx * t1 - dz * side, z1 = az + dz * t1 + dx * side
           a.bar([x0, gh(x0, z0) + 0.16, z0], [x1, gh(x1, z1) + 0.16, z1], 0.08, 0.1, '#55555c')
         }
-      }
-    }
-  }
   return a.build().prop.solid!
 }
 
