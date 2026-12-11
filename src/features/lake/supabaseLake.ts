@@ -112,6 +112,10 @@ export function supabaseLake(k: Kernel, watchLook?: WatchLook): LakeApi {
   /** The player's look as last seen, and the call waiting on a change of it. */
   let look: OwnLook | null = null
   let followTimer: ReturnType<typeof setTimeout> | null = null
+  /** Whose retry `followTimer` is, while it's one (a change's wait is nobody's). */
+  let retryFor: string | null = null
+  /** Between the first listener and the last leaving: a read that comes back after that asks nothing. */
+  let live = false
   let offLook: (() => void) | null = null
   /** Bumped by clearFollow: a lake_follow_me answer from a call made before then starts no retry. */
   let followGen = 0
@@ -147,35 +151,50 @@ export function supabaseLake(k: Kernel, watchLook?: WatchLook): LakeApi {
   /**
    * Asks the server to bring the player's gifts up to their name and ribbon (lake_follow_me). Nothing waits on it.
    * Inside the window it answers the milliseconds left, and one retry comes then: not if the wait was dropped since
-   * (another player, or the last listener gone: clearFollow), nor while another call is already waiting. An error is
-   * only logged.
+   * (another player, or the last listener gone: clearFollow), nor while another call is already waiting. A retry that
+   * won't come lets that player's next first read ask again. An error is only logged.
    */
   function followMe(retry = true) {
-    if (!k.userId()) return
+    const user = k.userId()
+    if (!user) return
     const gen = followGen
     k.rpc<unknown>('lake_follow_me')
       .then((left) => {
-        if (!retry || typeof left !== 'number' || !(left > 0) || gen !== followGen || followTimer) return
+        if (typeof left !== 'number' || !(left > 0)) return
+        // the wait was dropped meanwhile (another player, none, or the last listener gone): this player's next first
+        // read asks again, so a sign-out and back inside the window isn't left behind
+        if (gen !== followGen) return void followedOnRead.delete(user)
+        if (!retry || followTimer) return
+        retryFor = user
         followTimer = setTimeout(() => {
           followTimer = null
+          retryFor = null
           followMe(false)
         }, Math.min(left, FOLLOW_DELAY_MS) + FOLLOW_RETRY_PAD_MS)
       })
       .catch((e) => console.warn('[lake] lake_follow_me failed', e))
   }
 
-  /** After a read: the first one for this player on this page asks lake_follow_me, for a follow that was skipped. */
+  /**
+   * After a read: the first one for this player on this page asks lake_follow_me, for a follow that was skipped. Not
+   * once the last listener has gone (a read still on its way then); the next listener's own first read asks.
+   */
   function followOnFirstRead() {
     const user = k.userId()
-    if (!user || followedOnRead.has(user)) return
+    if (!live || !user || followedOnRead.has(user)) return
     followedOnRead.add(user)
     followMe()
   }
 
-  /** Drops the wait for a call, and any retry an answer still on its way would start (`followGen`). */
+  /**
+   * Drops the wait for a call, and any retry an answer still on its way would start (`followGen`). A retry dropped
+   * here lets its player's next first read ask again.
+   */
   function clearFollow() {
     if (followTimer) clearTimeout(followTimer)
     followTimer = null
+    if (retryFor) followedOnRead.delete(retryFor)
+    retryFor = null
     followGen++
   }
 
@@ -267,6 +286,7 @@ export function supabaseLake(k: Kernel, watchLook?: WatchLook): LakeApi {
   }
 
   function start() {
+    live = true
     offUser = k.onUser(() => {
       // another player, with their own right to the channel; the last one's wait for lake_follow_me goes
       drop()
@@ -291,6 +311,7 @@ export function supabaseLake(k: Kernel, watchLook?: WatchLook): LakeApi {
     offLook?.()
     offLook = null
     look = null
+    live = false
     clearFollow()
   }
 
