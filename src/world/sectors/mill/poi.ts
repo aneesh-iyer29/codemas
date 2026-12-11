@@ -581,7 +581,7 @@ const COOP: Frame = { x: -14, z: 28.5, yaw: 0.45 }
  *  ground (the oak stands just behind its back rail). */
 export const PADDOCK = { x0: 23, x1: 35, z0: 21, z1: 30, gate0: 24.3, gate1: 27.3 }
 /** The frozen duck pond in the pad's front half, between the lane and the paddock. */
-const DUCKPOND = { x: 14.8, z: 24.4, rx: 4.2, rz: 2.8 }
+export const DUCKPOND = { x: 14.8, z: 24.4, rx: 4.2, rz: 2.8 }
 /** The donkey: its feet, and the yaw of its +X (the way it faces). */
 export const DONKEY: Frame = { x: 28.6, z: 25.2, yaw: -2.8 }
 /** The donkey's poll (the head's pivot), in the donkey's own frame. */
@@ -1165,14 +1165,28 @@ export function buildPoi(): PoiBuilt {
 
 const TRODDEN = new THREE.Color('#c9c6dc'), BALLAST = new THREE.Color('#6d655c')
 
-/** The ground's own colour at world (x, z), as Ground.tsx colours its mesh: the biome's, worn toward the trodden paths'
- *  grey, with the rail's ballast tinted in. */
+/** The ground's own colour at world (x, z), as Ground.tsx colours its mesh's vertices: the biome's, worn toward the
+ *  trodden paths' grey, with the rail's ballast tinted in. */
 function groundColor(x: number, z: number, out: THREE.Color): THREE.Color {
   biomeColor(x, z, out)
   out.lerp(TRODDEN, pathMask(x, z) * 0.7)
   const rt = railTint(x, z)
   if (rt > 0) out.lerp(BALLAST, rt * 0.55)
   return out
+}
+
+const GC = [new THREE.Color(), new THREE.Color(), new THREE.Color()]
+/** The ground's colour at world (x, z) as the mesh draws it: groundColor at the 4 m grid's vertices, blended across
+ *  the cell's two triangles (split along a + b = 1, as groundMeshH takes them). A path narrower than a cell is drawn
+ *  lighter or darker there than groundColor gives at the point itself (by ΔE 6.9 at the front lane's end). */
+function groundMeshColor(x: number, z: number, out: THREE.Color): THREE.Color {
+  const i = floor(x / 4), j = floor(z / 4), a = x / 4 - i, b = z / 4 - j
+  // the triangle's corners (grid i, j) and their weights
+  const [c0, c1, c2, w] = a + b <= 1
+    ? [[i, j], [i + 1, j], [i, j + 1], [1 - a - b, a, b]]
+    : [[i + 1, j + 1], [i, j + 1], [i + 1, j], [a + b - 1, 1 - a, 1 - b]]
+  ;[c0, c1, c2].forEach(([ci, cj], k) => groundColor(ci * 4, cj * 4, GC[k]))
+  return out.setRGB(GC[0].r * w[0] + GC[1].r * w[1] + GC[2].r * w[2], GC[0].g * w[0] + GC[1].g * w[1] + GC[2].g * w[2], GC[0].b * w[0] + GC[1].b * w[1] + GC[2].b * w[2])
 }
 
 /** The trodden lane from the pad's edge to the yard gate, branching round the fence to the mill door and the granary
@@ -1213,7 +1227,7 @@ function trackDecal() {
       return pointsClear(xz) ? { hx, hz, w, xz, gap: corridorGap(xz) } : null
     })
     // where the corridor cuts the lane, it eases into the ground's own colour over the 4 m before its last row, and
-    // that row is the ground's colour: no seam against the spoke path's worn grey
+    // that row is the ground's colour as the mesh draws it: no seam at its vertices against the spoke path's worn grey
     const cut = rows.some((r) => !r)
     const g0 = min(...rows.map((r) => (r ? r.gap : Infinity)))
     let prev = -1
@@ -1229,7 +1243,7 @@ function trackDecal() {
         pos.push(p[0] - r.hz * r.w * s, groundMeshH(r.xz[2 * k], r.xz[2 * k + 1]) - padY + 0.03, p[1] + r.hx * r.w * s)
         const edge = abs(s) > 0.9 ? 1 : 0
         c.set(tone).lerp(snow, edge ? 0.35 : 0.06 * (1 + sin(i * 1.3 + s * 2)))
-        if (fade < 1) c.lerp(groundColor(r.xz[2 * k], r.xz[2 * k + 1], under), 1 - fade)
+        if (fade < 1) c.lerp(groundMeshColor(r.xz[2 * k], r.xz[2 * k + 1], under), 1 - fade)
         col.push(c.r, c.g, c.b)
       })
       if (prev >= 0) for (let k = 0; k < 3; k++) idx.push(prev + k, prev + k + 1, row + k, prev + k + 1, row + k + 1, row + k)

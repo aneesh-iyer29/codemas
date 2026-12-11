@@ -11,7 +11,8 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import * as THREE from 'three'
-import { buildPoi, PADDOCK } from '../../src/world/sectors/mill/poi'
+import { buildPoi, DUCKPOND, PADDOCK } from '../../src/world/sectors/mill/poi'
+import { Asm } from '../../src/world/sectors/mill/asm'
 import { poiToWorld } from '../../src/world/sectors/mill/anchors'
 import { groundMeshH } from '../../src/world/sectors/mill/ground'
 import { railBlocked, railTable, railTint, trackCoords } from '../../src/world/rail/route'
@@ -19,7 +20,35 @@ import { shapeClear } from '../../src/world/rail/clear'
 import { baseHeight, groundHeight, pathMask } from '../../src/world/shape'
 import { biomeColor } from '../../src/world/Ground'
 
+// Each placement a POI group makes in its own frame (an Asm's `at` at its top level), with the lowest point of what
+// it set there: a group's merged mesh can't show a prop set above the pad, which has no vertex at pad level.
+type Placed = { group: string; at: readonly number[]; low: THREE.Vector3 }
+const tops = new WeakMap<Asm, Omit<Placed, 'group'>[]>(), builtBy = new WeakMap<THREE.BufferGeometry, Asm>()
+const { at: at0, build: build0 } = Asm.prototype
+Asm.prototype.at = function (this: Asm, pos, rot, fn, scale) {
+  const me = this as unknown as { stack: unknown[]; solids: THREE.BufferGeometry[]; bares: THREE.BufferGeometry[] }
+  if (me.stack.length !== 1) return at0.call(this, pos, rot, fn, scale)
+  const from = [me.solids.length, me.bares.length]
+  at0.call(this, pos, rot, fn, scale)
+  const low = new THREE.Vector3(0, Infinity, 0), q = new THREE.Vector3()
+  for (const g of [...me.solids.slice(from[0]), ...me.bares.slice(from[1])]) {
+    const p = g.getAttribute('position')
+    for (let i = 0; i < p.count; i++) if (q.fromBufferAttribute(p, i).y < low.y) low.copy(q)
+  }
+  if (low.y < Infinity) tops.set(this, [...(tops.get(this) ?? []), { at: pos, low }])
+  return this
+}
+Asm.prototype.build = function (this: Asm) {
+  const b = build0.call(this)
+  for (const g of [b.prop.solid, b.bare.solid, b.prop.glow]) if (g) builtBy.set(g, this)
+  return b
+}
 const B = buildPoi()
+Object.assign(Asm.prototype, { at: at0, build: build0 })
+const placed: Placed[] = B.groups.flatMap((gr) => {
+  const asm = builtBy.get((gr.built.prop.solid ?? gr.built.bare.solid ?? gr.built.prop.glow)!)
+  return (asm ? (tops.get(asm) ?? []) : []).map((p) => ({ ...p, group: gr.name }))
+})
 const w = { x: 0, z: 0 }
 poiToWorld(0, 0, w)
 const PAD_Y = groundHeight(w.x, w.z)
@@ -141,14 +170,32 @@ test('the lane runs on to 6.1–7.6 m short of the crossing, eased into the grou
     if (Math.abs(tc.d) < nearest) [nearest, k] = [Math.abs(tc.d), i]
   }
   assert.ok(nearest >= 6.1 && nearest < 7.6, `the lane's nearest point to the centreline is at d ${nearest.toFixed(2)}`)
-  // its end row is the colour of the ground under it, as Ground.tsx colours its mesh (the biome's, worn toward the
-  // trodden paths' grey, the rail's ballast tinted in), so it leaves no seam against the spoke path (corridor-poi
-  // review: ΔE about 10 against a fixed snow white). Each row is 4 vertices, the front lane's first.
+  // its end row is the colour of the ground as drawn under it, so it leaves no seam against the spoke path at its
+  // vertices (corridor-poi review: ΔE about 10 against a fixed snow white). Ground.tsx colours only its 4 m grid's
+  // vertices (the biome's, worn toward the trodden paths' grey, the rail's ballast tinted in), and the GPU blends them
+  // across each cell's two triangles, split along a + b = 1: the path is narrower than a cell, so the colour at the
+  // point itself is up to ΔE 6.9 off what's drawn there (review of corridor-poi-lows). Each row is 4 vertices, the
+  // front lane's first.
   const trodden = new THREE.Color('#c9c6dc'), ballast = new THREE.Color('#6d655c')
-  const ground = (x: number, z: number, out: THREE.Color) => {
+  const atVertex = (x: number, z: number, out: THREE.Color) => {
     biomeColor(x, z, out).lerp(trodden, pathMask(x, z) * 0.7)
     const rt = railTint(x, z)
     return rt > 0 ? out.lerp(ballast, rt * 0.55) : out
+  }
+  const corner = new THREE.Color()
+  const ground = (x: number, z: number, out: THREE.Color) => {
+    const i = Math.floor(x / 4), j = Math.floor(z / 4), a = x / 4 - i, b = z / 4 - j
+    const tri: [number, number, number][] = a + b <= 1
+      ? [[i, j, 1 - a - b], [i + 1, j, a], [i, j + 1, b]]
+      : [[i + 1, j + 1, a + b - 1], [i, j + 1, 1 - a], [i + 1, j, 1 - b]]
+    out.setRGB(0, 0, 0)
+    for (const [ci, cj, wt] of tri) {
+      atVertex(ci * 4, cj * 4, corner)
+      out.r += corner.r * wt
+      out.g += corner.g * wt
+      out.b += corner.b * wt
+    }
+    return out
   }
   const g = new THREE.Color(), c = new THREE.Color()
   const off = (i: number) => {
@@ -194,7 +241,8 @@ test('the paddock keeps the donkey, its trough and hay rack inside its rails', (
 test('everything the POI stands on the ground stands on the ground the player sees', () => {
   // every vertex at its group's foot (y ≤ 5 mm over the pad) against the rendered ground (groundMeshH, the 4 m mesh):
   // nothing floats over it by more than 2 cm, and nothing but a tree's trunk is sunk more than 0.35 m into it (the
-  // posts and sills go in a little by design; a tree's base sinks where its pad is sloped)
+  // posts and sills go in a little by design; a tree's base sinks where its pad is sloped, the most 0.6 m: the oak
+  // behind the paddock, at POI (31.3, 19.2))
   const bad: string[] = []
   for (const { name, g, m } of meshes) {
     if (name.includes('~glow') || name === 'track' || name === 'race-ice') continue
@@ -213,4 +261,21 @@ test('everything the POI stands on the ground stands on the ground the player se
     if (!name.startsWith('trees') && sunk < -0.35) bad.push(`${name} sinks ${(-sunk).toFixed(3)} m at POI ${sAt}`)
   }
   assert.deepEqual(bad, [])
+})
+
+test('and nothing the POI sets on the pad floats over that ground', () => {
+  // each placement in a group's own frame, by its lowest point, wherever that is within 0.5 m over the ground: the
+  // test above reads only vertices at pad level, so the pond's bench set 0.1 m up, or the sledge 0.05 m, passed every
+  // test (review of corridor-poi-lows). What stands on the pond's ice stands over the ground by the ice.
+  const bad: string[] = []
+  let n = 0
+  for (const p of placed) {
+    poiToWorld(p.low.x, p.low.z, w)
+    const off = PAD_Y + p.low.y - groundMeshH(w.x, w.z)
+    if (off > 0.5 || ((p.low.x - DUCKPOND.x) / DUCKPOND.rx) ** 2 + ((p.low.z - DUCKPOND.z) / DUCKPOND.rz) ** 2 < 1) continue
+    n++
+    if (off > 0.02) bad.push(`${p.group}: what's set at [${p.at.map((v) => v.toFixed(2))}] floats ${off.toFixed(3)} m at POI (${p.low.x.toFixed(1)}, ${p.low.z.toFixed(1)})`)
+  }
+  assert.deepEqual(bad, [])
+  assert.ok(n >= 60, `${n} placements checked`)
 })
