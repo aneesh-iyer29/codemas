@@ -105,9 +105,12 @@ export const STATIONS: readonly { x: number; z: number }[] = [
   { x: 14.2, z: 19.6 },
 ]
 export const TABLE_TOP = 0.92
-/** Where a builder stands at station i (POI-local), facing −X across the turntable. */
+/**
+ * Where a builder stands at station i (POI-local), and the way they face there: −X, across the turntable. The yaw is
+ * the player's (facing (−sin, −cos)) in POI-local terms, so in the world it is POI_YAW + STAND_YAW.
+ */
 export const STAND_X = 15.7
-export const STAND_YAW = -Math.PI / 2
+export const STAND_YAW = Math.PI / 2
 /** The gallery lectern (POI-local) and its yaw (facing the aisle). */
 export const LECTERN = { x: 17.0, z: 21.3, yaw: -Math.PI / 2 } as const
 /** The turntables' top: a 1:12 model's board rests on it. */
