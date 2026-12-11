@@ -102,18 +102,21 @@ interface Run {
 const SPLITS = [60, 105, 175, 228, 315, 470]
 
 /** A run driven through the SledStepper at a frame dt (or a list of frame dts, cycled). */
-function ride(name: string, kind: BotKind, tune: Tuning, opts: { frame?: number | number[]; d0?: number; delay?: number; anticipate?: boolean } = {}): Run {
+function ride(name: string, kind: BotKind, tune: Tuning, opts: { frame?: number | number[]; d0?: number; delay?: number; anticipate?: boolean; held?: boolean } = {}): Run {
   const stepper = new SledStepper(0, opts.d0 ?? 0)
   const st = stepper.cur
   st.v = tune.push
   const bot = makeBot(kind, { delay: opts.delay ?? 0.25, anticipate: opts.anticipate })
   const inp: SledInput = { steer: 0, brake: false, push: false }
+  // held: the bot's keys are read once a frame and held across that frame's steps, as the ride reads a rider's keys
+  // (SledActivity: `keys` at the frame, `sub` per step); its reaction delay still runs step by step
+  const want: SledInput = { steer: 0, brake: false, push: kind !== 'straight' }
   const hit = newHit()
   const splits: Record<number, number> = {}
   let minClear = Infinity, minAt = ''
   const frames = Array.isArray(opts.frame) ? opts.frame : [opts.frame ?? DT]
   const sub = (s: SledState): StepResult => {
-    botInput(bot, s, tune, inp)
+    botInput(bot, s, tune, opts.held ? want : inp)
     const r = step(s, inp, tune, DT, hit)
     for (const m of SPLITS) if (s.s >= m && splits[m] === undefined) splits[m] = +s.t.toFixed(2)
     if (s.clear < minClear) {
@@ -123,7 +126,10 @@ function ride(name: string, kind: BotKind, tune: Tuning, opts: { frame?: number 
     return r
   }
   let r: StepResult = STEP_OK
-  for (let i = 0; r === STEP_OK && st.t < 200; i++) r = stepper.advance(frames[i % frames.length], sub)
+  for (let i = 0; r === STEP_OK && st.t < 200; i++) {
+    if (opts.held) Object.assign(inp, want)
+    r = stepper.advance(frames[i % frames.length], sub)
+  }
   return {
     name,
     finish: r === STEP_FINISH ? st.t : null,
@@ -175,16 +181,23 @@ check(!!straight.crash && straight.crash.id === 'F3' && straight.crash.s >= 100 
   check(crashes === 0 && worst >= 0.4 && slowest <= 60, `Guide ×20 (start d ±0.5, cap 10–11): ${crashes} crashes, worst clearance ${worst.toFixed(2)} m, slowest ${slowest.toFixed(1)} s`)
 }
 
-// ---- frame rates: the same accumulator at 30, 60 and 120 fps (and a ragged one) ------------------------------------
+// ---- frame rates: the same accumulator at 30, 60 and 120 fps, and ragged frames (a 1/15 s hitch every 7). The guide
+// steers every step, as the ride's does; a rider's keys are read once a frame and held across its steps (SledActivity's
+// `keys`), so the keyboard bot's are held here too, and it anticipates, as a rider watching the run does --------------
 {
   const ragged = [1 / 30, 1 / 144, 1 / 61, 1 / 90, 1 / 15, 1 / 120, 1 / 47]
-  for (const [kind, tune] of [['guide', FULL_GUIDE], ['keys', TUNING]] as [BotKind, Tuning][]) {
-    const rs = [1 / 30, 1 / 60, 1 / 120, ragged].map((fr) => ride(`${kind}@${Array.isArray(fr) ? 'ragged' : Math.round(1 / fr)}`, kind, tune, { frame: fr }))
+  const label = (fr: number | number[]) => (Array.isArray(fr) ? 'ragged' : String(Math.round(1 / fr)))
+  for (const [kind, tune, held, bound] of [['guide', FULL_GUIDE, false, 0.1], ['keys', TUNING, true, 0.5]] as [BotKind, Tuning, boolean, number][]) {
+    const rs = [1 / 30, 1 / 60, 1 / 120, ragged].map((fr) => ride(`${kind}@${label(fr)}`, kind, tune, { frame: fr, held, anticipate: held }))
     const times = rs.map((r) => r.finish ?? r.crash?.t ?? -1)
     const crashIds = rs.map((r) => r.crash?.id ?? '-')
     const spread = Math.max(...times) - Math.min(...times)
-    check(spread <= 0.1 && new Set(crashIds).size === 1, `${kind} at 30/60/120 fps and ragged frames: times ${times.map((t) => t.toFixed(2)).join(' / ')} (spread ${spread.toFixed(3)} s), crashes ${crashIds.join(' ')}`)
+    check(spread <= bound && crashIds.every((c) => c === '-'), `${kind}${held ? ' (keys held a frame, anticipating)' : ''} at 30/60/120 fps and ragged frames: times ${times.map((t) => t.toFixed(2)).join(' / ')} (spread ${spread.toFixed(3)} s, ≤ ${bound}), crashes ${crashIds.join(' ')}`)
   }
+  // the purely reactive keyboard bot (0.25 s late, no anticipation) with its keys held a frame: how low it gets through
+  const low = [1 / 15, 1 / 24, 1 / 30, 1 / 60, ragged].map((fr) => ride(`keys held@${label(fr)}`, 'keys', TUNING, { frame: fr, held: true }))
+  const at = (r: Run) => (r.name.endsWith('ragged') ? 'ragged frames' : `${r.name.split('@')[1]} fps`)
+  console.log(`note  reactive keyboard bot, keys held a frame: ${low.map((r) => `${at(r)} ${r.finish !== null ? `finishes, clearance ${r.minClear.toFixed(2)} m` : `crashes at ${r.crash?.id}`}`).join('; ')}`)
 }
 
 // ---- crashes: every obstacle in the table can be hit, and every crash resets to the top ---------------------------
