@@ -96,7 +96,7 @@ begin
   if current_setting('lake.p3') <> '' then
     perform pg_temp.act('p3');
     perform pg_temp.fails($q$select public.catch_gift(0, 0, 'poi-1', '{}')$q$, 'NO_PROFILE');
-    if public.lake_follow_me() <> 0 or live.lake_follow_me() <> 0 then
+    if public.lake_follow_me() is distinct from 0 or live.lake_follow_me() is distinct from 0 then
       raise exception 'FAIL: lake_follow_me for an account with no profile answered other than 0';
     end if;
   else
@@ -593,7 +593,7 @@ begin
   perform pg_temp.act('t1');
   n := public.lake_follow_me();
   m := live.lake_follow_me();
-  if n <> 10000 or m <> 10000 then
+  if n is distinct from 10000 or m is distinct from 10000 then
     raise exception 'FAIL: lake_follow_me inside the window answered % and %, not the 10000 ms until it opens', n, m;
   end if;
   if (select username || coat from public.lake_gifts where slot = 0) <> 'tester1a#aaaaaa'
@@ -605,7 +605,7 @@ begin
   update live.lake_stats set followed_at = now() - interval '8 seconds' where user_id = t1;
   n := public.lake_follow_me();
   m := live.lake_follow_me();
-  if n <> 2000 or m <> 2000 then
+  if n is distinct from 2000 or m is distinct from 2000 then
     raise exception 'FAIL: lake_follow_me 8 s into the window answered % and %, not the 2000 ms left', n, m;
   end if;
   if (select username || coat from public.lake_gifts where slot = 0) <> 'tester1a#aaaaaa'
@@ -613,13 +613,29 @@ begin
      or (select followed_at from public.lake_stats where user_id = t1) is distinct from now() - interval '8 seconds' then
     raise exception 'FAIL: lake_follow_me 8 s into the window rewrote the gifts or the throttle';
   end if;
+  -- under a millisecond's difference the time left is rounded up, never down or to the nearest: 8.9999 s in, 1000.1 ms
+  -- are left (answered 1001); a microsecond in, 9999.999 ms (answered 10000)
+  update public.lake_stats set followed_at = now() - interval '8.9999 seconds' where user_id = t1;
+  update live.lake_stats set followed_at = now() - interval '8.9999 seconds' where user_id = t1;
+  n := public.lake_follow_me();
+  m := live.lake_follow_me();
+  if n is distinct from 1001 or m is distinct from 1001 then
+    raise exception 'FAIL: lake_follow_me 8.9999 s into the window answered % and %, not 1001', n, m;
+  end if;
+  update public.lake_stats set followed_at = now() - interval '0.000001 seconds' where user_id = t1;
+  update live.lake_stats set followed_at = now() - interval '0.000001 seconds' where user_id = t1;
+  n := public.lake_follow_me();
+  m := live.lake_follow_me();
+  if n is distinct from 10000 or m is distinct from 10000 then
+    raise exception 'FAIL: lake_follow_me a microsecond into the window answered % and %, not 10000', n, m;
+  end if;
 
   -- after it: the gifts out of date take the second save's name and ribbon, in each edition, and only those
   update public.lake_stats set followed_at = now() - interval '11 seconds' where user_id = t1;
   update live.lake_stats set followed_at = now() - interval '11 seconds' where user_id = t1;
   n := public.lake_follow_me();
   m := live.lake_follow_me();
-  if n <> 0 or m <> 0 then raise exception 'FAIL: lake_follow_me''s rewrite answered % and %, not 0', n, m; end if;
+  if n is distinct from 0 or m is distinct from 0 then raise exception 'FAIL: lake_follow_me''s rewrite answered % and %, not 0', n, m; end if;
   if (select username || coat from public.lake_gifts where slot = 0) <> 'tester1b#bbbbbb'
      or (select username || coat from live.lake_gifts where slot = 0) <> 'tester1b#bbbbbb' then
     raise exception 'FAIL: lake_follow_me after the window didn''t bring the gifts up to date';
@@ -638,14 +654,14 @@ begin
   -- nothing out of date: nothing written, the throttle's time included
   update public.lake_stats set followed_at = now() - interval '11 seconds' where user_id = t1;
   n := public.lake_follow_me();
-  if n <> 0 then raise exception 'FAIL: lake_follow_me with nothing out of date answered %', n; end if;
+  if n is distinct from 0 then raise exception 'FAIL: lake_follow_me with nothing out of date answered %', n; end if;
   if (select followed_at from public.lake_stats where user_id = t1) is distinct from now() - interval '11 seconds' then
     raise exception 'FAIL: lake_follow_me with nothing out of date restarted the throttle';
   end if;
   -- so a player with nothing on the pile gets no lake_stats row from it
   delete from live.lake_stats where user_id = t2;
   perform pg_temp.act('t2');
-  if live.lake_follow_me() <> 0 or exists (select 1 from live.lake_stats where user_id = t2) then
+  if live.lake_follow_me() is distinct from 0 or exists (select 1 from live.lake_stats where user_id = t2) then
     raise exception 'FAIL: lake_follow_me made a lake_stats row with nothing to do';
   end if;
 end $t$;
@@ -701,9 +717,9 @@ begin
   end if;
   perform pg_temp.act('t1');
   n := public.lake_follow_me();
-  if n <> 100 then raise exception 'FAIL: lake_follow_me 9.9 s into the window answered %, not 100', n; end if;
+  if n is distinct from 100 then raise exception 'FAIL: lake_follow_me 9.9 s into the window answered %, not 100', n; end if;
   n := live.lake_follow_me();
-  if n <> 100 then raise exception 'FAIL: live''s lake_follow_me 9.9 s into the window answered %, not 100', n; end if;
+  if n is distinct from 100 then raise exception 'FAIL: live''s lake_follow_me 9.9 s into the window answered %, not 100', n; end if;
 
   -- exactly 10 s ago: still inside (the window is strict), for a save and for lake_follow_me, which answers 1 ms
   update public.lake_stats set followed_at = now() - interval '10 seconds' where user_id = t1;
@@ -714,7 +730,7 @@ begin
   end if;
   n := public.lake_follow_me();
   m := live.lake_follow_me();
-  if n <> 1 or m <> 1 then raise exception 'FAIL: lake_follow_me exactly 10 s on answered % and %, not 1', n, m; end if;
+  if n is distinct from 1 or m is distinct from 1 then raise exception 'FAIL: lake_follow_me exactly 10 s on answered % and %, not 1', n, m; end if;
   if (select coat from public.lake_gifts where slot = 0) <> '#abcdef' or (select coat from live.lake_gifts where slot = 0) <> '#abcdef' then
     raise exception 'FAIL: lake_follow_me followed exactly 10 s on';
   end if;
@@ -738,7 +754,7 @@ begin
   update live.lake_stats set followed_at = now() - interval '10.000001 seconds' where user_id = t1;
   n := public.lake_follow_me();
   m := live.lake_follow_me();
-  if n <> 0 or m <> 0 or (select coat from public.lake_gifts where slot = 0) <> '#333333' or (select coat from live.lake_gifts where slot = 0) <> '#333333' then
+  if n is distinct from 0 or m is distinct from 0 or (select coat from public.lake_gifts where slot = 0) <> '#333333' or (select coat from live.lake_gifts where slot = 0) <> '#333333' then
     raise exception 'FAIL: lake_follow_me 10.000001 s on answered % and %, leaving the gifts at % and %', n, m,
       (select coat from public.lake_gifts where slot = 0), (select coat from live.lake_gifts where slot = 0);
   end if;
@@ -809,7 +825,7 @@ set local role authenticated;
 do $t$
 begin
   perform pg_temp.act('t1');
-  if public.lake_follow_me() <> 0 or live.lake_follow_me() <> 0 then
+  if public.lake_follow_me() is distinct from 0 or live.lake_follow_me() is distinct from 0 then
     raise exception 'FAIL: a failed lake_follow_me answered other than 0';
   end if;
 end $t$;
