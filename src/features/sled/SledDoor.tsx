@@ -19,7 +19,7 @@ import { DOOR, poiToWorld, worldToPoi } from '../../world/sectors/mill/anchors'
 import { box, paint, sledMaterial } from './sledProp'
 import { door, doorState, nextShut, OPEN_ANGLE, stepDoor } from './door'
 import { doorOpenToday } from './state'
-import { sledApi } from './api'
+import { sledApi, watchMine } from './api'
 
 // The doorway (house.ts), POI-local: 1.6 m between the jambs at x ±0.8, the front wall from z 5.7 to 6.0, the floor
 // 0.12 m up, the lintel at 2.62 m.
@@ -124,19 +124,7 @@ export default function SledDoor() {
   useEffect(() => () => mesh.geometry.dispose(), [mesh])
   // the server's word on today joins this device's record (the latch reads it four times a second): when the door
   // appears, when the player changes, and when the page comes back to view (a run on the phone while this tab waited)
-  useEffect(() => {
-    const sync = () => void sledApi().mine()
-    const shown = () => {
-      if (document.visibilityState === 'visible') sync()
-    }
-    sync()
-    document.addEventListener('visibilitychange', shown)
-    const off = kernel.onUser(sync)
-    return () => {
-      document.removeEventListener('visibilitychange', shown)
-      off()
-    }
-  }, [])
+  useEffect(() => watchMine(document, kernel, () => void sledApi().mine()), [])
 
   useFeatureFrame((_, dt) => {
     // the latch, four times a second; a ride holds it as it was, so the leaves swing as walking resumes on the porch

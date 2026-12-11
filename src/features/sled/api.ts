@@ -45,7 +45,8 @@ export interface SledApi {
   start(): Promise<string | null>
   /** Tells the server of one arrival; null when there's no server to tell, or it didn't take it. */
   record(r: RecordInput): Promise<SledRecord | null>
-  /** The player's day on the server, merged into this device's record for the door; null when there is none. */
+  /** The player's day on the server, merged into this device's record for the door; null when there is none, or when
+   *  the player changed before it came back. */
   mine(): Promise<SledMine | null>
   /** Today's fastest, best first: the server's 10, or the demo names' in demo builds; [] hides the list. */
   board(): Promise<BoardRow[]>
@@ -76,7 +77,8 @@ export function supabaseSled(k: Kernel): SledApi {
       }
     },
     async record(r) {
-      if (!signedIn()) return null
+      const who = k.userId()
+      if (who === null) return null
       // a time only for the full run and within the server's range; anything else arrives untimed
       const ms = r.assist === 0 && r.ms !== null && r.ms >= MS_MIN && r.ms <= MS_MAX ? Math.round(r.ms) : null
       const send = (token: string | null, t: number | null) =>
@@ -97,7 +99,8 @@ export function supabaseSled(k: Kernel): SledApi {
           a = await send(r.token, null)
         }
         const out: SledRecord = { day: int(a?.day) ?? 0, best: int(a?.best_ms), runs: int(a?.runs) ?? 0, timed: a?.timed === true, rank: int(a?.rank) }
-        if (out.day > 0) await mergeServerDay(k, { day: out.day, best: out.best, arrived: true })
+        // (an answer that lands after the player changed joins nobody's record: the record is keyed by who's signed in)
+        if (out.day > 0 && k.userId() === who) await mergeServerDay(k, { day: out.day, best: out.best, arrived: true })
         return out
       } catch (e) {
         warn('record_sled_run', e)
@@ -105,9 +108,12 @@ export function supabaseSled(k: Kernel): SledApi {
       }
     },
     async mine() {
-      if (!signedIn()) return null
+      const who = k.userId()
+      if (who === null) return null
       try {
         const m = await k.rpc<Record<string, unknown>>('my_sled')
+        // an answer about a player who has since signed out or changed joins nobody's record
+        if (k.userId() !== who) return null
         const out: SledMine = { day: int(m?.day) ?? 0, best: int(m?.best_ms), runs: int(m?.runs) ?? 0, arrived: m?.arrived === true }
         if (out.day > 0 && (out.arrived || out.best !== null)) await mergeServerDay(k, out)
         return out
@@ -156,6 +162,24 @@ export function localSled(k: Kernel): SledApi {
 }
 
 export const sledApi = (k: Kernel = kernel): SledApi => (k.mode === 'supabase' ? supabaseSled(k) : localSled(k))
+
+/**
+ * When the door asks for the player's day (`ask`: its `mine()`): now, when the player changes, and when the page comes
+ * back to view (a run on the phone while this tab waited), never while it's hidden. Answers the cleanup. SledDoor
+ * mounts it with the document and the kernel.
+ */
+export function watchMine(doc: Pick<Document, 'visibilityState' | 'addEventListener' | 'removeEventListener'>, k: Pick<Kernel, 'onUser'>, ask: () => void): () => void {
+  const shown = () => {
+    if (doc.visibilityState === 'visible') ask()
+  }
+  ask()
+  doc.addEventListener('visibilitychange', shown)
+  const off = k.onUser(() => ask())
+  return () => {
+    doc.removeEventListener('visibilitychange', shown)
+    off()
+  }
+}
 
 /** One line of the ready card's "Fastest today". */
 export interface FastRow {

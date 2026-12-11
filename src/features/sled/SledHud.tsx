@@ -11,7 +11,7 @@ import type { ActivityCtx } from '../../activity'
 import type { SledParams } from './entry'
 import { press, spaceUp } from './hudKeys'
 import { hudActions, hudView, loadDay, subscribeHud, type BoardRow } from './state'
-import { fastestRows } from './api'
+import { fastestRows, type FastRow } from './api'
 
 function Keys({ k }: { k: string[] }) {
   return (
@@ -26,7 +26,11 @@ function Keys({ k }: { k: string[] }) {
 /** "Fastest today" on the intro card: the board the ride asked for as it started (it comes in the entry fade, as a
  *  rule), with the player's own best; nothing while there is no board. */
 function Fastest({ board }: { board: readonly BoardRow[] }) {
-  const rows = fastestRows(board, kernel.username(), loadDay().best)
+  return <FastestList rows={fastestRows(board, kernel.username(), loadDay().best)} />
+}
+
+/** The list itself (fastestRows' lines, the player's marked): nothing without lines. Exported for the markup tests. */
+export function FastestList({ rows }: { rows: readonly FastRow[] }) {
   if (!rows.length) return null
   return (
     <section className="sled-fast" aria-labelledby="sled-fast-title">
@@ -48,7 +52,7 @@ export function SledHud({ ctx }: { ctx: ActivityCtx<SledParams> }) {
   const touch = input.touch
   return (
     <>
-      <style>{CSS}</style>
+      <style>{HUD_CSS}</style>
       {v.card === 'intro' && (
         <HudSlot name="panel-right">
           <div className="sled-card lg lg-thick lg-sheen lg-lens lg-panel" role="note" aria-labelledby="sled-intro-title">
@@ -166,7 +170,8 @@ export function SledHud({ ctx }: { ctx: ActivityCtx<SledParams> }) {
   )
 }
 
-const CSS = `
+/** The HUD's styles (exported for the tests of its rules). */
+export const HUD_CSS = `
 .sled-card { padding: 18px 20px 16px; pointer-events: auto; }
 .sled-card h2 { margin: 0 0 6px; font-size: 22px; line-height: 1.2; }
 .sled-card p { margin: 0 0 10px; color: var(--text-2); font-size: 14px; line-height: 1.45; }
