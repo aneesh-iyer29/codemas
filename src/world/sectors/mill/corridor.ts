@@ -54,14 +54,19 @@ export function instanceClear(it: Item, box: THREE.Box3 | null | undefined, pad 
   return boxClear(x0 - pad, z0 - pad, x1 + pad, z1 + pad)
 }
 
-/** Sample step (m) along a long box, the shortest piece worth keeping, and the halvings that find a piece's ends. */
-const STEP = 0.5, MIN_PIECE = 0.6, HALVINGS = 6
+/** Sample step (m) along a long box, the shortest stretch worth keeping, the halvings that find a piece's ends, and
+ *  the step (m) of the scan that checks the halvings stepped over nothing. */
+const STEP = 0.5, MIN_PIECE = 0.6, HALVINGS = 6, SCAN = 0.01
 
 /**
  * The colliders that keep out of the corridor. A long box (a boundary run's, up to 30 m) that doesn't pass is laid
- * again as pieces along its length: each piece spans the samples that pass the survey's own test, and its ends are
- * then found between the last sample that passes and the first that doesn't, to 8 mm (0.5 m halved 6 times), so the
- * pieces stop at the corridor wherever the run enters it, not up to a sample's step short of it or past it.
+ * again as pieces along its length: each piece spans the samples that pass the survey's own test, as many as pass
+ * together (the survey measures a box by the length of its half extents, so near the line a run goes as several
+ * shorter pieces that meet end to end at a sample). Where a stretch of such pieces meets a sample that doesn't pass,
+ * its end is found between the two, to 8 mm (0.5 m halved 6 times) and then checked in 1 cm steps, so the stretch
+ * stops at the corridor wherever the run enters it, not up to a sample's step short of it or past it, and stops short
+ * of a band to leave open that the halvings stepped over. Ends where two pieces meet stay where they are, so pieces
+ * don't overlap. A stretch shorter than 0.6 m is left out.
  * `avoid` (world x, z) marks more of a long box's length to leave open: a gone segment's stretch, a field gate's place,
  * the stretch between a gate and the corridor. Anything else stays only if it passes as it is.
  */
@@ -92,15 +97,22 @@ export function cutShapes(shapes: readonly CShape[], avoid?: (x: number, z: numb
       continue
     }
     const free = (u: number) => !avoid || !avoid(sh.x + ax * u, sh.z + az * u)
-    // from `good` (passes) toward `no` (doesn't): the last point found to pass
+    // from `good` (passes) toward `no` (doesn't): the last point found to pass. The halvings find a point where the
+    // test turns; the scan from `good` up to it then catches a band narrower than the halvings' steps on the way.
     const edge = (good: number, no: number, pass: (u: number) => boolean) => {
+      const g0 = good
       for (let k = 0; k < HALVINGS; k++) {
         const m = (good + no) / 2
         if (pass(m)) good = m
         else no = m
       }
+      const dir = Math.sign(good - g0)
+      for (let k = 1; dir * (good - (g0 + dir * k * SCAN)) > 0; k++) if (!pass(g0 + dir * k * SCAN)) return g0 + dir * (k - 1) * SCAN
       return good
     }
+    // the pieces as runs of samples [i, j], each as long as passes as one piece; the next starts where one ends if the
+    // step there passes on its own, and past a step that doesn't
+    const runs: [number, number][] = []
     for (let i = 0; i < n; ) {
       if (!open(i, i + 1) || !shapeClear(piece(t(i), t(i + 1)))) {
         i++
@@ -108,11 +120,20 @@ export function cutShapes(shapes: readonly CShape[], avoid?: (x: number, z: numb
       }
       let j = i + 1
       while (j < n && open(j + 1, j + 1) && shapeClear(piece(t(i), t(j + 1)))) j++
-      const b = j
-      const a = i > 0 ? edge(t(i), t(i - 1), (u) => free(u) && shapeClear(piece(u, t(b)))) : t(i)
-      const e = b < n ? edge(t(b), t(b + 1), (u) => free(u) && shapeClear(piece(a, u))) : t(b)
-      if (e - a >= MIN_PIECE) out.push(piece(a, e))
+      runs.push([i, j])
       i = j
+    }
+    // a stretch: runs that meet at a sample. Only its two ends are searched (each toward a step that doesn't pass, or
+    // it stands at the box's own end); where two runs meet, both keep the sample, so they meet without overlapping
+    for (let k0 = 0; k0 < runs.length; ) {
+      let k1 = k0
+      while (k1 + 1 < runs.length && runs[k1 + 1][0] === runs[k1][1]) k1++
+      const ends = runs.slice(k0, k1 + 1).map(([i, b]) => [t(i), t(b)])
+      const [i0, b0] = runs[k0], [, b1] = runs[k1], first = ends[0], last = ends[ends.length - 1]
+      if (i0 > 0) first[0] = edge(t(i0), t(i0 - 1), (u) => free(u) && shapeClear(piece(u, t(b0))))
+      if (b1 < n) last[1] = edge(t(b1), t(b1 + 1), (u) => free(u) && shapeClear(piece(last[0], u)))
+      if (last[1] - first[0] >= MIN_PIECE) for (const [a, e] of ends) out.push(piece(a, e))
+      k0 = k1 + 1
     }
   }
   return out

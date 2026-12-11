@@ -12,6 +12,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import * as THREE from 'three'
+import { cutShapes } from '../../src/world/sectors/mill/corridor'
 import { BUILD, familyBoxes } from '../../src/world/sectors/mill/families'
 import { buildLayout, FAMILIES, meshH, type CShape, type Family, type Layout } from '../../src/world/sectors/mill/layout'
 import { ridgeGeometry } from '../../src/world/sectors/mill/props'
@@ -207,9 +208,9 @@ function bare(f: Family, it: Item, cov: (x: number, y: number, z: number) => boo
 
 test("what's left of a cut boundary keeps its colliders to its drawn ends", () => {
   // the boxes are cut off the segments that went, but not off a kept one's own length: before, five cut ends of
-  // hedges and walls (θ 58.9–72.9) could be walked into by 0.5–1.3 m. A run box is laid again as pieces whose ends
-  // are found to 8 mm, and a piece may still stop a few cm short of a tip (4 cm at worst, at θ 61.0); the capsule's
-  // radius is 0.38 m.
+  // hedges and walls (θ 58.9–72.9) could be walked into by 0.5–1.3 m. A run box is laid again as pieces whose cut
+  // ends are found to 8 mm (the search's precision, not a distance from the tip), and a piece may still stop a few cm
+  // short of a tip (4 cm at worst, at θ 61.0); the capsule's radius is 0.38 m.
   const covP = covering(plain.shapes), covR = covering(railed.shapes)
   let n = 0
   for (const f of ['hedge', 'hedgeFar', 'wall', 'fence'] as const) {
@@ -267,8 +268,10 @@ function drawnPieces(L: Layout): (x: number, z: number, grow: number, skip?: str
 
 test('and no further: colliders stop within 0.1 m of a cut tip, and nothing of a removed piece stays solid', () => {
   // (no test saw a removed stub's box left standing, kept boxes run on 1–2 m past their ends, or no cutting at all.
-  // A piece's end is found to 8 mm and a kept segment owns 8 cm past its tip, so this holds wherever the 0.5 m samples
-  // fall: before, a kept box could run on up to 0.45 m and only the samples kept it under 0.25 m)
+  // A piece's cut end is found to 8 mm and a kept segment owns 8 cm past its tip, so this holds wherever the 0.5 m
+  // samples fall: before, a kept box could run on up to 0.45 m and only the samples kept it under 0.25 m. Four of the
+  // six cut ends moved with that search; on the axis, 0.6 m up, the ends now run 0.025–0.07 m past their tips. This
+  // reads only the axis: a tilted box's corner reaches up to 0.14 m past (review of corridor-poi-lows))
   const covR = covering(railed.shapes), onR = drawnPieces(railed), onP = drawnPieces(plain)
   const p = new THREE.Vector3()
   let cut = 0
@@ -318,6 +321,53 @@ test('the plain layout\'s random fill is as it was before the corridor: every tu
   const lines = (['tuft', 'stones'] as const).flatMap((f) => plain.items[f].map((it) => `${f} ${cm(it.x)} ${cm(it.z)} ${cm(it.ry)} ${cm(it.s)}`))
   assert.ok(lines.length > 500, `${lines.length} items`)
   assert.equal(createHash('sha1').update(lines.sort().join('\n')).digest('hex').slice(0, 12), '285ed597c586')
+})
+
+test("a cut piece stops short of a band to leave open that its end's halvings step over, at either end", () => {
+  // the halvings check only their midpoints, so a band a few cm wide between the last sample that passes and the
+  // point they find was covered (review of corridor-poi-lows: 3 cm). A box 10 m long on z, 277 m from the line, so only
+  // `avoid` cuts it; its samples stand at z -5, -4.5 … 5
+  assert.ok(Math.abs(dOf(0, 0)) > 100)
+  const sh: CShape = { kind: 'box', x: 0, y: 0, z: 0, hx: 0.3, hy: 1, hz: 5 }
+  const spans = (avoid: (z: number) => boolean) =>
+    cutShapes([sh], (_x, z) => avoid(z)).map((p) => (p.kind === 'box' ? [p.z - p.hz, p.z + p.hz] : [NaN, NaN]))
+  // with nothing between: each end found to 8 mm from the samples that pass, -4.5 and -0.5
+  const clean = spans((z) => z <= -4.96 || z >= -0.04)
+  assert.equal(clean.length, 1)
+  assert.ok(clean[0][0] >= -4.96 && clean[0][0] <= -4.952 && clean[0][1] >= -0.048 && clean[0][1] <= -0.04, `${clean[0]}`)
+  // a 3 cm band on the way to each: the piece stops before it, to 1 cm
+  const cut = spans((z) => z <= -4.96 || (z >= -4.715 && z <= -4.685) || (z >= -0.485 && z <= -0.455) || z >= -0.04)
+  assert.equal(cut.length, 1)
+  assert.ok(cut[0][0] > -4.685 && cut[0][0] <= -4.675 && cut[0][1] < -0.485 && cut[0][1] >= -0.495, `${cut[0]}`)
+})
+
+test('a long box laid again as pieces: where two pieces meet they share the point, and none overlaps another', () => {
+  // near the line the survey's measure (a box by the length of its half extents) splits a run into shorter pieces
+  // that meet at a sample. A piece's end is searched only toward a sample that doesn't pass: before, both ends at a
+  // meeting were, and four pieces of a fence at θ 50 overlapped by 0.21–0.49 m (review of corridor-poi-lows)
+  let split = 0, meet = 0
+  for (const sh of plain.shapes) {
+    if (sh.kind !== 'box' || Math.max(sh.hx, sh.hz) <= 2.5) continue
+    const ps = cutShapes([sh])
+    if (ps.length < 2) continue
+    split++
+    // each piece's span along the box's own axis, as cutShapes lays it
+    const alongZ = sh.hz >= sh.hx, rx = sh.rx ?? 0, ry = sh.ry ?? 0
+    const ax = alongZ ? Math.sin(ry) * Math.cos(rx) : Math.cos(ry), ay = alongZ ? -Math.sin(rx) : 0, az = alongZ ? Math.cos(ry) * Math.cos(rx) : -Math.sin(ry)
+    const at = ps
+      .map((p) => {
+        assert.equal(p.kind, 'box')
+        if (p.kind !== 'box') return [0, 0]
+        const c = (p.x - sh.x) * ax + (p.y - sh.y) * ay + (p.z - sh.z) * az, hl = alongZ ? p.hz : p.hx
+        return [c - hl, c + hl]
+      })
+      .sort((a, b) => a[0] - b[0])
+    for (let k = 1; k < at.length; k++) {
+      assert.ok(at[k][0] >= at[k - 1][1] - 1e-6, `the box at (${sh.x.toFixed(1)}, ${sh.z.toFixed(1)}): pieces overlap by ${(at[k - 1][1] - at[k][0]).toFixed(3)} m`)
+      if (at[k][0] - at[k - 1][1] < 1e-6) meet++
+    }
+  }
+  assert.ok(split >= 2 && meet >= 3, `${split} boxes split, ${meet} meetings`)
 })
 
 test("the brook's ice runs on under the rail's arch, on the brook's own ground", () => {
