@@ -298,6 +298,42 @@ async function sitAgain(t: TestContext, hole: string) {
   t.mock.timers.enable({ apis: ['setTimeout'] })
 }
 
+/** `id` has played on this device before: their lake progress is `p`. */
+async function savedPlayer(id: string, p: object) {
+  const { saveProgress, flushProgress } = await import('../../src/lib/progress')
+  const them = await newPlayer(id)
+  await saveProgress('lake', p)
+  await flushProgress()
+  them.done()
+}
+
+/** Another tab signs in as `id`, which this one hears. */
+async function signInAs(id: string) {
+  const { bindIdentity, identityChanged } = await import('../../src/lib/backend')
+  bindIdentity(() => ({ id, username: id }))
+  identityChanged(true)
+}
+
+/** The lake progress saved for whoever is signed in now, once what's waiting has gone out. */
+async function savedNow() {
+  const { loadProgress, flushProgress } = await import('../../src/lib/progress')
+  await settle()
+  await flushProgress()
+  return loadProgress<{ gifts: number; owed?: true }>('lake', { gifts: -1 })
+}
+
+/** A tree whose first catch waits for `refuse`; the ones after it are answered at once, plain. */
+async function refusingTree(me: Player) {
+  let refuse: ((e: Error) => void) | null = null
+  let calls = 0
+  const tree = await scriptTree(() =>
+    ++calls === 1
+      ? new Promise<CatchResult>((_, no) => (refuse = no))
+      : Promise.resolve({ gift: me.gift(false), replaced: null, count: calls }),
+  )
+  return { ...tree, refuseFirst: (code: string) => refuse!(new Error(code)) }
+}
+
 test('a gift whose answer never comes still lands for onlookers, once its card is up', async (t) => {
   const { activityPresence } = await import('../../src/activity/driver')
   const { PH } = await import('../../src/features/lake/sim')
@@ -344,6 +380,11 @@ test('a gift the tree refuses lands for onlookers as soon as the refusal is in, 
     activityPresence(out)
     assert.equal(out.ph, PH.LANDED)
     assert.equal(out.n?.[0], run.wrap)
+    // its card says so, and nothing is called out over it
+    const { useFishUi } = await import('../../src/features/lake/run')
+    for (let i = 0; i < 200 && run.reveal !== 2; i++) activityTick(DT)
+    assert.equal(useFishUi.getState().card?.body, "That's all the tree can take from you today. Keep fishing!")
+    assert.equal(useFishUi.getState().callout, null, 'no callout')
   } finally {
     tree.restore()
     await stopFishing(t)
@@ -558,13 +599,8 @@ test('an owed cutaway is saved with the lake progress: signed out and back in, t
 })
 
 test("another player signing in while a first gift's card is up never has their unread progress saved over", async (t) => {
-  const { saveProgress, loadProgress, flushProgress } = await import('../../src/lib/progress')
-  const { bindIdentity, identityChanged } = await import('../../src/lib/backend')
   // B has caught gifts on this device before
-  const b0 = await newPlayer('local-switch-b')
-  await saveProgress('lake', { v: 1, gifts: 3, boots: 0, fish: 0 })
-  await flushProgress()
-  b0.done()
+  await savedPlayer('local-switch-b', { v: 1, gifts: 3, boots: 0, fish: 0 })
   const a = await newPlayer('local-switch-a')
   const tree = await owedTree(a)
   try {
@@ -575,15 +611,90 @@ test("another player signing in while a first gift's card is up never has their 
     // A's first gift is on its card with no answer yet; B signs in (another tab), and the card ends before B's
     // progress has been read: A's late answer would owe the cutaway, but there's no progress of B's to save it in
     for (let i = 0; i < 200 && run.reveal !== 2; i++) activityTick(DT)
-    bindIdentity(() => ({ id: 'local-switch-b', username: 'local-switch-b' }))
-    identityChanged(true)
+    await signInAs('local-switch-b')
     for (let i = 0; i < 300 && run.reveal; i++) activityTick(DT)
     assert.equal(run.reveal, 0, 'the card ended')
-    await settle()
-    await flushProgress()
-    const p = await loadProgress<{ gifts: number; owed?: true }>('lake', { gifts: -1 })
+    const p = await savedNow()
     assert.equal(p?.gifts, 3, "B's progress is as B left it")
     assert.equal(p?.owed, undefined, 'and owes nothing')
+  } finally {
+    tree.restore()
+    a.done()
+    await stopFishing(t)
+  }
+  assert.equal(current(), null)
+})
+
+test("another player whose progress is read before a first gift's card ends isn't owed its cutaway either", async (t) => {
+  await savedPlayer('local-switch-b2', { v: 1, gifts: 3, boots: 0, fish: 0 })
+  const a = await newPlayer('local-switch-a2')
+  const tree = await owedTree(a)
+  try {
+    await sitAt('poi-2')
+    t.mock.timers.enable({ apis: ['setTimeout'] })
+    await reelInGift()
+    await passCatchGap(t, tree)
+    // B signs in with A's first gift on its card, unanswered, and B's progress has been read when the card ends
+    for (let i = 0; i < 200 && run.reveal !== 2; i++) activityTick(DT)
+    await signInAs('local-switch-b2')
+    await settle()
+    for (let i = 0; i < 300 && run.reveal; i++) activityTick(DT)
+    assert.equal(run.reveal, 0, 'the card ended')
+    const p = await savedNow()
+    assert.equal(p?.gifts, 3, "B's progress is as B left it")
+    assert.equal(p?.owed, undefined, 'and owes nothing')
+  } finally {
+    tree.restore()
+    a.done()
+    await stopFishing(t)
+  }
+  assert.equal(current(), null)
+})
+
+test("a first gift answered in time plays no cutaway once another player has signed in, and theirs stays owed", async (t) => {
+  const { useFishUi } = await import('../../src/features/lake/run')
+  await savedPlayer('local-switch-b3', { v: 1, gifts: 2, boots: 0, fish: 0, owed: true })
+  const a = await newPlayer('local-switch-a3')
+  const tree = await scriptTree(async () => ({ gift: a.gift(false), replaced: null, count: 1 }))
+  try {
+    await sitAt('poi-2')
+    t.mock.timers.enable({ apis: ['setTimeout'] })
+    await reelInGift()
+    await passCatchGap(t, tree)
+    for (let i = 0; i < 200 && run.reveal !== 2; i++) activityTick(DT)
+    await signInAs('local-switch-b3')
+    await settle()
+    for (let i = 0; i < 300 && run.reveal; i++) activityTick(DT)
+    assert.equal(run.reveal, 0, 'the card ended')
+    assert.equal(useFishUi.getState().caption, null, "no cutaway: it was A's")
+    const p = await savedNow()
+    assert.equal(p?.gifts, 2)
+    assert.equal(p?.owed, true, "B's own cutaway is still owed")
+  } finally {
+    tree.restore()
+    a.done()
+    await stopFishing(t)
+  }
+  assert.equal(current(), null)
+})
+
+test("a first gift's late refusal, heard after another player has signed in, leaves that player's owed cutaway owed", async (t) => {
+  await savedPlayer('local-switch-b4', { v: 1, gifts: 2, boots: 0, fish: 0, owed: true })
+  const a = await newPlayer('local-switch-a4')
+  const tree = await refusingTree(a)
+  try {
+    await sitAt('poi-2')
+    t.mock.timers.enable({ apis: ['setTimeout'] })
+    await reelInGift()
+    await passCatchGap(t, tree)
+    // the card ends with no answer, which puts A's cutaway off; then B signs in, and A's catch is refused
+    for (let i = 0; i < 500 && run.reveal; i++) activityTick(DT)
+    assert.equal(run.reveal, 0, 'the card ended')
+    await signInAs('local-switch-b4')
+    await settle()
+    tree.refuseFirst('DAILY_LIMIT')
+    const p = await savedNow()
+    assert.equal(p?.owed, true, "B's cutaway is still owed")
   } finally {
     tree.restore()
     a.done()
@@ -634,6 +745,87 @@ test('a first gift the tree refuses owes no cutaway: only a late answer does', a
     assert.equal(run.reveal, 0, 'the refusal card ended')
     // the catch counted (progress counts catches), so the next gift isn't a first either
     assert.equal(await nextGift(t, tree, 2), null, 'nothing owed by a refusal')
+  } finally {
+    tree.restore()
+    me.done()
+    await stopFishing(t)
+  }
+  assert.equal(current(), null)
+})
+
+test('a first gift refused only after its card ended owes no cutaway, and the refusal is called out', async (t) => {
+  const { useFishUi } = await import('../../src/features/lake/run')
+  const me = await newPlayer('local-owed-refused-late')
+  const tree = await refusingTree(me)
+  try {
+    await sitAt('poi-2')
+    t.mock.timers.enable({ apis: ['setTimeout'] })
+    await reelInGift()
+    await passCatchGap(t, tree)
+    for (let i = 0; i < 500 && run.reveal; i++) activityTick(DT)
+    assert.equal(run.reveal, 0, 'the card ended with no answer: it said "Off to the tree!"')
+    tree.refuseFirst('DAILY_LIMIT')
+    await settle()
+    assert.equal(useFishUi.getState().callout?.text, "That's all the tree can take from you today", 'put right')
+    assert.equal(await nextGift(t, tree, 2), null, 'refused after all: nothing owed')
+  } finally {
+    tree.restore()
+    me.done()
+    await stopFishing(t)
+  }
+  assert.equal(current(), null)
+})
+
+test('a first gift refused while its card is up owes no cutaway, and the refusal is called out over the card', async (t) => {
+  const { useFishUi } = await import('../../src/features/lake/run')
+  const me = await newPlayer('local-owed-refused-card')
+  const tree = await refusingTree(me)
+  try {
+    await sitAt('poi-2')
+    t.mock.timers.enable({ apis: ['setTimeout'] })
+    await reelInGift()
+    await passCatchGap(t, tree)
+    for (let i = 0; i < 200 && run.reveal !== 2; i++) activityTick(DT)
+    assert.equal(run.reveal, 2, 'the card is up')
+    tree.refuseFirst('NOT_RELEASED')
+    await settle()
+    assert.equal(useFishUi.getState().callout?.text, 'The tree takes gifts from Day 1')
+    for (let i = 0; i < 300 && run.reveal; i++) activityTick(DT)
+    assert.equal(run.reveal, 0, 'the card ended')
+    assert.equal(await nextGift(t, tree, 2), null, 'nothing owed')
+  } finally {
+    tree.restore()
+    me.done()
+    await stopFishing(t)
+  }
+  assert.equal(current(), null)
+})
+
+test('an owed cutaway stays owed through a next gift refused only after its card ended: the gift after it has it', async (t) => {
+  const me = await newPlayer('local-owed-refused-late-next')
+  let answer: ((r: CatchResult) => void) | null = null
+  let refuse: ((e: Error) => void) | null = null
+  let calls = 0
+  const tree = await scriptTree(() => {
+    calls++
+    if (calls === 1) return new Promise<CatchResult>((r) => (answer = r))
+    if (calls === 2) return new Promise<CatchResult>((_, no) => (refuse = no))
+    return Promise.resolve({ gift: me.gift(false), replaced: null, count: calls })
+  })
+  try {
+    await sitAt('poi-2')
+    t.mock.timers.enable({ apis: ['setTimeout'] })
+    await putOff(t, me, { ...tree, answerFirst: (r: CatchResult) => answer!(r) })
+    // the next gift, which has the cutaway, has no answer when its card ends; then the tree refuses it
+    activityTick(DT)
+    await reelInGift()
+    await passCatchGap(t, tree, 2)
+    for (let i = 0; i < 500 && run.reveal; i++) activityTick(DT)
+    assert.equal(run.reveal, 0, 'its card ended')
+    refuse!(new Error('DAILY_LIMIT'))
+    await settle()
+    assert.equal(await nextGift(t, tree, 3), 'Your gift is under the tree', 'still owed: it plays now')
+    assert.equal(await nextGift(t, tree, 4), null, 'once')
   } finally {
     tree.restore()
     me.done()

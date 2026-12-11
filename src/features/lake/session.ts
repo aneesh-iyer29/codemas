@@ -55,6 +55,17 @@ const CUT_LAND = 0.45
  */
 let cut = -1
 let firstGift = false
+/**
+ * The progress load (`progGen`) the first gift was decided under: only that load's progress gets or spends its cutaway,
+ * not one loaded before its card ends for another player signing in (another tab), or the same one out and back in.
+ */
+let firstGen = 0
+/**
+ * The catch whose answer hadn't come when its card ended, putting the first-gift cutaway off (endReveal): if the tree
+ * then refuses it, nothing is owed after all, as for any refused first gift. 0: none. Forgotten with the progress it
+ * was saved in (loadProg).
+ */
+let owedBy = 0
 const cutEye = new THREE.Vector3()
 const cutTarget = new THREE.Vector3()
 const cutBlock: number[] = []
@@ -117,6 +128,7 @@ function loadProg() {
   const gen = ++progGen
   prog = { v: 1, gifts: 0, boots: 0, fish: 0 }
   progLoaded = false
+  owedBy = 0
   loadProgress<Progress>('lake', prog)
     .then((p) => {
       if (gen !== progGen) return
@@ -228,6 +240,7 @@ function tipFor(phase: number): string | null {
 function startReveal() {
   const s = run.sim!
   firstGift = s.kind === KIND.GIFT && progLoaded && (prog.gifts === 0 || !!prog.owed)
+  firstGen = progGen
   run.reveal = 1
   run.revealT = 0
   run.kind = s.kind
@@ -267,13 +280,19 @@ function startReveal() {
       (e) => {
         const why = refusalFor(e)
         if (why === REFUSAL.other) console.warn('[lake] catch failed', e)
-        if (id !== run.catchId || run.reveal === 2) {
-          // the card already went up: say so once the session's still on
-          if (run.active) callout(why.callout)
-          return
+        // the first gift whose late answer put its cutaway off is refused after all: it owes none, as no refused first
+        // gift does
+        if (id === owedBy) {
+          owedBy = 0
+          setOwed(false)
         }
-        refusal = why
-        failed = true
+        // while its reveal lasts: its card says so if it isn't up yet, and it gets no cutaway
+        if (id === run.catchId && run.reveal) {
+          refusal = why
+          failed = true
+        }
+        // the card already went up ("Off to the tree!"), or has ended: say so once the session's still on
+        if ((id !== run.catchId || run.reveal !== 1) && run.active) callout(why.callout)
       },
     )
     prog = { ...prog, gifts: prog.gifts + 1 }
@@ -335,11 +354,18 @@ function endReveal() {
   // tree refused it; and not when its answer came late: after the card ended (no slot to look at yet), or after the
   // card went up and made it golden (the card named it plain, and the cut would show it golden, with a halo). A late
   // answer only puts it off, when it's the only reason: your next gift has the cutaway instead (whichever reason stops
-  // that one, it stays owed until a cutaway plays)
-  const could = firstGift && !failed && !prefersReducedMotion() && !(result && currentAvoid().includes(result.gift.slot))
+  // that one, it stays owed until a cutaway plays). And none of it once the player has changed since the gift came up
+  // (another tab signed in, even out and back in): no progress loaded since gets or spends it, and it plays for nobody
+  // else
+  const mine = firstGift && progGen === firstGen
+  const could = mine && !failed && !prefersReducedMotion() && !(result && currentAvoid().includes(result.gift.slot))
   if (could && result && result.gift.golden === run.golden) startCut(result.gift.slot)
-  if (cut >= 0) setOwed(false)
-  else if (could && (!result || result.gift.golden !== run.golden)) setOwed(true)
+  if (mine && cut >= 0) setOwed(false)
+  else if (could && (!result || result.gift.golden !== run.golden)) {
+    // with no answer yet, a refusal can still come: then it was never owed (see the catch's refusal)
+    if (!result && !prog.owed) owedBy = run.catchId
+    setOwed(true)
+  }
   firstGift = false
   // the press that skipped the card doesn't start the next drop
   armed = false
