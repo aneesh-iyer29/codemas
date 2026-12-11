@@ -6,7 +6,9 @@
  * the easier run's crash line lets a sled go, and a little past for the roll's samples. The triangles are weighted
  * where the point falls among their corners in the world: blended in course space, the drawn quads' straight edges
  * put the sled up to 4.7 cm over the ribbon in the bend at s 128 and 2.3 cm into it at s 169 (review of
- * review-fixes), between the rows a coarse grid stepped over. sled.md §3.1, §5.
+ * review-fixes), between the rows a coarse grid stepped over. Beside a column the point may fall in the next quad in
+ * or out, which runSurfaceY searches: without either search the sled sank up to 1.02 cm at the berm's shoulder seam
+ * (review of review-fixes-2), between the samples of every coarser test. sled.md §3.1, §5.
  */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
@@ -86,6 +88,23 @@ test('through the bends at s 128 and 169, densely: between the rows, beside the 
     assert.ok(es.length > 5000)
     within(es)
   }
+})
+
+test("beside the berm's shoulder seam, on both sides (each takes its own neighbour search): within 2 cm of it, every mm", () => {
+  const es: { s: number; d: number; e: number }[] = []
+  for (let i = 0; i <= 40; i++) {
+    const s = 360 + i * 0.1, seam = halfWidth(s) + SHOULDER
+    for (let n = -20; n <= 20; n++)
+      for (const sg of [-1, 1]) {
+        const d = sg * (seam + n * 0.001)
+        toWorld(s, d, P)
+        const r = ribbonAt(P.x, P.z)
+        if (r === null) continue
+        es.push({ s, d, e: runSurfaceY(s, d, P.x, P.z) - Math.max(r, groundMeshH(P.x, P.z)) })
+      }
+  }
+  assert.equal(es.length, 41 * 41 * 2, 'every point is on the ribbon')
+  within(es)
 })
 
 test('over the last 3 m, where the ribbon dips into the yard, it rides the snow', () => {
