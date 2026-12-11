@@ -12,8 +12,8 @@
  * Elsewhere halt stands on the outer side from x ≈ 4 to 40 (its reserve reaches z ≈ 34), and its bed lifts the ground
  * by up to 0.6 m from z ≈ 31 on. So everything here stands where the bed leaves the ground alone (z ≤ 30 on the
  * halt's side, z ≤ 35 on the left) and 6 m from the centreline. Only the lane goes on, laid on the lifted ground and
- * eased into the snow 6 m short of the crossing, as the sector's walk does on the other side
- * (`__codemas.rail.conflicts(6)`, `heightDelta(14)`).
+ * eased into the ground's own colour, stopping 6.1–7.6 m short of the line at the crossing, as the sector's walk does
+ * on the other side (`__codemas.rail.conflicts(6)`, `heightDelta(14)`).
  */
 import * as THREE from 'three'
 import { Asm, type Built, type ColorFn, type V3 } from './asm'
@@ -22,7 +22,9 @@ import * as LM from './landmarks'
 import { POND, pondEdge } from '../biomes/mill'
 import { buildHouse, buildYard, Bulbs, glassGeometry, HEARTH_LIGHT, HOUSE, HOUSE_CHIMNEY, YARD } from './house'
 import type { Prop } from '../scatter'
-import { groundHeight } from '../../shape'
+import { groundHeight, pathMask } from '../../shape'
+import { biomeColor } from '../../Ground'
+import { railTint } from '../../rail/route'
 import { poiToWorld } from './anchors'
 import { corridorGap, pointsClear } from './corridor'
 import { groundMeshH } from './ground'
@@ -577,7 +579,7 @@ const STALL: Frame = { x: -18.6, z: 22.6, yaw: 1.3 }
 const COOP: Frame = { x: -14, z: 28.5, yaw: 0.45 }
 /** The donkey's paddock, behind the halt: its line-side rail at z 30, where the rail's bed has not yet lifted the
  *  ground (the oak stands just behind its back rail). */
-const PADDOCK = { x0: 23, x1: 35, z0: 21, z1: 30, gate0: 24.3, gate1: 27.3 }
+export const PADDOCK = { x0: 23, x1: 35, z0: 21, z1: 30, gate0: 24.3, gate1: 27.3 }
 /** The frozen duck pond in the pad's front half, between the lane and the paddock. */
 const DUCKPOND = { x: 14.8, z: 24.4, rx: 4.2, rz: 2.8 }
 /** The donkey: its feet, and the yaw of its +X (the way it faces). */
@@ -1064,8 +1066,9 @@ export function buildPoi(): PoiBuilt {
     clutter.at([px - 1.0, 0, pz + rz + 1.8], PI + 0.15, () => LM.bench(clutter))
     clutter.at([px - 5.6, 0, pz + 2.8], 0.7, () => {
       for (const s2 of [-1, 1]) {
-        clutter.box(1.3, 0.06, 0.07, '#a33b2f', { pos: [0, 0.02, s2 * 0.28] })
-        clutter.beam([0.65, 0.05, s2 * 0.28], [0.85, 0.3, s2 * 0.28], 0.06, '#a33b2f')
+        // weathered wood, not red: the ride's red sled waits 6.5 m away, and this one is only the pond's
+        clutter.box(1.3, 0.06, 0.07, '#6e5236', { pos: [0, 0.02, s2 * 0.28] })
+        clutter.beam([0.65, 0.05, s2 * 0.28], [0.85, 0.3, s2 * 0.28], 0.06, '#6e5236')
         for (const x of [-0.45, 0.25]) clutter.box(0.06, 0.2, 0.06, '#5b4331', { pos: [x, 0.05, s2 * 0.28] })
       }
       for (let k = 0; k < 4; k++) clutter.box(0.22, 0.04, 0.66, '#8a6a48', { pos: [-0.5 + k * 0.27, 0.25, 0] })
@@ -1160,20 +1163,32 @@ export function buildPoi(): PoiBuilt {
   }
 }
 
+const TRODDEN = new THREE.Color('#c9c6dc'), BALLAST = new THREE.Color('#6d655c')
+
+/** The ground's own colour at world (x, z), as Ground.tsx colours its mesh: the biome's, worn toward the trodden paths'
+ *  grey, with the rail's ballast tinted in. */
+function groundColor(x: number, z: number, out: THREE.Color): THREE.Color {
+  biomeColor(x, z, out)
+  out.lerp(TRODDEN, pathMask(x, z) * 0.7)
+  const rt = railTint(x, z)
+  if (rt > 0) out.lerp(BALLAST, rt * 0.55)
+  return out
+}
+
 /** The trodden lane from the pad's edge to the yard gate, branching round the fence to the mill door and the granary
  *  dock; the swept flagstone path from the gate to the porch; the cobbled apron before the mill door (a ground decal).
- *  The lanes lie on the rendered ground, which the rail's bed lifts toward the line. The front lane stops 6 m short of
- *  the railway's crossing (h2), its last 4 m eased into the snow, as the sector's walk does on the far side. */
+ *  The lanes lie on the rendered ground, which the rail's bed lifts toward the line. The front lane stops 6.1–7.6 m
+ *  short of the line at the railway's crossing (h2; 7.4 m today), its last 4 m eased into the ground's own colour
+ *  under it (where the spoke path wears it grey), as the sector's walk does on the far side. */
 function trackDecal() {
   const pos: number[] = [], col: number[] = [], idx: number[] = []
-  const c = new THREE.Color()
+  const c = new THREE.Color(), under = new THREE.Color()
   const snow = new THREE.Color('#f3f1ec')
   // POI-local to world, for the ground mesh's height and the corridor (Pois.tsx sets the group on the pad's ground)
   const wp = { x: 0, z: 0 }
   poiToWorld(0, 0, wp)
   const padY = groundHeight(wp.x, wp.z)
   const S = [-1, -0.4, 0.4, 1]
-  const xz: number[] = []
   const strip = (pts: [number, number][], w0: number, w1: number, tone: string) => {
     const dense: [number, number][] = []
     for (let i = 0; i < pts.length - 1; i++) {
@@ -1181,32 +1196,40 @@ function trackDecal() {
       for (let k = 0; k < n; k++) dense.push([pts[i][0] + ((pts[i + 1][0] - pts[i][0]) * k) / n, pts[i][1] + ((pts[i + 1][1] - pts[i][1]) * k) / n])
     }
     dense.push(pts[pts.length - 1])
-    let prev = -1
-    dense.forEach((p, i) => {
+    // each cross-section: its heading, half-width, corners in the world and gap to the corridor. One with any point in
+    // the corridor is left out (the survey reads every vertex, drawn or not).
+    const rows = dense.map((p, i) => {
       const a = dense[max(0, i - 1)], b = dense[min(dense.length - 1, i + 1)]
       let hx = b[0] - a[0], hz = b[1] - a[1]
       const l = hypot(hx, hz) || 1
       hx /= l
       hz /= l
-      const t = i / (dense.length - 1)
-      const w = w0 + (w1 - w0) * t
-      // a cross-section with any point in the corridor is left out (the survey reads every vertex, drawn or not)
-      xz.length = 0
+      const w = w0 + ((w1 - w0) * i) / (dense.length - 1)
+      const xz: number[] = []
       for (const s of S) {
         poiToWorld(p[0] - hz * w * s, p[1] + hx * w * s, wp)
         xz.push(wp.x, wp.z)
       }
-      if (!pointsClear(xz)) {
+      return pointsClear(xz) ? { hx, hz, w, xz, gap: corridorGap(xz) } : null
+    })
+    // where the corridor cuts the lane, it eases into the ground's own colour over the 4 m before its last row, and
+    // that row is the ground's colour: no seam against the spoke path's worn grey
+    const cut = rows.some((r) => !r)
+    const g0 = min(...rows.map((r) => (r ? r.gap : Infinity)))
+    let prev = -1
+    rows.forEach((r, i) => {
+      if (!r) {
         prev = -1
         return
       }
-      const fade = min(1, max(0, (corridorGap(xz) - 0.1) / 4))
+      const p = dense[i]
+      const fade = cut ? min(1, max(0, (r.gap - g0) / 4)) : 1
       const row = pos.length / 3
       S.forEach((s, k) => {
-        pos.push(p[0] - hz * w * s, groundMeshH(xz[2 * k], xz[2 * k + 1]) - padY + 0.03, p[1] + hx * w * s)
+        pos.push(p[0] - r.hz * r.w * s, groundMeshH(r.xz[2 * k], r.xz[2 * k + 1]) - padY + 0.03, p[1] + r.hx * r.w * s)
         const edge = abs(s) > 0.9 ? 1 : 0
         c.set(tone).lerp(snow, edge ? 0.35 : 0.06 * (1 + sin(i * 1.3 + s * 2)))
-        if (fade < 1) c.lerp(snow, 1 - fade)
+        if (fade < 1) c.lerp(groundColor(r.xz[2 * k], r.xz[2 * k + 1], under), 1 - fade)
         col.push(c.r, c.g, c.b)
       })
       if (prev >= 0) for (let k = 0; k < 3; k++) idx.push(prev + k, prev + k + 1, row + k, prev + k + 1, row + k + 1, row + k)

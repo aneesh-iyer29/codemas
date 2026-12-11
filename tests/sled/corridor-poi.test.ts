@@ -3,18 +3,21 @@
  * `__codemas.rail.conflicts(6)` and `heightDelta(14)` measure: a merged mesh by every vertex plus a 2 m grid inside
  * triangles longer than 4 m, a collider by its xz extent. Nothing the POI draws or collides with stands within 6 m of
  * the centreline or in the Elsewhere halt's reserve. Where the rail's bed moved the ground by more than 0.1 m, only
- * the lane stands, laid on the new ground; it stops 6 m short of the crossing (h2), as the sector's walk does.
- * build-sled.md item 13 and verification 7; train.md §4.3 and §4.8.
+ * the lane stands, laid on the new ground; it stops 6.1–7.6 m short of the line at the crossing (h2), as the sector's
+ * walk does, easing into the ground's own colour. Everything else stands on the ground the player sees, and the
+ * paddock keeps its donkey, trough and hay rack inside its rails. build-sled.md item 13 and verification 7; train.md
+ * §4.3 and §4.8.
  */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import * as THREE from 'three'
-import { buildPoi } from '../../src/world/sectors/mill/poi'
+import { buildPoi, PADDOCK } from '../../src/world/sectors/mill/poi'
 import { poiToWorld } from '../../src/world/sectors/mill/anchors'
 import { groundMeshH } from '../../src/world/sectors/mill/ground'
-import { railBlocked, railTable, trackCoords } from '../../src/world/rail/route'
+import { railBlocked, railTable, railTint, trackCoords } from '../../src/world/rail/route'
 import { shapeClear } from '../../src/world/rail/clear'
-import { baseHeight, groundHeight } from '../../src/world/shape'
+import { baseHeight, groundHeight, pathMask } from '../../src/world/shape'
+import { biomeColor } from '../../src/world/Ground'
 
 const B = buildPoi()
 const w = { x: 0, z: 0 }
@@ -127,7 +130,7 @@ test('where the rail\'s bed moved the ground, only the lane stands, laid on the 
   assert.ok(t.dyMin > -0.1 && t.dyMax < 0.1, `the lane's dy ${t.dyMin.toFixed(2)}…${t.dyMax.toFixed(2)}`)
 })
 
-test('the lane runs on to 6 m short of the crossing, eased into the snow', () => {
+test('the lane runs on to 6.1–7.6 m short of the crossing, eased into the ground\'s own colour', () => {
   const pos = B.track.getAttribute('position'), col = B.track.getAttribute('color')
   let nearest = Infinity, k = -1
   for (let i = 0; i < pos.count; i++) {
@@ -138,8 +141,76 @@ test('the lane runs on to 6 m short of the crossing, eased into the snow', () =>
     if (Math.abs(tc.d) < nearest) [nearest, k] = [Math.abs(tc.d), i]
   }
   assert.ok(nearest >= 6.1 && nearest < 7.6, `the lane's nearest point to the centreline is at d ${nearest.toFixed(2)}`)
-  // its end row has faded most of the way to the snow's colour (it eases out over its last 4 m; rows are ≤ 1.5 m apart)
-  const snow = new THREE.Color('#f3f1ec'), tone = new THREE.Color('#b8aa96')
-  const off = (r: number, g: number, b: number) => Math.hypot(r - snow.r, g - snow.g, b - snow.b)
-  assert.ok(off(col.getX(k), col.getY(k), col.getZ(k)) <= 0.45 * off(tone.r, tone.g, tone.b))
+  // its end row is the colour of the ground under it, as Ground.tsx colours its mesh (the biome's, worn toward the
+  // trodden paths' grey, the rail's ballast tinted in), so it leaves no seam against the spoke path (corridor-poi
+  // review: ΔE about 10 against a fixed snow white). Each row is 4 vertices, the front lane's first.
+  const trodden = new THREE.Color('#c9c6dc'), ballast = new THREE.Color('#6d655c')
+  const ground = (x: number, z: number, out: THREE.Color) => {
+    biomeColor(x, z, out).lerp(trodden, pathMask(x, z) * 0.7)
+    const rt = railTint(x, z)
+    return rt > 0 ? out.lerp(ballast, rt * 0.55) : out
+  }
+  const g = new THREE.Color(), c = new THREE.Color()
+  const off = (i: number) => {
+    poiToWorld(pos.getX(i), pos.getZ(i), w)
+    ground(w.x, w.z, g)
+    c.setRGB(col.getX(i), col.getY(i), col.getZ(i))
+    return Math.hypot(c.r - g.r, c.g - g.g, c.b - g.b)
+  }
+  const row = k - (k % 4)
+  for (let i = row; i < row + 4; i++) assert.ok(off(i) < 0.005, `the end row's vertex ${i - row} is ${off(i).toFixed(3)} off the ground's colour`)
+  // and further in it is the lane's own trodden tone, not the ground's
+  let lane = 0, n = 0
+  for (let i = 0; i < pos.count; i++)
+    if (pos.getZ(i) > 22 && pos.getZ(i) < 28 && Math.abs(pos.getX(i)) < 1) {
+      lane = Math.max(lane, off(i))
+      n++
+    }
+  assert.ok(n >= 4 && lane > 0.1, `the lane at z 22–28 stands out from the ground (${lane.toFixed(3)}, ${n} points)`)
+})
+
+test('the paddock keeps the donkey, its trough and hay rack inside its rails', () => {
+  const { x0, x1, z0, z1 } = PADDOCK
+  // every collider in the paddock bar its rails (hx 0.12), each corner more than 0.15 m inside the rails' line
+  const inside = B.cols.filter((s) => s.kind === 'box' && s.x > x0 - 3 && s.x < x1 + 3 && s.z > z0 - 3 && s.z < z1 + 3 && Math.abs(s.hx - 0.12) > 1e-6)
+  assert.equal(inside.length, 3, `${inside.length} colliders in and round the paddock besides its rails`)
+  const v = new THREE.Vector3(), up = new THREE.Vector3(0, 1, 0)
+  for (const s of inside) {
+    if (s.kind !== 'box') continue
+    for (const [a, b] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) {
+      v.set(a * s.hx, 0, b * s.hz).applyAxisAngle(up, s.ry ?? 0)
+      const x = s.x + v.x, z = s.z + v.z
+      assert.ok(x > x0 + 0.15 && x < x1 - 0.15 && z > z0 + 0.15 && z < z1 - 0.15, `a corner of the box at (${s.x.toFixed(1)}, ${s.z.toFixed(1)}) stands at (${x.toFixed(2)}, ${z.toFixed(2)})`)
+    }
+  }
+  // the donkey's head, at rest, stays in too: every vertex of it more than 0.1 m inside
+  const p = new THREE.Vector3(), hp = B.donkey.head.getAttribute('position')
+  for (let i = 0; i < hp.count; i++) {
+    p.fromBufferAttribute(hp, i).applyMatrix4(head)
+    assert.ok(p.x > x0 + 0.1 && p.x < x1 - 0.1 && p.z > z0 + 0.1 && p.z < z1 - 0.1, `the donkey's head reaches (${p.x.toFixed(2)}, ${p.z.toFixed(2)})`)
+  }
+})
+
+test('everything the POI stands on the ground stands on the ground the player sees', () => {
+  // every vertex at its group's foot (y ≤ 5 mm over the pad) against the rendered ground (groundMeshH, the 4 m mesh):
+  // nothing floats over it by more than 2 cm, and nothing but a tree's trunk is sunk more than 0.35 m into it (the
+  // posts and sills go in a little by design; a tree's base sinks where its pad is sloped)
+  const bad: string[] = []
+  for (const { name, g, m } of meshes) {
+    if (name.includes('~glow') || name === 'track' || name === 'race-ice') continue
+    let float = -Infinity, sunk = Infinity, fAt = '', sAt = ''
+    const pos = g.getAttribute('position')
+    const q = new THREE.Vector3()
+    for (let i = 0; i < pos.count; i++) {
+      q.fromBufferAttribute(pos, i).applyMatrix4(m)
+      if (q.y > 0.005) continue
+      poiToWorld(q.x, q.z, w)
+      const off = PAD_Y + q.y - groundMeshH(w.x, w.z)
+      if (off > float) [float, fAt] = [off, `(${q.x.toFixed(1)}, ${q.z.toFixed(1)})`]
+      if (off < sunk) [sunk, sAt] = [off, `(${q.x.toFixed(1)}, ${q.z.toFixed(1)})`]
+    }
+    if (float > 0.02) bad.push(`${name} floats ${float.toFixed(3)} m at POI ${fAt}`)
+    if (!name.startsWith('trees') && sunk < -0.35) bad.push(`${name} sinks ${(-sunk).toFixed(3)} m at POI ${sAt}`)
+  }
+  assert.deepEqual(bad, [])
 })
