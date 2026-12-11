@@ -101,11 +101,13 @@ interface Run {
 }
 const SPLITS = [60, 105, 175, 228, 315, 470]
 
-/** A run driven through the SledStepper at a frame dt (or a list of frame dts, cycled). */
-function ride(name: string, kind: BotKind, tune: Tuning, opts: { frame?: number | number[]; d0?: number; delay?: number; anticipate?: boolean; held?: boolean } = {}): Run {
+/** A run driven through the SledStepper at a frame dt (or a list of frame dts, cycled). `kick`: the bot holds the push
+ *  key all the way, from a push-off as the game's (SledActivity's pushOff starts the kick's cooldown with it). */
+function ride(name: string, kind: BotKind, tune: Tuning, opts: { frame?: number | number[]; d0?: number; delay?: number; anticipate?: boolean; held?: boolean; kick?: boolean } = {}): Run {
   const stepper = new SledStepper(0, opts.d0 ?? 0)
   const st = stepper.cur
   st.v = tune.push
+  if (opts.kick) st.kickCd = tune.kickCd
   const bot = makeBot(kind, { delay: opts.delay ?? 0.25, anticipate: opts.anticipate })
   const inp: SledInput = { steer: 0, brake: false, push: false }
   // held: the bot's keys are read once a frame and held across that frame's steps, as the ride reads a rider's keys
@@ -117,6 +119,7 @@ function ride(name: string, kind: BotKind, tune: Tuning, opts: { frame?: number 
   const frames = Array.isArray(opts.frame) ? opts.frame : [opts.frame ?? DT]
   const sub = (s: SledState): StepResult => {
     botInput(bot, s, tune, opts.held ? want : inp)
+    if (opts.kick) (opts.held ? want : inp).push = true
     const r = step(s, inp, tune, DT, hit)
     for (const m of SPLITS) if (s.s >= m && splits[m] === undefined) splits[m] = +s.t.toFixed(2)
     if (s.clear < minClear) {
@@ -145,15 +148,21 @@ const fmt = (r: Run) =>
 
 const FULL_GUIDE: Tuning = { ...TUNING, vCap: 11 }
 const floor = ride('floor', 'straight', { ...TUNING, ghost: true })
+// the same holding W: two kicks on the platform (review of corridor-poi-lows and 0004)
+const kickFloor = ride('kicking floor', 'straight', { ...TUNING, ghost: true }, { kick: true })
 const auto = ride('autopilot', 'auto', TUNING)
 const guide = ride('guide', 'guide', FULL_GUIDE)
 const keys = ride('keyboard', 'keys', TUNING)
 const straight = ride('no steering', 'straight', TUNING)
-for (const r of [floor, auto, guide, keys, straight]) console.log(fmt(r))
+for (const r of [floor, kickFloor, auto, guide, keys, straight]) console.log(fmt(r))
 log('autopilot splits', JSON.stringify(auto.splits))
 log('guide splits    ', JSON.stringify(guide.splits))
 
 check(floor.finish !== null && floor.finish >= 43 && floor.finish <= 46, `no obstacles, no steering: 43–46 s (design 44.1) → ${floor.finish?.toFixed(1)}`)
+// 0004 refuses a time under 40 s. The fastest line the review's searches found, kicking and with no obstacles, ran
+// about 0.5 s under this bot (40.26 s against 40.76 s), so the bot keeps 40.5 s: a change that speeds the sled up
+// can't take a real run under the server's floor without this failing
+check(kickFloor.finish !== null && kickFloor.finish >= 40.5, `no obstacles, no steering, W held from the push-off: at least 40.5 s (0004's floor is 40 s; the best line found ran 0.5 s faster) → ${kickFloor.finish?.toFixed(2)}`)
 check(auto.finish !== null && auto.finish >= 46 && auto.finish <= 50, `autopilot uncapped: 46–50 s, no crash (design 48.0) → ${auto.finish?.toFixed(1)}`)
 check(guide.finish !== null && guide.finish >= 52 && guide.finish <= 60 && guide.minClear >= 0.4, `Guide, full tuning: 52–60 s, no crash, clearance ≥ 0.4 m (design 55.8, 0.46) → ${guide.finish?.toFixed(1)} s, ${guide.minClear.toFixed(2)} m`)
 check(keys.finish !== null && keys.finish <= 60, `keyboard bot: finishes within 60 s (design 56.2) → ${keys.finish?.toFixed(1) ?? keys.crash?.id}`)

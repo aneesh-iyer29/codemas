@@ -138,19 +138,21 @@ test('noon passing between the push-off and the finish: "best today" is the new 
   const was = useGame.getState().toast
   useGame.setState({ toast: (t: { title: string; body?: string }) => void toasts.push(t) } as never)
   try {
-    // Day 7's best is 0:01.0, faster than this ride's few seconds; Day 8 has no record yet
-    kernel.kv.write(dayKey(n), { best: 1000, bestAny: 1000, runs: 1, arrived: true })
-    kernel.kv.write(dayKey(n + 1), undefined)
+    // Day 7's best is 1:39.0, slower than this ride's few seconds; Day 8's is 0:01.5, faster: the toast reads the
+    // finish's own day, and only that day's record gives "0:01.5" (the day before's, or a day with no record, gives
+    // "your best today": review of corridor-poi-lows)
+    kernel.kv.write(dayKey(n), { best: 99000, bestAny: 99000, runs: 1, arrived: true })
+    kernel.kv.write(dayKey(n + 1), { best: 1500, bestAny: 1500, runs: 1, arrived: true })
     setNow(new Date(noon - 1000))
     ctx.params = { at: FINISH_S - 30, v: 12 }
     mod.enter(C)
     assert.equal(today(), n)
-    assert.equal(loadDay().best, 1000)
+    assert.equal(loadDay().best, 99000)
     // noon passes on the way down
     setNow(new Date(noon + 1000))
     for (let i = 0; i < 600 && !sledState().finished; i++) frame()
     assert.ok(sledState().finished, 'over the line')
-    assert.ok(sledState().finishMs > 1000, `the ride took ${sledState().finishMs} ms`)
+    assert.ok(sledState().finishMs > 1500, `the ride took ${sledState().finishMs} ms`)
     setNow(new Date(noon + 9000))
     Object.assign(door, { mounted: true, force: null, shut: true })
     mod.exit!('button')
@@ -161,7 +163,7 @@ test('noon passing between the push-off and the finish: "best today" is the new 
   }
   assert.equal(toasts.length, 1)
   assert.equal(toasts[0].title, 'The door is open')
-  assert.match(toasts[0].body ?? '', /^Down in \d:\d\d\.\d, your best today\.$/, toasts[0].body)
+  assert.match(toasts[0].body ?? '', /^Down in \d:\d\d\.\d\. Your best today is 0:01\.5\.$/, toasts[0].body)
 })
 
 test('the server hears after the device: the board as the ride starts, a token at each push-off, the arrival with its time and crashes', async () => {
