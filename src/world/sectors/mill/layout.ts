@@ -142,14 +142,27 @@ export function pastRun(x: number, z: number): number {
   return abs(RUN_UV.d) - halfWidth(RUN_UV.s)
 }
 
+/** A drawn boundary segment under a run box: its ends on the ground plan (x0, z0, x1, z1) and how far its mesh may run
+ *  on past them (RUN_COL's overhang). */
+type DrawnSeg = readonly [number, number, number, number, number]
+
 /**
- * The colliders left near the run once its props are gone: a long box (a boundary run's, up to 30 m) is cut where it
- * comes within RUN_KEEP's boundary margin, keeping the pieces either side; anything smaller goes if it stands within
- * RUN_SCATTER (its prop went with the same rule) or reaches the shoulder, unless a kept prop put it there.
+ * The colliders left near the run once its props are gone: a long box (a boundary run's, up to 30 m), and every box
+ * runBoxes laid (`runs`, even one segment long), is cut where it comes within RUN_KEEP's boundary margin, keeping the
+ * pieces either side, except along the run box's own segments that are drawn there (`runs` maps each run box to them:
+ * their ends on the ground plan and the mesh's overhang past them), which keep it as far as they are drawn. The pieces'
+ * ends are found to 8 mm. Anything smaller goes if it stands within RUN_SCATTER (its prop went with the same rule) or
+ * reaches the shoulder, unless a kept prop put it there.
  */
-function clearRunShapes(shapes: CShape[], keep: Set<CShape>): CShape[] {
+function clearRunShapes(shapes: CShape[], keep: Set<CShape>, runs: ReadonlyMap<CShape, readonly DrawnSeg[]>): CShape[] {
   const out: CShape[] = []
   const edge = SHOULDER + 0.5, bound = SHOULDER + 2
+  // is world (x, z) on one of these drawn segments' lines, within its ends and the overhang past them?
+  const onDrawn = (drawn: readonly DrawnSeg[], x: number, z: number) =>
+    drawn.some(([x0, z0, x1, z1, over]) => {
+      const dx = x1 - x0, dz = z1 - z0, l = hypot(dx, dz), t = ((x - x0) * dx + (z - z0) * dz) / l
+      return t >= -over - 0.01 && t <= l + over + 0.01 && abs((x - x0) * dz - (z - z0) * dx) / l <= 0.6
+    })
   for (const sh of shapes) {
     const ext = sh.kind === 'box' ? hypot(sh.hx, sh.hz) : sh.r
     const p = pastRun(sh.x, sh.z)
@@ -157,26 +170,42 @@ function clearRunShapes(shapes: CShape[], keep: Set<CShape>): CShape[] {
       out.push(sh)
       continue
     }
-    if (sh.kind === 'box' && max(sh.hx, sh.hz) > 2.5) {
-      // sample along the long axis (local z, tilted by rx, or local x); keep the stretches clear of the margin
+    if (sh.kind === 'box' && (max(sh.hx, sh.hz) > 2.5 || runs.has(sh))) {
+      // along the long axis (local z, tilted by rx, or local x): keep the stretches clear of the margin, or on one of the
+      // run box's own drawn segments
       const alongZ = sh.hz >= sh.hx, h = alongZ ? sh.hz : sh.hx, half = alongZ ? sh.hx : sh.hz
-      const rx = sh.rx ?? 0, ry = sh.ry ?? 0
+      const rx = sh.rx ?? 0, ry = sh.ry ?? 0, own = runs.get(sh)
       const ax = alongZ ? sin(ry) * cos(rx) : cos(ry), ay = alongZ ? -sin(rx) : 0, az = alongZ ? cos(ry) * cos(rx) : -sin(ry)
-      const n = Math.ceil((2 * h) / 0.5)
+      const okAt = (t: number) => {
+        const x = sh.x + ax * t, z = sh.z + az * t
+        return pastRun(x, z) - half >= bound || (own !== undefined && onDrawn(own, x, z))
+      }
+      // where okAt changes between a and b (okAt(a) !== okAt(b)): the last t on the kept side, to 8 mm
+      const cut = (a: number, b: number) => {
+        const okA = okAt(a)
+        for (let k = 0; k < 6; k++) {
+          const m = (a + b) / 2
+          if (okAt(m) === okA) a = m
+          else b = m
+        }
+        return okA ? a : b
+      }
+      const keepPiece = (t0: number, t1: number) => {
+        if (t1 - t0 < 0.6) return
+        const tm = (t0 + t1) / 2
+        out.push(alongZ ? { ...sh, x: sh.x + ax * tm, y: sh.y + ay * tm, z: sh.z + az * tm, hz: (t1 - t0) / 2 } : { ...sh, x: sh.x + ax * tm, z: sh.z + az * tm, hx: (t1 - t0) / 2 })
+      }
+      const n = Math.ceil((2 * h) / 0.5), step = (2 * h) / n
       let t0: number | null = null
-      for (let i = 0; i <= n + 1; i++) {
-        const t = -h + (2 * h * i) / n
-        const ok = i <= n && pastRun(sh.x + ax * t, sh.z + az * t) - half >= bound
-        if (ok && t0 === null) t0 = t
+      for (let i = 0; i <= n; i++) {
+        const t = -h + step * i, ok = okAt(t)
+        if (ok && t0 === null) t0 = i === 0 ? -h : cut(t - step, t)
         if (!ok && t0 !== null) {
-          const t1 = min(h, t - (2 * h) / n)
-          if (t1 - t0 >= 0.6) {
-            const tm = (t0 + t1) / 2
-            out.push(alongZ ? { ...sh, x: sh.x + ax * tm, y: sh.y + ay * tm, z: sh.z + az * tm, hz: (t1 - t0) / 2 } : { ...sh, x: sh.x + ax * tm, z: sh.z + az * tm, hx: (t1 - t0) / 2 })
-          }
+          keepPiece(t0, cut(t - step, t))
           t0 = null
         }
       }
+      if (t0 !== null) keepPiece(t0, h)
       continue
     }
     if (keep.has(sh) ? p - ext >= edge : p >= RUN_SCATTER && p - ext >= edge) out.push(sh)
@@ -300,6 +329,12 @@ export function buildLayout(boxes?: Partial<Record<Family, THREE.Box3 | null>>):
   let shapes: CShape[] = []
   /** colliders of props the sled run's margins kept, though they stand closer to it than RUN_SCATTER */
   const runKept = new Set<CShape>()
+  /** the boxes runBoxes laid along kept boundary segments, each with those of its segments that are drawn: cut at the
+   *  run's margin like any long box, whatever their length (a box of one segment, where a stretch on the carved ground
+   *  breaks into single segments, isn't dropped as small), but kept along their own drawn segments (clearRunShapes) */
+  const runCol = new Map<CShape, DrawnSeg[]>()
+  /** the boundary segments placeSeg drew (those whose middles stand off the run's margin) */
+  const drawnSegs = new Set<Item>()
   const marks: Record<string, Place> = {}
   const crit: Critters = { sheep: [], crowsCircle: [], ducks: [], chickens: [], horseHeads: [] }
   const benches: Place[] = []
@@ -463,10 +498,15 @@ export function buildLayout(boxes?: Partial<Record<Family, THREE.Box3 | null>>):
       if (len > 1 && min(hypot(xa, za), hypot(xb, zb)) < 594) {
         // local z runs up the slope; the centre sits (H − 0.2) / 2 up the box's own tilted y from its base line
         const th = atan2(bb - ba, len), mid = (H - 0.2) / 2
-        shapes.push({
+        const box: CShape = {
           kind: 'box', x: (xa + xb) / 2 - (dx / len) * sin(th) * mid, y: (ba + bb) / 2 + cos(th) * mid, z: (za + zb) / 2 - (dz / len) * sin(th) * mid,
           hx: T / 2, hy: (H + 0.2) / 2, hz: hypot(len, bb - ba) / 2, ry: atan2(dx, dz), rx: -th,
-        })
+        }
+        // the box's drawn segments, with the mesh's overhang past their ends (where the next segment isn't drawn)
+        const own: DrawnSeg[] = []
+        for (let k = k0; k <= k1; k++) if (drawnSegs.has(segs[k][0])) own.push([ends[k][0], ends[k][1], ends[k][3], ends[k][4], ext])
+        shapes.push(box)
+        runCol.set(box, own)
       }
       k0 = k1 + 1
     }
@@ -781,8 +821,12 @@ export function buildLayout(boxes?: Partial<Record<Family, THREE.Box3 | null>>):
       it.sy = scale
       it.sz = scale
     } else if (stretch !== 1) it.sx = stretch
-    // off the sled run: the segment is laid out (its run's colliders are cut at the run later) but not drawn
-    if (pastRun(it.x, it.z) >= (RUN_KEEP[fam] ?? RUN_SCATTER)) items[fam].push(it)
+    // off the sled run: the segment is laid out (its run's colliders are cut at the run later) but not drawn. One drawn
+    // by its middle may still reach into the margin with an end: its run box goes as far as it does (clearRunShapes).
+    if (pastRun(it.x, it.z) >= (RUN_KEEP[fam] ?? RUN_SCATTER)) {
+      items[fam].push(it)
+      drawnSegs.add(it)
+    }
     const [cx, cz] = at(u, v)
     occupy(cx, cz, half * stretch * 0.9)
     return it
@@ -1236,12 +1280,14 @@ export function buildLayout(boxes?: Partial<Record<Family, THREE.Box3 | null>>):
   // a broken fence with two sheep wandering out of their field
   {
     const ua = 404, va = 64, du = 0.42, dv = 0.91
+    // each side of the break gets a run box along its own pieces, tilted with them (two level boxes 1.25 m out of step
+    // with the pieces left 0.4–1.9 m of the end ones bare)
+    const sides: (readonly [Item, number])[][] = [[], []]
     for (let k = 0; k < 7; k++) {
       if (k === 3) continue
-      placeSeg('fence', ua + du * k * 2.5, va + dv * k * 2.5, du, dv, 1, 1.25)
+      sides[k < 3 ? 0 : 1].push([placeSeg('fence', ua + du * k * 2.5, va + dv * k * 2.5, du, dv, 1, 1.25), 1.25])
     }
-    boxAlong(ua + du * 3.75, va + dv * 3.75, du, dv, 6.5, 0.3, 1.3)
-    boxAlong(ua + du * 12.5, va + dv * 12.5, du, dv, 6.5, 0.3, 1.3)
+    for (const side of sides) runBoxes('fence', side)
     mark('brokenFence', ua + du * 7.5, va + dv * 7.5, yawX(du, dv))
     for (const [u, v, yaw, ph] of [[ua + 3, va + 9.5, 1.2, 0.4], [ua - 1.5, va + 11, 2.6, 1.9]]) {
       const [x, z] = at(u, v)
@@ -1429,7 +1475,7 @@ export function buildLayout(boxes?: Partial<Record<Family, THREE.Box3 | null>>):
       return pastRun(it.x + hx, it.z + hz) >= m && pastRun(it.x - hx, it.z - hz) >= m
     })
   }
-  shapes = clearRunShapes(shapes, runKept)
+  shapes = clearRunShapes(shapes, runKept, runCol)
   // (only the sheep graze near it; the sector reads the hens' and horses' lists at [0], so they stay whole)
   crit.sheep = crit.sheep.filter((c) => pastRun(c.x, c.z) >= RUN_SCATTER)
 

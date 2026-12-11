@@ -127,7 +127,7 @@ function rowXZ(s: number, side: number, off: number): [number, number] {
 /**
  * The run's colliders for people on foot (the sled runs its own collision, so the part beyond the edge wall needs
  * none): every obstacle from s 268 (a cylinder, or a box along a capsule), and the treeline's inner row along the steep
- * as two thin boxes a side. 23 colliders.
+ * (s 273–315) as thin boxes that follow the row and the drawn ground (`treelineBoxes`).
  */
 export function buildColliders(): ColliderDef[] {
   const out: ColliderDef[] = []
@@ -143,12 +143,52 @@ export function buildColliders(): ColliderDef[] {
       out.push({ shape: 'cuboid', args: [o.r, hh + 0.15, len / 2 + o.r], position: [cx, g + hh, cz], rotation: [0, Math.atan2(dx, dz), 0] })
     }
   }
+  out.push(...treelineBoxes())
+  return out
+}
+
+/** The treeline's inner row that walkers meet along the steep: from s 273 to 315 on each side, 3.1 m past the edge. */
+export const TREELINE_COL = { s0: 273, s1: 315, off: 3.1 } as const
+
+/**
+ * The inner row's walker boxes: 0.9 m thick, from 0.2 m under the drawn ground to 3.8 m over it. Each runs straight
+ * between two points of the row, at most 5 m apart, as long as the row keeps within 0.15 m of that line and the drawn
+ * ground within 3 cm of it, and is tilted along that chord as runBoxes tilts a boundary's (yaw, then pitch). Level boxes
+ * of 21 m stood buried at their uphill ends on the 20–29% grade and left a ledge up to 3.9 m over the slope at their
+ * downhill ones. They run on 0.6 m past the row's ends and 0.3 m past each joint, so the joints stay shut to the top
+ * where the grade changes and the boxes' end faces lean apart.
+ */
+export function treelineBoxes(): ColliderDef[] {
+  const { s0: S0, s1: S1, off } = TREELINE_COL
+  const out: ColliderDef[] = []
+  const pt = (s: number, side: number): V3 => {
+    const [x, z] = rowXZ(s, side, off)
+    return [x, meshH(x, z), z]
+  }
+  // does the line from the row at sa to the row at sb keep to the row and the drawn ground?
+  const fits = (side: number, sa: number, sb: number) => {
+    const a = pt(sa, side), b = pt(sb, side), dx = b[0] - a[0], dz = b[2] - a[2], len = Math.hypot(dx, dz)
+    if (len > 5) return false
+    for (let s = sa + 0.25; s < sb - 1e-6; s += 0.25) {
+      const [x, y, z] = pt(s, side), t = ((x - a[0]) * dx + (z - a[2]) * dz) / (len * len)
+      if (Math.abs((x - a[0]) * dz - (z - a[2]) * dx) / len > 0.15 || Math.abs(y - (a[1] + (b[1] - a[1]) * t)) > 0.03) return false
+    }
+    return true
+  }
   for (const side of [-1, 1])
-    for (const [s0, s1] of [[273, 294], [294, 315]]) {
-      const [ax, az] = rowXZ(s0, side, 3.1), [bx, bz] = rowXZ(s1, side, 3.1)
-      const dx = bx - ax, dz = bz - az, len = Math.hypot(dx, dz)
-      const g = Math.min(groundHeight(ax, az), groundHeight(bx, bz))
-      out.push({ shape: 'cuboid', args: [0.45, 2, len / 2 + 0.6], position: [(ax + bx) / 2, g + 1.8, (az + bz) / 2], rotation: [0, Math.atan2(dx, dz), 0] })
+    for (let sa: number = S0; sa < S1 - 1e-6; ) {
+      let sb = Math.min(S1, sa + 0.5)
+      while (sb < S1 - 1e-6 && fits(side, sa, Math.min(S1, sb + 0.5))) sb = Math.min(S1, sb + 0.5)
+      const a = pt(sa, side), b = pt(sb, side)
+      const dx = b[0] - a[0], dy = b[1] - a[1], dz = b[2] - a[2], slant = Math.hypot(dx, dy, dz), len = Math.hypot(dx, dz)
+      const ea = sa === S0 ? 0.6 : 0.3, eb = sb >= S1 - 1e-6 ? 0.6 : 0.3
+      // the axis from a (less ea) to b (plus eb), with the centre 1.8 m up the box's tilted y from it
+      const th = Math.atan2(dy, len), m = (eb - ea) / 2 / slant, up = 1.8
+      const cx = (a[0] + b[0]) / 2 + dx * m - (dx / len) * Math.sin(th) * up
+      const cy = (a[1] + b[1]) / 2 + dy * m + Math.cos(th) * up
+      const cz = (a[2] + b[2]) / 2 + dz * m - (dz / len) * Math.sin(th) * up
+      out.push({ shape: 'cuboid', args: [0.45, 2, (slant + ea + eb) / 2], position: [cx, cy, cz], rotation: [-th, Math.atan2(dx, dz), 0, 'YXZ'] })
+      sa = sb
     }
   return out
 }
