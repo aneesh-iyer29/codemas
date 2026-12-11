@@ -9,19 +9,24 @@
 -- sled_tokens: the run tokens. start_sled_run() hands one out at each push-off, and record_sled_run takes it back
 -- with the time. No client reads it.
 --
--- start_sled_run() answers a new token. Each player keeps at most their 8 newest, none older than an hour.
+-- start_sled_run() answers a new token. Each player keeps at most their 8 newest, none older than an hour, and
+-- record_sled_run times nothing with one older than that either.
 -- record_sled_run(p_token, p_ms, p_crashes, p_assist) records one arrival on today's day (current_day(), server time)
 -- and answers { day, best_ms, runs, timed, rank }: rank is 1 + how many beat best_ms today, null without a time.
 -- What a direct call can do, even in a loop:
 --   - A time counts only with no assist and with a token of the caller's that was handed out at least as long ago as
---     the time claims, less 5 s: start_sled_run's trip may be slower than this one, a cold connection's first call
---     especially. The token is used up, whatever comes of the time. The client times the run on the physics clock,
---     which runs no faster than the wall clock. Without such a token the arrival still counts, with no time
---     (timed false): a token that never came back from a push-off made offline costs the time, not the door.
---   - A time claimed sooner than its token allows, or under 40 s or over 10 minutes, is refused (BAD_TIME). The
---     physical floor is about 44 s (sled-sim). A refusal keeps nothing, so the token stays for another try.
+--     the time claims, less 5 s, and within the hour: start_sled_run's trip may be slower than this one, a cold
+--     connection's first call especially. The token is used up, whatever comes of the time. The client times the run
+--     on the physics clock, which runs no faster than the wall clock. Without such a token the arrival still counts,
+--     with no time (timed false): a token that never came back from a push-off made offline costs the time, not the
+--     door.
+--   - A time claimed sooner than its token allows, or under 40 s or over 10 minutes, is refused (BAD_TIME). Kicking
+--     off the platform, the fastest line found takes about 40.3 s with the course's obstacles left out and about
+--     42.4 s on the course (the review's searches), so 40 s refuses no real run, with little room: a change that
+--     speeds the sled up has to keep its kicking floor above it (sled-sim). A refusal keeps nothing, so the token
+--     stays: the client sends the arrival again untimed (api.ts), and the door still opens.
 --   - At most one arrival every 25 s (TOO_SOON), under the caller's row lock, so parallel calls queue and then fail.
---     A real run takes over 44 s.
+--     A real run takes over 40 s.
 --   - Only known values: p_assist 0..2, p_crashes 0..1000 (BAD_INPUT). Nothing takes JSON in.
 --   - NOT_RELEASED before the edition's Day 1 (current_day() is 0 until then), NO_PROFILE without a profile.
 -- The client trusts itself (find_question has no location check either): this keeps out only nonsense, replays and
@@ -95,8 +100,10 @@ begin
   insert into sled_runs (user_id, day) values (v_uid, v_day) on conflict (user_id, day) do nothing;
   select * into r from sled_runs where user_id = v_uid and day = v_day for update;
   if r.runs > 0 and r.updated_at > now() - interval '25 seconds' then raise exception 'TOO_SOON'; end if;
+  -- the token is used up whatever comes of the time; one over an hour old vouches for nothing (start_sled_run
+  -- prunes those too, but only at the caller's next start)
   delete from sled_tokens where token = p_token and user_id = v_uid returning issued_at into v_issued;
-  if p_assist = 0 and p_ms is not null and v_issued is not null then
+  if p_assist = 0 and p_ms is not null and v_issued > now() - interval '1 hour' then
     if now() - v_issued < (p_ms - 5000) * interval '1 millisecond' then raise exception 'BAD_TIME'; end if;
     v_ms := p_ms;
   end if;
@@ -193,8 +200,10 @@ begin
   insert into sled_runs (user_id, day) values (v_uid, v_day) on conflict (user_id, day) do nothing;
   select * into r from sled_runs where user_id = v_uid and day = v_day for update;
   if r.runs > 0 and r.updated_at > now() - interval '25 seconds' then raise exception 'TOO_SOON'; end if;
+  -- the token is used up whatever comes of the time; one over an hour old vouches for nothing (start_sled_run
+  -- prunes those too, but only at the caller's next start)
   delete from sled_tokens where token = p_token and user_id = v_uid returning issued_at into v_issued;
-  if p_assist = 0 and p_ms is not null and v_issued is not null then
+  if p_assist = 0 and p_ms is not null and v_issued > now() - interval '1 hour' then
     if now() - v_issued < (p_ms - 5000) * interval '1 millisecond' then raise exception 'BAD_TIME'; end if;
     v_ms := p_ms;
   end if;
@@ -234,3 +243,9 @@ revoke execute on function live.start_sled_run(), live.record_sled_run(uuid, int
 grant execute on function live.start_sled_run(), live.record_sled_run(uuid, int, int, int), live.my_sled()
   to authenticated;
 grant execute on function live.sled_board() to anon, authenticated;
+
+-- service_role, the dashboard's and scripts' key, keeps in live what Supabase gives it in public (as 0003 and 0008 do)
+grant all on live.sled_runs, live.sled_tokens to service_role;
+grant execute on function live.start_sled_run(), live.record_sled_run(uuid, int, int, int), live.my_sled(),
+                          live.sled_board()
+  to service_role;

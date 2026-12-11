@@ -79,7 +79,7 @@ grant execute on function pg_temp.fails(text, text), pg_temp.own(text), pg_temp.
 
 -- 0. What each role may run, and the board's shape: names, times and days, nothing else.
 do $t$
-declare f text;
+declare f text; p text;
 begin
   foreach f in array array['public', 'live'] loop
     if pg_get_function_result(format('%s.sled_board()', f)::regprocedure) <> 'TABLE(username text, best_ms integer, day integer)' then
@@ -99,7 +99,25 @@ begin
        or has_table_privilege('anon', format('%s.sled_tokens', f), 'select') or has_table_privilege('authenticated', format('%s.sled_tokens', f), 'select') then
       raise exception 'FAIL: a client may read %''s sled tables', f;
     end if;
+    -- service_role (the dashboard's and scripts' key) reaches everything in both editions
+    foreach p in array array['select', 'insert', 'update', 'delete'] loop
+      if not has_table_privilege('service_role', format('%s.sled_runs', f), p)
+         or not has_table_privilege('service_role', format('%s.sled_tokens', f), p) then
+        raise exception 'FAIL: service_role may not % in %''s sled tables', p, f;
+      end if;
+    end loop;
+    if not has_function_privilege('service_role', format('%s.start_sled_run()', f), 'execute')
+       or not has_function_privilege('service_role', format('%s.record_sled_run(uuid, int, int, int)', f), 'execute')
+       or not has_function_privilege('service_role', format('%s.my_sled()', f), 'execute')
+       or not has_function_privilege('service_role', format('%s.sled_board()', f), 'execute') then
+      raise exception 'FAIL: service_role may not run %''s sled functions', f;
+    end if;
   end loop;
+  -- and nothing is granted to PUBLIC, in either edition
+  if exists (select 1 from pg_proc p, aclexplode(coalesce(p.proacl, acldefault('f', p.proowner))) a
+             where p.proname in ('start_sled_run', 'record_sled_run', 'my_sled', 'sled_board') and a.grantee = 0) then
+    raise exception 'FAIL: PUBLIC may run a sled function';
+  end if;
 end $t$;
 
 -- 1. Signed out: no riding in either edition, and no reading the tables; the board only.
@@ -366,6 +384,73 @@ begin
      + (select count(*) from public.sled_tokens where user_id = u) + (select count(*) from live.sled_tokens where user_id = u) > 0 then
     raise exception 'FAIL: a deleted profile left sled rows or tokens';
   end if;
+end $t$;
+
+-- 8. The edges, to the millisecond: the floor and the 5 s of slack, the 25 s rule, a token's hour; an untimed arrival
+-- uses its token up too.
+set local role authenticated;
+do $t$
+declare k uuid; j jsonb;
+begin
+  perform pg_temp.act('t1');
+  perform pg_temp.unsoon();
+  -- 40.000 s on a token 35.000 s old counts; on one 34.999 s old it is BAD_TIME, and the token stays
+  k := pg_temp.tok(34.999);
+  perform pg_temp.fails(format('select public.record_sled_run(%L, 40000, 0, 0)', k), 'BAD_TIME');
+  if pg_temp.val(format('select count(*) from public.sled_tokens where token = %L', k)) <> '1' then
+    raise exception 'FAIL: a refused 40 s time used up its token';
+  end if;
+  perform pg_temp.own(format('update public.sled_tokens set issued_at = now() - interval ''35 seconds'' where token = %L', k));
+  j := public.record_sled_run(k, 40000, 0, 0);
+  if j ->> 'timed' <> 'true' or (j ->> 'best_ms')::int <> 40000 then
+    raise exception 'FAIL: 40.000 s on a token 35 s old answered %', j;
+  end if;
+  -- 24.999 s after an arrival is TOO_SOON; 25.000 s goes through
+  perform pg_temp.own('update public.sled_runs set updated_at = now() - interval ''24.999 seconds''');
+  perform pg_temp.fails($q$select public.record_sled_run(null, null, 0, 2)$q$, 'TOO_SOON');
+  perform pg_temp.own('update public.sled_runs set updated_at = now() - interval ''25 seconds''');
+  perform public.record_sled_run(null, null, 0, 2);
+  -- an arrival with no time and no assist uses its token up
+  perform pg_temp.unsoon();
+  k := pg_temp.tok(60);
+  j := public.record_sled_run(k, null, 0, 0);
+  if j ->> 'timed' <> 'false' or pg_temp.val(format('select count(*) from public.sled_tokens where token = %L', k)) <> '0' then
+    raise exception 'FAIL: an untimed arrival answered % or kept its token', j;
+  end if;
+  -- a token 59 min 59 s old still times a run; one 60 min 1 s old times nothing, and is used up all the same
+  perform pg_temp.unsoon();
+  k := pg_temp.tok(3599);
+  j := public.record_sled_run(k, 50000, 0, 0);
+  if j ->> 'timed' <> 'true' then raise exception 'FAIL: a token 59:59 old answered %', j; end if;
+  perform pg_temp.unsoon();
+  k := pg_temp.tok(3601);
+  j := public.record_sled_run(k, 50000, 0, 0);
+  if j ->> 'timed' <> 'false' or pg_temp.val(format('select count(*) from public.sled_tokens where token = %L', k)) <> '0' then
+    raise exception 'FAIL: a token over an hour old answered % or was kept', j;
+  end if;
+end $t$;
+reset role;
+
+-- 9. Deleting a day: live's is refused while a sled row stands on it (its key restricts), the beta's takes its sled
+-- rows with it (an admin's edit, with edit_beta on).
+do $t$
+declare t1 uuid := current_setting('sled.t1')::uuid; d int; c text;
+begin
+  insert into live.sled_runs (user_id, day, runs) values (t1, 1, 1);
+  begin
+    delete from live.questions where day = 1;
+    raise exception 'FAIL: a live day with a sled row was deleted';
+  exception when foreign_key_violation then
+    get stacked diagnostics c = constraint_name;
+    if c <> 'sled_runs_day_fkey' then raise exception 'FAIL: deleting a live day was refused by %, not the sled''s key', c; end if;
+  end;
+  d := (select min(day) from public.questions where day <> public.current_day());
+  if d is null then raise exception 'FAIL: the stack has only one beta day'; end if;
+  insert into public.sled_runs (user_id, day, runs) values (t1, d, 1);
+  perform set_config('codemas.edit_beta', 'on', true);
+  delete from public.questions where day = d;
+  perform set_config('codemas.edit_beta', '', true);
+  if exists (select 1 from public.sled_runs where day = d) then raise exception 'FAIL: deleting a beta day left its sled rows'; end if;
 end $t$;
 
 select 'sled db.sql: all checks passed' as result;
