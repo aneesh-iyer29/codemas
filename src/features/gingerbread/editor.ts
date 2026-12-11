@@ -1,0 +1,449 @@
+/**
+ * The decorating editor (gingerbread.md §3.6–§3.7, §9.3): the house on the table, its operations, undo and redo (200
+ * each), the draft autosave (kv `gb:draft:<uid>`, 500 ms after the last change), the draft card's choice, and Bake.
+ * A zustand store with no React or three.js in it: `createEditor(deps)` makes one (tests pass their own), and
+ * `gameEditor()` is the game's, made on first use over the kernel, the backend and the activity events.
+ *
+ * Every edit is one Op. `applyOp` applies it, and undo applies it backwards:
+ * - add, remove: one piece at its index;
+ * - set: one piece before and after (a move, a rotation or a recolour; a move is one set, committed on release);
+ * - shell: the shell before and after, with every piece before and after (remapPieces keeps, nudges or removes each
+ *   one), so undo puts back the exact pieces at their exact indices;
+ * - replace: the whole house before and after (start over, a starter, or the draft from last time).
+ */
+import { create, type StoreApi, type UseBoundStore } from 'zustand'
+import { kernel, sendActivityEvent } from '../../activity'
+import type { LocalKV } from '../../lib/kv'
+import { gingerbreadApi } from './api'
+import {
+  AUTOSAVE_MS,
+  BAKE_COOLDOWN,
+  CANDY,
+  EXTRA_MAX,
+  UNDO_MAX,
+  cleanName,
+  cloneBody,
+  houseHash,
+  isLine,
+  parseHouse,
+  parsePiece,
+  parseShell,
+  serializeHouse,
+  starter,
+  type HouseBody,
+  type PieceV1,
+  type ShellV1,
+  type StarterKind,
+} from './format'
+import { houseNameProblem, NAME_BLOCKED } from './moderation'
+import { canPlace, keepOnShell, remapPieces, snap, type PlaceCheck, type SurfaceHit } from './surfaces'
+import type { GingerbreadApi } from './types'
+
+export type Tool = 'place' | 'erase'
+export type Sheet = null | 'name' | 'draft' | 'startOver' | 'colour'
+export type Status = 'new' | 'draft' | 'baking' | 'baked'
+export type Op =
+  | { t: 'add'; i: number; p: PieceV1 }
+  | { t: 'remove'; i: number; p: PieceV1 }
+  | { t: 'set'; i: number; before: PieceV1; after: PieceV1 }
+  | { t: 'shell'; before: ShellV1; after: ShellV1; prev: PieceV1[]; next: PieceV1[]; removed: [number, PieceV1][] }
+  | { t: 'replace'; before: HouseBody; after: HouseBody }
+export type BakeResult = { ok: true; rev: number; hidden: boolean } | { ok: false; error: string; message?: string }
+
+/** What the editor needs from the game, so tests can give it their own. */
+export interface EditorDeps {
+  /** The signed-in player's id, or null. */
+  userId(): string | null
+  /** Device storage, for the draft. */
+  kv: Pick<LocalKV, 'read' | 'write'>
+  api: Pick<GingerbreadApi, 'mine' | 'save'>
+  /** Runs `f` once after `ms` and returns the cancel. */
+  later(f: () => void, ms: number): () => void
+  /** Epoch ms, for the bake cooldown. */
+  now(): number
+  /** An activity event to everyone else (sendActivityEvent). */
+  event(name: string, payload: unknown): void
+}
+
+export interface EditorState {
+  station: number
+  house: HouseBody
+  /** The baked house's name ('' before the first bake). */
+  name: string
+  baked: { rev: number; hash: string } | null
+  status: Status
+  tool: Tool
+  /** The kind, extra, colour and rotation new pieces get. */
+  kind: number
+  extra: number
+  color: number
+  rot: number
+  selected: number | null
+  undo: Op[]
+  redo: Op[]
+  sheet: Sheet
+  /** The draft from last time while the draft card asks about it. */
+  pending: HouseBody | null
+  /** Loads the baked house and the draft, and decides whether the draft card shows. */
+  open(station: number): Promise<void>
+  /** Ends a move and writes a waiting draft at once. */
+  close(): void
+  select(i: number | null): void
+  setTool(t: Tool): void
+  /** The kind for new pieces, with its extra (a line's length in quarter metres, a size or a style; clamped). */
+  setKind(kind: number, extra?: number): void
+  setSheet(s: Sheet): void
+  /** A new piece where the ray hit, snapped (`fine`: the eighth-metre grid), if the rules allow it. */
+  place(hit: SurfaceHit, fine?: boolean): PlaceCheck
+  /** Moves piece `i` to the hit while the pointer is down (a preview): `commitMove` makes it one set. */
+  move(i: number, hit: SurfaceHit, fine?: boolean): PlaceCheck
+  commitMove(): void
+  cancelMove(): void
+  /** Turns the selected piece by an eighth (or, with none selected, the rotation for new pieces). */
+  rotate(dir: 1 | -1): PlaceCheck
+  /** Recolours the selected piece (or, with none selected, sets the colour for new pieces). */
+  recolor(color: number): void
+  remove(i: number): void
+  /** A shell change (clamped as parseShell does) and its effect on the pieces; how many came off. */
+  setShell(patch: Partial<ShellV1>): { removed: number }
+  applyStarter(kind: StarterKind): void
+  /** The draft card: go on with the draft (one undoable replace), or keep the baked house and forget the draft. */
+  keepDraft(): void
+  dropDraft(): void
+  undoOp(): void
+  redoOp(): void
+  bake(name: string): Promise<BakeResult>
+  /** Esc: closes the open sheet or popover and returns true, else false (the framework then ends the activity). */
+  escape(): boolean
+}
+
+export const draftKey = (uid: string) => `gb:draft:${uid}`
+
+const copy = (p: PieceV1) => [...p] as PieceV1
+const samePiece = (a: PieceV1, b: PieceV1) => a.length === b.length && a.every((x, i) => x === b[i])
+const isObj = (x: unknown): x is Record<string, unknown> => typeof x === 'object' && x !== null && !Array.isArray(x)
+
+/** `op` applied to `h`, or undone when `back`, as a new house. Neither `h` nor `op` changes. */
+export function applyOp(h: HouseBody, op: Op, back = false): HouseBody {
+  const pieces = h.pieces.slice()
+  switch (op.t) {
+    case 'add':
+    case 'remove':
+      if ((op.t === 'add') !== back) pieces.splice(op.i, 0, copy(op.p))
+      else pieces.splice(op.i, 1)
+      return { v: 1, shell: h.shell, pieces }
+    case 'set':
+      pieces[op.i] = copy(back ? op.before : op.after)
+      return { v: 1, shell: h.shell, pieces }
+    case 'shell':
+      return { v: 1, shell: { ...(back ? op.before : op.after) }, pieces: (back ? op.prev : op.next).map(copy) }
+    case 'replace':
+      return cloneBody(back ? op.before : op.after)
+  }
+}
+
+/** A piece of kind `kind` at (surface, u, v) as the server would take it, or null where that kind can't go. */
+function makePiece(sh: ShellV1, kind: number, s: number, u: number, v: number, rot: number, color: number, extra: number) {
+  return parsePiece(sh, EXTRA_MAX[kind] < 0 ? [kind, s, u, v, rot, color] : [kind, s, u, v, rot, color, extra])
+}
+
+const OFF: PlaceCheck = { ok: false, reason: 'surface' }
+
+export function createEditor(deps: EditorDeps): UseBoundStore<StoreApi<EditorState>> {
+  // the player open() loaded for: drafts are written under their id only
+  let owner: string | null = null
+  // the house a player with nothing baked starts from: 'new' until it changes
+  let startHash = ''
+  let baking = false
+  let nextBake = 0
+  let moving: { i: number; before: PieceV1 } | null = null
+  let cancelSave: (() => void) | null = null
+
+  return create<EditorState>()((set, get) => {
+    const statusOf = (h: HouseBody, baked = get().baked): Status => {
+      if (baking) return 'baking'
+      const hash = houseHash(h)
+      if (baked) return hash === baked.hash ? 'baked' : 'draft'
+      return hash === startHash ? 'new' : 'draft'
+    }
+
+    /** Writes the draft now: the house and the rev it was based on, or nothing once it's the baked house. */
+    const flush = () => {
+      cancelSave?.()
+      cancelSave = null
+      if (!owner || deps.userId() !== owner) return
+      const { house, baked } = get()
+      if (baked && houseHash(house) === baked.hash) deps.kv.write(draftKey(owner), undefined)
+      else deps.kv.write(draftKey(owner), { house: JSON.parse(serializeHouse(house)), baseRev: baked?.rev ?? 0 })
+    }
+    const changed = (house: HouseBody, more: Partial<EditorState> = {}) => {
+      set({ house, status: statusOf(house), ...more })
+      cancelSave?.()
+      cancelSave = deps.later(flush, AUTOSAVE_MS)
+    }
+    /** Applies a new op: undo grows (200 at most), redo empties, the selection goes where indices moved. */
+    const push = (op: Op, more: Partial<EditorState> = {}) => {
+      settle()
+      const s = get()
+      changed(applyOp(s.house, op), { undo: [...s.undo, op].slice(-UNDO_MAX), redo: [], ...more })
+    }
+    /** A move still under way becomes its set first, so an op never lands on a preview. */
+    const settle = () => {
+      if (!moving) return
+      const { i, before } = moving
+      moving = null
+      const s = get()
+      const after = s.house.pieces[i]
+      if (!after || samePiece(after, before)) return
+      changed(s.house, { undo: [...s.undo, { t: 'set', i, before, after } as Op].slice(-UNDO_MAX), redo: [] })
+    }
+    const readDraft = (uid: string): HouseBody | null => {
+      const raw = deps.kv.read<unknown>(draftKey(uid), null)
+      if (!isObj(raw)) return null
+      const h = parseHouse(raw.house)
+      return h ? keepOnShell({ v: 1, shell: h.shell, pieces: h.pieces }) : null
+    }
+
+    return {
+      station: 0,
+      house: starter('blank'),
+      name: '',
+      baked: null,
+      status: 'new',
+      tool: 'place',
+      kind: 0,
+      extra: 0,
+      color: 0,
+      rot: 0,
+      selected: null,
+      undo: [],
+      redo: [],
+      sheet: null,
+      pending: null,
+
+      async open(station) {
+        if (cancelSave) flush()
+        moving = null
+        baking = false
+        const uid = deps.userId()
+        const mine = uid ? await deps.api.mine() : null
+        owner = uid
+        const fresh = starter('blank')
+        startHash = houseHash(fresh)
+        const baked = mine ? { rev: mine.rev, hash: houseHash(mine.body) } : null
+        const base = mine ? cloneBody(mine.body) : fresh
+        const draft = uid ? readDraft(uid) : null
+        const differs = !!draft && houseHash(draft) !== houseHash(base)
+        // with a baked house, the card asks; with none, the draft is simply the house
+        const house = differs && !baked ? draft! : base
+        const ask = differs && !!baked
+        set({
+          station,
+          house,
+          name: mine?.name ?? '',
+          baked,
+          status: statusOf(house, baked),
+          tool: 'place',
+          selected: null,
+          undo: [],
+          redo: [],
+          sheet: ask ? 'draft' : null,
+          pending: ask ? draft : null,
+        })
+      },
+
+      close() {
+        get().cancelMove()
+        if (cancelSave) flush()
+      },
+
+      select(i) {
+        set({ selected: i !== null && i >= 0 && i < get().house.pieces.length ? i : null })
+      },
+      setTool(tool) {
+        set({ tool, selected: tool === 'erase' ? null : get().selected })
+      },
+      setKind(kind, extra) {
+        const max = EXTRA_MAX[kind] ?? -1
+        const lo = isLine(kind) ? 1 : 0
+        const ex = max < 0 ? 0 : Math.min(max, Math.max(lo, extra ?? (isLine(kind) ? 4 : 0)))
+        set({ kind, extra: ex })
+      },
+      setSheet(sheet) {
+        set({ sheet })
+      },
+
+      place(hit, fine = false) {
+        const s = get()
+        const [u, v] = snap(s.house.shell, hit, s.kind, fine, s.extra)
+        const p = makePiece(s.house.shell, s.kind, hit.surface, u, v, s.rot, s.color, s.extra)
+        if (!p) return OFF
+        const check = canPlace(s.house, p)
+        if (check.ok) push({ t: 'add', i: s.house.pieces.length, p })
+        return check
+      },
+      move(i, hit, fine = false) {
+        const s = get()
+        const cur = s.house.pieces[i]
+        if (!cur) return OFF
+        if (moving && moving.i !== i) settle()
+        if (!moving) moving = { i, before: cur }
+        const [u, v] = snap(s.house.shell, hit, cur[0], fine, cur[6] ?? 0)
+        const q = makePiece(s.house.shell, cur[0], hit.surface, u, v, cur[4], cur[5], cur[6] ?? 0)
+        if (!q) return OFF
+        const check = canPlace(s.house, q, i)
+        if (check.ok && !samePiece(q, cur)) {
+          const pieces = s.house.pieces.slice()
+          pieces[i] = q
+          set({ house: { v: 1, shell: s.house.shell, pieces } })
+        }
+        return check
+      },
+      commitMove() {
+        settle()
+      },
+      cancelMove() {
+        if (!moving) return
+        const { i, before } = moving
+        moving = null
+        const s = get()
+        if (!s.house.pieces[i]) return
+        const pieces = s.house.pieces.slice()
+        pieces[i] = copy(before)
+        set({ house: { v: 1, shell: s.house.shell, pieces } })
+      },
+
+      rotate(dir) {
+        settle()
+        const s = get()
+        if (s.selected === null) {
+          set({ rot: (s.rot + dir + 8) % 8 })
+          return { ok: true }
+        }
+        const p = s.house.pieces[s.selected]
+        const q = copy(p)
+        q[4] = (p[4] + dir + 8) % 8
+        const check = canPlace(s.house, q, s.selected)
+        if (check.ok) push({ t: 'set', i: s.selected, before: p, after: q })
+        return check
+      },
+      recolor(color) {
+        settle()
+        const c = Math.max(0, Math.min(CANDY.length - 1, Math.round(color)))
+        const s = get()
+        if (s.selected === null) return set({ color: c })
+        const p = s.house.pieces[s.selected]
+        if (p[5] === c) return
+        const q = copy(p)
+        q[5] = c
+        push({ t: 'set', i: s.selected, before: p, after: q })
+      },
+      remove(i) {
+        settle()
+        const s = get()
+        const p = s.house.pieces[i]
+        if (!p) return
+        const sel = s.selected
+        push({ t: 'remove', i, p }, { selected: sel === null || sel === i ? null : sel > i ? sel - 1 : sel })
+      },
+      setShell(patch) {
+        settle()
+        const s = get()
+        const next = parseShell({ ...s.house.shell, ...patch })
+        const cur = s.house.shell as unknown as Record<string, unknown>
+        if (Object.entries(next).every(([k, x]) => cur[k] === x)) return { removed: 0 }
+        const r = remapPieces(s.house.shell, next, s.house.pieces)
+        const op: Op = { t: 'shell', before: { ...s.house.shell }, after: next, prev: s.house.pieces, next: r.pieces, removed: r.removed }
+        push(op, { selected: null })
+        return { removed: r.removed.length }
+      },
+      applyStarter(kind) {
+        push({ t: 'replace', before: get().house, after: starter(kind) }, { selected: null, sheet: null })
+      },
+
+      keepDraft() {
+        const { pending, house } = get()
+        if (!pending) return set({ sheet: null })
+        push({ t: 'replace', before: house, after: pending }, { pending: null, sheet: null, selected: null })
+      },
+      dropDraft() {
+        set({ pending: null, sheet: null })
+        if (owner && deps.userId() === owner) deps.kv.write(draftKey(owner), undefined)
+      },
+
+      undoOp() {
+        settle()
+        const s = get()
+        const op = s.undo[s.undo.length - 1]
+        if (!op) return
+        const redo = [...s.redo, op].slice(-UNDO_MAX)
+        changed(applyOp(s.house, op, true), { undo: s.undo.slice(0, -1), redo, selected: null })
+      },
+      redoOp() {
+        settle()
+        const s = get()
+        const op = s.redo[s.redo.length - 1]
+        if (!op) return
+        const undo = [...s.undo, op].slice(-UNDO_MAX)
+        changed(applyOp(s.house, op), { redo: s.redo.slice(0, -1), undo, selected: null })
+      },
+
+      async bake(raw) {
+        settle()
+        if (baking) return { ok: false, error: 'BUSY' }
+        const uid = deps.userId()
+        if (!uid) return { ok: false, error: 'NOT_SIGNED_IN' }
+        if (deps.now() < nextBake) return { ok: false, error: 'RATE_LIMITED' }
+        const body = get().house
+        const text = serializeHouse(body)
+        // the round trip, and keepOnShell as both backends run it (they refuse a body it changes)
+        const round = parseHouse(text)
+        if (!round || serializeHouse(round) !== text || serializeHouse(keepOnShell(round)) !== text) {
+          return { ok: false, error: 'BAD_HOUSE' }
+        }
+        const problem = houseNameProblem(raw)
+        if (problem) return { ok: false, error: problem === NAME_BLOCKED ? 'NAME_NOT_ALLOWED' : 'BAD_NAME', message: problem }
+        baking = true
+        set({ status: 'baking' })
+        try {
+          const r = await deps.api.save(raw, body)
+          nextBake = deps.now() + BAKE_COOLDOWN
+          baking = false
+          // edits made while it baked stay a draft
+          const baked = { rev: r.rev, hash: houseHash(body) }
+          set({ baked, name: cleanName(raw), status: statusOf(get().house, baked) })
+          if (owner === uid) flush()
+          deps.event('gb', { o: uid, r: r.rev })
+          return { ok: true, rev: r.rev, hidden: r.hidden }
+        } catch (e) {
+          baking = false
+          set({ status: statusOf(get().house) })
+          return { ok: false, error: e instanceof Error ? e.message : 'ERROR' }
+        }
+      },
+
+      escape() {
+        if (!get().sheet) return false
+        set({ sheet: null })
+        return true
+      },
+    }
+  })
+}
+
+let game: UseBoundStore<StoreApi<EditorState>> | null = null
+
+/** The game's editor, over the kernel's storage and player, the edition's backend and the activity events. */
+export function gameEditor(): UseBoundStore<StoreApi<EditorState>> {
+  return (game ??= createEditor({
+    userId: () => kernel.userId(),
+    kv: kernel.kv,
+    api: gingerbreadApi,
+    later: (f, ms) => {
+      const t = setTimeout(f, ms)
+      return () => clearTimeout(t)
+    },
+    now: () => Date.now(),
+    event: sendActivityEvent,
+  }))
+}
