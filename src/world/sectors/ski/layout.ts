@@ -70,11 +70,14 @@ export function meshH(x: number, z: number) {
   return c + (at(ix, iz + 1) - c) * (1 - u) + (at(ix + 1, iz) - c) * (1 - w)
 }
 
-/** The lowest drawn ground under a prop's feet at local (x, z) points, the prop at (x, z) turned to yaw: seat it there and none floats. */
-export function lowestDrawn(x: number, z: number, yaw: number, feet: readonly (readonly [number, number])[]) {
+/**
+ * The lowest drawn ground under a prop's feet at local (x, z) points, the prop at (x, z) turned to yaw: seat it there
+ * and none floats. `top` is the surface to seat on: the ground's mesh, or the groomed decal over it (groomedCells.ts).
+ */
+export function lowestDrawn(x: number, z: number, yaw: number, feet: readonly (readonly [number, number])[], top: (x: number, z: number) => number = meshH) {
   const c = Math.cos(yaw), s = Math.sin(yaw)
   let m = Infinity
-  for (const [lx, lz] of feet) m = Math.min(m, meshH(x + lx * c + lz * s, z - lx * s + lz * c))
+  for (const [lx, lz] of feet) m = Math.min(m, top(x + lx * c + lz * s, z - lx * s + lz * c))
   return m
 }
 

@@ -9,40 +9,21 @@ import * as THREE from 'three'
 import { biomeColor } from '../../Ground'
 import { groundHeight } from '../../shape'
 import { snowNormal } from '../../textures'
-import { groomAt } from '../biomes/ski'
-import { railClear } from '../../rail/clear'
+import { DECAL, decalCell, groomCorner } from './groomedCells'
 
-const SIZE = 1760 // the ground plane (Ground.tsx: 2 * (PLAY_RADIUS + 320)), 440 segments of 4 m
-const STEP = 4
+const SIZE = DECAL.size // the ground plane (Ground.tsx: 2 * (PLAY_RADIUS + 320)), 440 segments of 4 m
+const STEP = DECAL.step
 const HALF = SIZE / 2
-const DEG = Math.PI / 180
 
 function buildGeometry() {
   // the grid cells (ix, iz) of the wedge whose corners are groomed
   const ix0 = Math.floor((96 + HALF) / STEP), ix1 = Math.ceil((566 + HALF) / STEP)
   const iz0 = Math.floor((-150 + HALF) / STEP), iz1 = Math.ceil((150 + HALF) / STEP)
   const W = ix1 - ix0 + 4
-  const groom = new Map<number, number>()
   const key = (ix: number, iz: number) => (iz - iz0 + 1) * W + (ix - ix0 + 1)
-  const g = (ix: number, iz: number) => {
-    const k = key(ix, iz)
-    let v = groom.get(k)
-    if (v === undefined) {
-      const x = ix * STEP - HALF, z = iz * STEP - HALF
-      const r = Math.hypot(x, z), off = Math.atan2(z, x)
-      v = r < 100 || r > 562 || Math.abs(off) > 14.6 * DEG ? 0 : groomAt(x, z, r, off)
-      groom.set(k, v)
-    }
-    return v
-  }
+  // the cells with a groomed corner, off the railway's bed (groomedCells.ts: the rule props on the decal are seated by)
   const cells = new Set<number>()
-  for (let iz = iz0; iz < iz1; iz++)
-    for (let ix = ix0; ix < ix1; ix++) {
-      if (Math.max(g(ix, iz), g(ix + 1, iz), g(ix, iz + 1), g(ix + 1, iz + 1)) <= 0.02) continue
-      // none on the railway's bed: the corduroy stops 6 m either side of the line (its deck takes the crossing)
-      if (!railClear(ix * STEP - HALF + STEP / 2, iz * STEP - HALF + STEP / 2, STEP / 2)) continue
-      cells.add(key(ix, iz))
-    }
+  for (let iz = iz0; iz < iz1; iz++) for (let ix = ix0; ix < ix1; ix++) if (decalCell(ix, iz)) cells.add(key(ix, iz))
   // a one-cell ring around them so edge vertices get the same normals as the ground
   const ring = new Set<number>(cells)
   for (const k of cells) for (let a = -1; a <= 1; a++) for (let b = -1; b <= 1; b++) ring.add(k + a * W + b)
@@ -60,7 +41,7 @@ function buildGeometry() {
     biomeColor(x, z, c)
     col.push(c.r, c.g, c.b)
     const r = Math.hypot(x, z)
-    cord.push(r * Math.atan2(z, x), g(ix, iz))
+    cord.push(r * Math.atan2(z, x), groomCorner(ix, iz))
     i = pos.length / 3 - 1
     index.set(k, i)
     return i
@@ -80,7 +61,7 @@ function buildGeometry() {
   for (const k of cells) tri(k, keep)
   geo.setIndex(keep)
   const p = geo.attributes.position as THREE.BufferAttribute
-  for (let i = 0; i < p.count; i++) p.setY(i, p.getY(i) + 0.05)
+  for (let i = 0; i < p.count; i++) p.setY(i, p.getY(i) + DECAL.lift)
   geo.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2))
   geo.setAttribute('color', new THREE.Float32BufferAttribute(col, 3))
   geo.setAttribute('cord', new THREE.Float32BufferAttribute(cord, 2))
