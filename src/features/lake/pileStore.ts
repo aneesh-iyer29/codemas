@@ -107,22 +107,35 @@ export function startPile(): void {
  * another's catch under my name, or answered my own catch here under another. My profile changed in another tab or on
  * another device, so read it again (one read at a time); "Your catch" and my count then follow the name the server
  * has. (lake_follow_me can't help: it's this tab that's behind.) A read that finds nothing new changes nothing.
+ * A read answers what the server had when it ran, which may be before what came after it: a disagreement heard while
+ * it's out reads once more after it, and a profile this tab stored meanwhile (its own save) isn't replaced by it.
  */
 let rereading = false
+/** A disagreement heard while a read was out: read once more after it. */
+let again = false
 function rereadProfile() {
   const uid = useGame.getState().user?.id
-  if (rereading || !uid) return
+  if (!uid) return
+  if (rereading) {
+    again = true
+    return
+  }
   rereading = true
+  const before = useGame.getState().profile
   void backend
     .getProfile()
     .then((p) => {
       const s = useGame.getState()
-      if (p && p.id === uid && s.user?.id === uid && (p.username !== s.profile?.username || p.avatar.coat !== s.profile?.avatar.coat))
+      if (p && p.id === uid && s.user?.id === uid && s.profile === before && (p.username !== s.profile?.username || p.avatar.coat !== s.profile?.avatar.coat))
         useGame.setState({ profile: p })
     })
     .catch(() => {})
     .finally(() => {
       rereading = false
+      if (again) {
+        again = false
+        rereadProfile()
+      }
     })
 }
 

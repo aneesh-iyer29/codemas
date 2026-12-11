@@ -119,11 +119,12 @@ test('a tab whose player was renamed elsewhere reads the profile again when the 
   await settle()
   assert.equal(reads.mock.calls.length, 0)
 
-  // the server's follow repaints my gift in slot 0 with my new name: read again, once for both of mine
+  // the server's follow repaints my gift in slot 0 with my new name: read again. Slot 2's repaint, heard while that read
+  // is out, reads once more after it
   applyChange({ slot: 0, gift: rowToGift(row(0, 'xena_new')), replaced: null, source: 'remote' })
   applyChange({ slot: 2, gift: rowToGift(row(2, 'xena_new')), replaced: null, source: 'remote' })
   await settle()
-  assert.equal(reads.mock.calls.length, 1)
+  assert.equal(reads.mock.calls.length, 2, 'the repaint heard while the first read was out reads once more, after it')
   assert.equal(useGame.getState().profile?.username, 'xena_new')
   assert.equal(isMine(usePile.getState().pile[0]), true)
   assert.equal(usePile.getState().mine, 2)
@@ -132,7 +133,7 @@ test('a tab whose player was renamed elsewhere reads the profile again when the 
   server = profile('xena_3')
   applyChange({ slot: 11, gift: rowToGift(row(11, 'xena_new')), replaced: null, source: 'remote' })
   await settle()
-  assert.equal(reads.mock.calls.length, 2)
+  assert.equal(reads.mock.calls.length, 3)
   assert.equal(useGame.getState().profile?.username, 'xena_3')
   assert.equal(isMine(usePile.getState().pile[11]), false, 'theirs, not mine')
 
@@ -140,13 +141,13 @@ test('a tab whose player was renamed elsewhere reads the profile again when the 
   server = profile('xena_4')
   applyChange({ slot: 12, gift: rowToGift(row(12, 'xena_4')), replaced: null, source: 'me' })
   await settle()
-  assert.equal(reads.mock.calls.length, 3)
+  assert.equal(reads.mock.calls.length, 4)
   assert.equal(isMine(usePile.getState().pile[12]), true)
   // a read that finds what this tab has already sets nothing
   const before = useGame.getState().profile
   applyChange({ slot: 13, gift: rowToGift(row(13, 'xena_4')), replaced: null, source: 'remote' })
   await settle()
-  assert.equal(reads.mock.calls.length, 4, 'my own catch from another device reads once')
+  assert.equal(reads.mock.calls.length, 5, 'my own catch from another device reads once')
   assert.equal(useGame.getState().profile, before)
   stopPile()
   useGame.setState({ user: null, profile: null })
@@ -176,6 +177,153 @@ test('a profile read that comes back after another player signed in here, or for
   assert.equal(useGame.getState().profile?.username, 'xena')
   stopPile()
   useGame.setState({ user: null, profile: null })
+})
+
+test("a profile read still out when this tab saves a new name doesn't put the old name back", async (t) => {
+  useGame.setState({ user: { id: 'uuid-x' }, profile: profile('xena') })
+  startPile()
+  await settle()
+  // my catch from my other device asks for my profile, and the read's SELECT runs before this tab's save commits
+  let answer!: (p: Profile | null) => void
+  const reads = t.mock.method(backend, 'getProfile', () => new Promise<Profile | null>((r) => (answer = r)))
+  applyChange({ slot: 30, gift: rowToGift(row(30, 'xena')), replaced: null, source: 'remote' })
+  await settle()
+  assert.equal(reads.mock.calls.length, 1)
+  // the save's answer lands first (ProfileForm: saveProfile, then setProfile), then the old read answers
+  useGame.getState().setProfile(profile('xena2'))
+  answer(profile('xena'))
+  await settle()
+  assert.equal(useGame.getState().profile?.username, 'xena2', "the tab's own save stays")
+  // reads after it still follow the server: the save's follow repaints that gift under xena2 (a read that finds what
+  // the tab has), then a rename elsewhere repaints it under xena3
+  let server = profile('xena2')
+  reads.mock.mockImplementation(async () => ({ ...server }))
+  applyChange({ slot: 30, gift: rowToGift(row(30, 'xena2')), replaced: null, source: 'remote' })
+  await settle()
+  assert.equal(reads.mock.calls.length, 2)
+  assert.equal(useGame.getState().profile?.username, 'xena2')
+  server = profile('xena3')
+  applyChange({ slot: 30, gift: rowToGift(row(30, 'xena3')), replaced: null, source: 'remote' })
+  await settle()
+  assert.equal(reads.mock.calls.length, 3)
+  assert.equal(useGame.getState().profile?.username, 'xena3')
+  stopPile()
+  useGame.setState({ user: null, profile: null })
+})
+
+test('a rename heard while a profile read is out, which then answers the old name, is read again after it', async (t) => {
+  t.after(() => {
+    stopPile()
+    useGame.setState({ user: null, profile: null })
+  })
+  useGame.setState({ user: { id: 'uuid-x' }, profile: profile('xena') })
+  startPile()
+  await settle()
+  let server = profile('xena')
+  const answers: (() => void)[] = []
+  const reads = t.mock.method(backend, 'getProfile', () => {
+    const p = { ...server } // the read's SELECT runs as it starts
+    return new Promise<Profile | null>((r) => answers.push(() => r(p)))
+  })
+  // my catch from another device asks for my profile, which the server still has as 'xena'
+  applyChange({ slot: 30, gift: rowToGift(row(30, 'xena')), replaced: null, source: 'remote' })
+  await settle()
+  assert.equal(reads.mock.calls.length, 1)
+  // before that read answers, I'm renamed elsewhere, and the follow repaints my gifts
+  server = profile('xena_9')
+  applyChange({ slot: 0, gift: rowToGift(row(0, 'xena_9')), replaced: null, source: 'remote' })
+  applyChange({ slot: 30, gift: rowToGift(row(30, 'xena_9')), replaced: null, source: 'remote' })
+  await settle()
+  assert.equal(reads.mock.calls.length, 1, 'one read at a time')
+  answers.shift()!()
+  await settle()
+  assert.equal(reads.mock.calls.length, 2, 'the read that answered the old name is followed by another')
+  answers.shift()!()
+  await settle()
+  assert.equal(useGame.getState().profile?.username, 'xena_9')
+  assert.equal(isMine(usePile.getState().pile[0]), true)
+  assert.equal(isMine(usePile.getState().pile[30]), true)
+})
+
+test('a profile read that fails lets the next disagreement read again, and its error goes nowhere', async (t) => {
+  t.after(() => {
+    stopPile()
+    useGame.setState({ user: null, profile: null })
+  })
+  useGame.setState({ user: { id: 'uuid-x' }, profile: profile('xena') })
+  startPile()
+  await settle()
+  const unhandled: unknown[] = []
+  const onUnhandled = (e: unknown) => unhandled.push(e)
+  process.on('unhandledRejection', onUnhandled)
+  t.after(() => process.off('unhandledRejection', onUnhandled))
+  const reads = t.mock.method(backend, 'getProfile', async (): Promise<Profile | null> => {
+    throw new Error('NETWORK')
+  })
+  applyChange({ slot: 31, gift: rowToGift(row(31, 'xena')), replaced: null, source: 'remote' })
+  await settle()
+  assert.equal(reads.mock.calls.length, 1)
+  reads.mock.mockImplementation(async () => profile('xena_10'))
+  applyChange({ slot: 0, gift: rowToGift(row(0, 'xena_10')), replaced: null, source: 'remote' })
+  await settle()
+  assert.equal(reads.mock.calls.length, 2, 'the failed read let go of the one-at-a-time guard')
+  assert.equal(useGame.getState().profile?.username, 'xena_10')
+  assert.deepEqual(unhandled, [])
+})
+
+test("another player's gift repainted under the name this tab still has for me reads my profile: it isn't mine", async (t) => {
+  t.after(() => {
+    stopPile()
+    useGame.setState({ user: null, profile: null })
+  })
+  useGame.setState({ user: { id: 'uuid-x' }, profile: profile('xena') })
+  startPile()
+  await settle()
+  assert.equal(usePile.getState().mine, 2, "'Xena' and 'XENA'")
+  // I renamed to 'xena_new' elsewhere; bob then took 'xena', and the server's follow repaints his gift in slot 1
+  const reads = t.mock.method(backend, 'getProfile', async () => profile('xena_new'))
+  applyChange({ slot: 1, gift: rowToGift(row(1, 'xena')), replaced: null, source: 'remote' })
+  await settle()
+  assert.equal(reads.mock.calls.length, 1)
+  assert.equal(useGame.getState().profile?.username, 'xena_new')
+  assert.equal(isMine(usePile.getState().pile[1]), false, "bob's, under the name I left")
+  assert.equal(usePile.getState().mine, 0, 'none under my new name until the follow repaints mine')
+  // my own catch from another device, under my name, finds only my coat changed there: the read stores it
+  reads.mock.mockImplementation(async () => ({ ...profile('xena_new'), avatar: { coat: '#123456' } as Profile['avatar'] }))
+  applyChange({ slot: 14, gift: rowToGift(row(14, 'xena_new')), replaced: null, source: 'remote' })
+  await settle()
+  assert.equal(reads.mock.calls.length, 2)
+  assert.equal(useGame.getState().profile?.avatar.coat, '#123456', 'a new coat alone is stored')
+  assert.equal(usePile.getState().mine, 1)
+})
+
+test('my gifts are recounted only when my id or username changes, not at each change to the store', async (t) => {
+  t.after(() => {
+    stopPile()
+    useGame.setState({ user: null, profile: null, mode: 'play' })
+  })
+  useGame.setState({ user: { id: 'uuid-x' }, profile: profile('xena') })
+  startPile()
+  await settle()
+  const sets = t.mock.method(usePile, 'setState')
+  // the mode, the same profile again, a new coat: nothing to recount
+  useGame.setState({ mode: 'map' })
+  useGame.setState({ mode: 'play' })
+  useGame.setState({ profile: profile('xena') })
+  useGame.setState({ profile: { ...profile('xena'), avatar: { coat: '#123456' } as Profile['avatar'] } })
+  assert.equal(sets.mock.calls.length, 0, 'no recount')
+  // a new name: one recount
+  useGame.setState({ profile: profile('xena_2') })
+  assert.equal(sets.mock.calls.length, 1)
+  assert.equal(usePile.getState().mine, 1, "'xena_2'")
+  // another account with its profile, in one change: one recount
+  useGame.setState({ user: { id: 'uuid-y' }, profile: profile('bob', 'uuid-y') })
+  assert.equal(sets.mock.calls.length, 2)
+  assert.equal(usePile.getState().mine, 1, "'bob'")
+  // signed out: one
+  useGame.setState({ user: null, profile: null })
+  assert.equal(sets.mock.calls.length, 3)
+  assert.equal(usePile.getState().mine, 0)
 })
 
 test("a switch to another player asks once, for their first read: the last player's name under the new id isn't a change", async (t) => {
