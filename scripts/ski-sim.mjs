@@ -366,19 +366,33 @@ console.log(`walk ${WALK} m/s, run ${RUN} m/s; stop floor r ${f1(STOP_MIN)}${FIR
 if (want('runs')) {
   console.log('== runs (bot follows the centre line, tucks when straight, crouches in the moguls) to the clearing')
   const routes = [
-    { name: 'Snowberry (green)', pts: ROUTE_PTS.snowberry(), fin: 404, target: [14, 16], speed: 1 },
-    { name: 'Summit Run (blue)', pts: ROUTE_PTS.summit(), fin: 404, target: [20, 22], speed: 1 },
-    { name: 'Ibex Bumps (black)', pts: ROUTE_PTS.ibex(), fin: 400, target: [RUN, 30], speed: 3 },
+    // target: the tucked peak on the run's own snow (zone), build-ski change 16: green and blue hold "about" 14–16 and
+    // 20–22 (within 1 m/s passes, saying by how much; once up to speed they stay there), the black peaks at least RUN
+    // and never past hardMax. Snowberry's last 25 m are the Summit Run's snow (the road runs into it), so its peak to
+    // the finish can be higher than the one on its own snow.
+    { name: 'Snowberry (green)', pts: ROUTE_PTS.snowberry(), fin: 404, zone: 'green', target: [14, 16], about: 1, holds: true, speed: 1 },
+    { name: 'Summit Run (blue)', pts: ROUTE_PTS.summit(), fin: 404, zone: 'blue', target: [20, 22], about: 1, holds: true, speed: 1 },
+    { name: 'Ibex Bumps (black)', pts: ROUTE_PTS.ibex(), fin: 400, zone: 'black', target: [RUN, SKI.hardMax], about: 0, speed: 3 },
   ]
   for (const R of routes) {
     for (const mode of ['tuck', 'upright']) {
       const tr = ski(R.pts, { mode, speed: R.speed })
-      const [lo, hi] = band(tr, 1e9, R.fin)
+      const [, hi] = band(tr, 1e9, R.fin)
       const tf = timeAt(tr, R.fin), t104 = timeAt(tr, 104)
       const g286 = band(tr, 286, 104)
       const ok = tr.crashes === 0
-      const pk = mode === 'tuck' ? check(hi >= R.target[0] - 0.05, `${R.name} peak ${f1(hi)} < ${R.target[0]}`) : '—'
-      console.log(`${R.name.padEnd(20)} ${mode.padEnd(7)} peak ${f1(hi).padStart(4)} (target ${R.target[0]}–${R.target[1]} ${pk})  finish ${f1(tf)} s  clearing ${f1(t104)} s  glide r286→104 ${f1(g286[0])}–${f1(g286[1])}  stop r ${f1(tr.stopR)}  air ${tr.takeoffs}/${tr.rough} rough${tr.air.length ? ` (r ${tr.air.slice(0, 4).map((a) => `${f1(a.r)} ${(a.dt ?? 0).toFixed(2)} s`).join(', ')}${tr.air.length > 4 ? ', …' : ''})` : ''}  crashes ${tr.crashes} ${check(ok, `${R.name} ${mode} crashed`)}${crashNote(tr)}`)
+      const [t0, t1] = R.target
+      let own = 0, up = false, held = Infinity
+      for (const p of tr.trace) {
+        if (p[1] < R.fin || p[4] !== R.zone) continue
+        own = Math.max(own, p[3])
+        if (p[3] >= t0) up = true
+        if (up) held = Math.min(held, p[3])
+      }
+      const out = own < t0 ? own - t0 : own > t1 ? own - t1 : 0
+      let pk = mode !== 'tuck' ? '—' : out === 0 ? 'ok' : Math.abs(out) <= R.about ? `about, ${out > 0 ? '+' : ''}${f1(out)}` : check(false, `${R.name} peak ${f1(own)} on its own snow, outside ${t0}–${t1}`)
+      if (mode === 'tuck' && R.holds) pk += `; held ≥ ${f1(held)} ${check(held >= t0 - R.about, `${R.name} fell to ${f1(held)} on its own snow, more than ${R.about} under ${t0}`)}`
+      console.log(`${R.name.padEnd(20)} ${mode.padEnd(7)} peak ${f1(hi).padStart(4)}, own snow ${f1(own).padStart(4)} (target ${t0}–${t1} ${pk})  finish ${f1(tf)} s  clearing ${f1(t104)} s  glide r286→104 ${f1(g286[0])}–${f1(g286[1])}  stop r ${f1(tr.stopR)}  air ${tr.takeoffs}/${tr.rough} rough${tr.air.length ? ` (r ${tr.air.slice(0, 4).map((a) => `${f1(a.r)} ${(a.dt ?? 0).toFixed(2)} s`).join(', ')}${tr.air.length > 4 ? ', …' : ''})` : ''}  crashes ${tr.crashes} ${check(ok, `${R.name} ${mode} crashed`)}${crashNote(tr)}`)
     }
   }
   console.log()

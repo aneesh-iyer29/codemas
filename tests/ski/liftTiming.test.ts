@@ -5,6 +5,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { chairPose, chairS, chairTau, LIFT_TIMING, liftPeriod, nextChair, rideProgress, rideTime } from '../../src/world/sectors/ski/liftTiming.ts'
+import * as timing from '../../src/world/sectors/ski/liftTiming.ts'
 import { expressRope } from '../../src/world/sectors/ski/rope.ts'
 
 test('chairlift timing', () => {
@@ -14,11 +15,10 @@ test('chairlift timing', () => {
   const ride = rideTime()
   assert.ok(ride > 42 && ride < 52, `ride ${ride.toFixed(1)} s`)
 
-  // periodic and deterministic
+  // periodic (deterministic: the next test)
   for (const T of [0, 12.34, 1e6 + 0.5, 3.1e6]) {
     for (const i of [0, 7, 31]) {
       assert.ok(Math.abs(chairS(i, T) - chairS(i, T + P)) < 1e-6 || Math.abs(Math.abs(chairS(i, T) - chairS(i, T + P)) - len) < 1e-6)
-      assert.equal(chairS(i, T), chairS(i, T))
     }
   }
   // evenly spaced in time: chair i+1 is where chair i will be P/32 s later
@@ -48,5 +48,30 @@ test('chairlift timing', () => {
     assert.ok(chair >= 0 && wait >= 0.6 && wait <= 0.6 + P / LIFT_TIMING.count + 1e-6, `wait ${wait}`)
     assert.ok(Math.abs(rideProgress(chair, T + wait)) < 1e-6)
     assert.ok(Math.abs(rideProgress(chair, T + wait + ride) - 1) < 1e-6)
+  }
+})
+
+test('chairs depend only on the chair and the world clock: not on what was asked before, nor on which copy asks', async () => {
+  type Timing = typeof timing
+  const answer = (m: Timing, i: number, T: number) => {
+    const pose = [0, 0, 0, 0], seat = [0, 0, 0, 0]
+    m.chairPose(i, T, pose)
+    m.seatPose(i, 1, T, seat)
+    return [m.chairS(i, T), m.rideProgress(i, T), m.untilLoad(i, T), ...pose, ...seat]
+  }
+  // another client: a fresh copy of the module (a query string makes one), its tables built from another first question
+  const other: Timing = await import(`${new URL('../../src/world/sectors/ski/liftTiming.ts', import.meta.url).href}?client=2`)
+  other.nextChair(777.7)
+  const out = [0, 0, 0, 0]
+  for (const T of [0, 12.34, 1e6 + 0.5, 3.1e6]) {
+    for (const i of [0, 7, 31]) {
+      const theirs = answer(other, i, T)
+      // asked here right after questions about the same chair a moment either side
+      timing.chairS(i, T + 0.5)
+      timing.rideProgress(i, T - 0.3)
+      timing.riderPlace(i, 0, T + 0.2, out)
+      timing.nextChair(T)
+      assert.deepEqual(answer(timing, i, T), theirs, `chair ${i} at T ${T}`)
+    }
   }
 })

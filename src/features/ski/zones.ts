@@ -138,7 +138,10 @@ export function zoneAt(x: number, z: number, out: ZoneSample) {
   }
   // the roads
   const q = roadNear(x, z)
-  if (q.i >= 0 && roadMask(q.i, q.d) > 0.4) {
+  // where Snowberry runs into the Summit Run (from r 467 down), a skier nearer the run's centre line than the road's
+  // is on the run: blue skiers keep the run's speed down their own line, and green ones the road's down theirs
+  const onBlue = q.i >= 0 && ROADS[q.i].id === 'snowberry' && inRun(blue, r, lat, 2) && Math.abs(lat - blue.lat(r)) + 1 < q.d
+  if (q.i >= 0 && roadMask(q.i, q.d) > 0.4 && !onBlue) {
     if (ROADS[q.i].id === 'snowberry') {
       set(out, 'green', 0.035, 14.5, 11)
       out.pull = SKI.pull.green
