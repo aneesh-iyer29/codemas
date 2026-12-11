@@ -15,6 +15,7 @@
 import * as THREE from 'three'
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js'
 import { groundHeight, rng } from '../../shape'
+import { drawnGround } from '../../groundGrid'
 
 export type V3 = [number, number, number]
 export type Col = THREE.ColorRepresentation
@@ -35,7 +36,20 @@ export const TH = (hour: number) => (hour / 12) * Math.PI * 2
 export const at = (a: number, r: number) => ({ x: Math.sin(a) * r, z: -Math.cos(a) * r })
 /** yaw that turns a prop's +Z toward the tree when it stands at clock angle `a` (its +X then points clockwise) */
 export const faceIn = (a: number) => -a
-export const groundY = (x: number, z: number) => groundHeight(x, z)
+/**
+ * The height the paving is laid on at (x, z): the true ground, or the drawn ground where that stands higher. The drawn
+ * ground (drawnGround, groundGrid.ts) is Ground.tsx's mesh of 4 m triangles, which cuts straight across groundHeight's
+ * curves: round the ring path it stands up to ~16 cm above it between its vertices, and paving laid on groundHeight
+ * alone let the snow show through there.
+ */
+export function pavingBase(x: number, z: number) {
+  return Math.max(groundHeight(x, z), drawnGround(x, z))
+}
+/**
+ * The ground a thing in the Centre is set on (before its sink): where it is paved, the paving's bed (pavingBase), so
+ * whatever stands on the paving rises with it; on bare snow, the true ground.
+ */
+export const groundY = (x: number, z: number) => (pavedLift(x, z) > 0 ? pavingBase(x, z) : groundHeight(x, z))
 
 /** the 6 o'clock spawn→tree sightline: nothing taller than 1 m inside it */
 export const inSight = (x: number, z: number, pad = 0) => z > -pad && z < 104 + pad && Math.abs(x) < 10 + 0.12 * z + pad
@@ -47,11 +61,11 @@ export function heightLimit(x: number, z: number) {
   return r < 70 ? 3.5 : 9
 }
 
-/** lowest ground under a footprint (half-sizes hw × hd, turned by yaw) so wide props never hover on slopes */
+/** lowest ground (groundY) under a footprint (half-sizes hw × hd, turned by yaw) so wide props never hover on slopes */
 export function footY(x: number, z: number, yaw: number, hw: number, hd: number) {
   const c = Math.cos(yaw), s = Math.sin(yaw)
-  let y = groundHeight(x, z)
-  for (const [u, v] of [[hw, hd], [-hw, hd], [hw, -hd], [-hw, -hd]]) y = Math.min(y, groundHeight(x + u * c + v * s, z - u * s + v * c))
+  let y = groundY(x, z)
+  for (const [u, v] of [[hw, hd], [-hw, hd], [hw, -hd], [-hw, -hd]]) y = Math.min(y, groundY(x + u * c + v * s, z - u * s + v * c))
   return y
 }
 
@@ -351,7 +365,8 @@ export function mix(a: Col, b: Col, t: number) {
 
 /**
  * Quads over a (u, v) grid mapped onto the ground: `place(u, v)` gives world [x, z], `color(i, j)` a flat
- * colour per quad (crisp mosaics, not blurry vertex blends). y follows the terrain (+lift) or flatY.
+ * colour per quad (crisp mosaics, not blurry vertex blends). y is `lift` above pavingBase (so the drawn ground's
+ * triangles never poke through), or above yAt(x, z) or flatY when given.
  */
 export function groundQuads(nu: number, nv: number, place: (u: number, v: number) => [number, number], color: (i: number, j: number) => Col | null, lift = 0.06, flatY?: number, yAt?: (x: number, z: number) => number) {
   const pos: number[] = []
@@ -365,7 +380,7 @@ export function groundQuads(nu: number, nv: number, place: (u: number, v: number
     for (let j = 0; j <= nv; j++) {
       const p = place(i / nu, j / nv)
       P[i].push(p)
-      Y[i].push((yAt ? yAt(p[0], p[1]) : flatY ?? groundHeight(p[0], p[1])) + lift)
+      Y[i].push((yAt ? yAt(p[0], p[1]) : flatY ?? pavingBase(p[0], p[1])) + lift)
     }
   }
   for (let i = 0; i < nu; i++)
@@ -488,7 +503,7 @@ let _puff: THREE.MeshBasicMaterial | null = null
 export const puffMaterial = () => (_puff ??= new THREE.MeshBasicMaterial({ color: '#f4f2f6', transparent: true, opacity: 0.36, depthWrite: false }))
 
 // ---------------------------------------------------------------------------------------------------------
-// where the paving is (its lift above the snow), for things that stand on it
+// where the paving is (its lift above its bed, pavingBase), for things that stand on it
 
 /** the paved bands round the tree: [r0, r1, lift] (walkways and pads are checked separately) */
 export const PAVED_RINGS: [number, number, number][] = [
@@ -508,7 +523,7 @@ export function spokeOffset(x: number, z: number) {
   const d = ((((a + 15) % 30) + 30) % 30) - 15
   return { lat: Math.sin(d * DEG) * r, hour: Math.round(a / 30) % 12 || 12, r }
 }
-/** how far above the terrain the paving sits at (x, z): 0 on bare snow */
+/** how far above its bed (pavingBase) the paving's top sits at (x, z): 0 on bare snow (so groundY + pavedLift is the top) */
 export function pavedLift(x: number, z: number) {
   const { lat, r } = spokeOffset(x, z)
   if (r >= WALK.r0 && r <= WALK.r1 && Math.abs(lat) <= WALK.half) return WALK.lift

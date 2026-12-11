@@ -464,8 +464,10 @@ export function buildCentre(): CentreBuild {
     put(mb, s, () => sledRack(mb, sled))
     colBox(s, { x: 0, y: 0.5, z: 0, hx: 1.25, hy: 0.5, hz: 0.5 })
   }
-  // g5: the carousel and a ring of candy-cane bollards with an opening toward the tree
-  const cf = frame(159, 83, 0, 0, [6.4, 6.4], 0.04)
+  // g5: the carousel and a ring of candy-cane bollards with an opening toward the tree. Sunk 6 cm so its plinth
+  // (carouselBase: 0.1 tall, snow on top) stays under the paving all round the drum, 1.2–8.8 cm down: footY's five
+  // points miss that ring, and at 4 cm part of it showed through as a white sliver (paving.test.ts checks it)
+  const cf = frame(159, 83, 0, 0, [6.4, 6.4], 0.06)
   put(mb, cf, () => {
     carouselBase(mb)
     for (let i = 0; i < 18; i++) {
