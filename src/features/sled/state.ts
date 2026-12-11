@@ -1,9 +1,10 @@
 /**
  * The sled's own state (sled.md §3.6–§3.9, build-sled.md item 9): what this player did on the hill today, kept on
  * this device in `kernel.kv` under `sled:<day>:<player>` in every build, and the little store the activity's HUD
- * reads. The door opens for whoever has `arrived` on today's day; the server's `my_sled()` joins it in P1.
+ * reads. The door opens for whoever has `arrived` on today's day; the server's `my_sled()` joins it (`mergeServerDay`,
+ * from api.ts), so a run on another device opens it here too.
  */
-import { kernel } from '../../activity'
+import { kernel, type Kernel } from '../../activity'
 import { currentDay } from '../../lib/config'
 import { now } from '../../lib/clock'
 
@@ -49,8 +50,8 @@ export const EMPTY_DAY: SledDay = {
 /** Today's released day (0 before Day 1), on the client's clock. */
 export const today = (): number => currentDay(now())
 
-/** The device key for `day` and the signed-in player (or this device's guest). */
-export const dayKey = (day: number): string => `sled:${day}:${kernel.userId() ?? 'guest'}`
+/** The device key for `day` and the signed-in player of `k` (or this device's guest). */
+export const dayKey = (day: number, k: Kernel = kernel): string => `sled:${day}:${k.userId() ?? 'guest'}`
 
 const clean = (v: Partial<SledDay> | null | undefined): SledDay => {
   const d = { ...EMPTY_DAY, ...(v && typeof v === 'object' ? v : {}) }
@@ -69,6 +70,20 @@ export function changeDay(f: (d: SledDay) => void, day = today()): void {
   void kernel.kv.update<Partial<SledDay> | null>(dayKey(day), null, (v) => {
     const d = clean(v)
     f(d)
+    return d
+  })
+}
+
+/**
+ * The server's word on the player's `day` (my_sled, or record_sled_run's answer) joins this device's record: arrived
+ * on either, the faster best of the two. The rest (the assist chosen, tips, offers) stays this device's.
+ */
+export function mergeServerDay(k: Kernel, srv: { day: number; best: number | null; arrived: boolean }): Promise<unknown> {
+  return k.kv.update<Partial<SledDay> | null>(dayKey(srv.day, k), null, (v) => {
+    const d = clean(v)
+    if (srv.arrived) d.arrived = true
+    if (srv.best !== null && (d.best === null || srv.best < d.best)) d.best = srv.best
+    if (srv.best !== null && (d.bestAny === null || srv.best < d.bestAny)) d.bestAny = srv.best
     return d
   })
 }
@@ -154,6 +169,11 @@ export function fmtTime(ms: number): string {
 // ---- the activity HUD's store: what the Hud draws besides the capsule (cards, the caption, the skip button) -------
 
 export type Card = 'intro' | 'easier' | 'guide' | null
+/** One row of "Fastest today": a display name and a time (ms). */
+export interface BoardRow {
+  username: string
+  best: number
+}
 export interface HudView {
   card: Card
   /** the caption over the scene ("You made it down"), also announced */
@@ -169,8 +189,10 @@ export interface HudView {
   ready: boolean
   /** the run's own paused sheet is up: Enter is its Resume, so the HUD's buttons leave the key alone */
   sheet: boolean
+  /** today's fastest for the intro card's "Fastest today", fastest first (api.ts, asked as the ride starts); empty hides it */
+  board: readonly BoardRow[]
 }
-let view: HudView = { card: null, caption: null, say: null, skip: false, assist: 0, unlocked: 0, ready: false, sheet: false }
+let view: HudView = { card: null, caption: null, say: null, skip: false, assist: 0, unlocked: 0, ready: false, sheet: false, board: [] }
 const subs = new Set<() => void>()
 export const hudView = (): HudView => view
 export function setHudView(p: Partial<HudView>): void {
