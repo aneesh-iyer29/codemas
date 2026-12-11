@@ -13,10 +13,10 @@
  *   their further catches don't each ask the server. Another account (signed in from another tab, say) asks afresh.
  * - Names and ribbons: the server follows a profile save at most once every 10 s (0008), and `lake_follow_me` catches
  *   up a save that was skipped: FOLLOW_DELAY_MS after this page sees the player's own name or coat change (after the
- *   last change of a burst), and once on its first read for each signed-in player, for a tab closed or reloaded inside
- *   the window. Asked inside the window, it answers the milliseconds left, and the page asks once more just after them:
- *   at most two calls per change or load. An error is only logged, never retried, so a project without the function
- *   costs one failed call per change or load.
+ *   last change of a burst), and once on the first read after each sign-in (or after the first listener joins), for a
+ *   tab closed or reloaded inside the window. Asked inside the window, it answers the milliseconds left, and the page
+ *   asks once more just after them: at most two calls per change or sign-in. An error is only logged, never retried, so
+ *   a project without the function costs one failed call per change or sign-in.
  */
 import type { RealtimeChannel } from '@supabase/supabase-js'
 import { registerErrorCodes, worldNow, type Kernel } from '../../activity'
@@ -107,13 +107,14 @@ export function supabaseLake(k: Kernel, watchLook?: WatchLook): LakeApi {
   let lastRead = 0
   /** Whom catch_gift refused with DAILY_LIMIT, and on which New York day: that player's catches that day stop here. */
   let limited: { user: string; day: string } | null = null
-  /** Players this page has asked lake_follow_me about, on its first read for them. */
+  /**
+   * Players this page has asked lake_follow_me about on a first read: forgotten at each change of player and when the
+   * last listener leaves, so each sign-in's first read asks, whatever became of an earlier sign-in's call.
+   */
   const followedOnRead = new Set<string>()
   /** The player's look as last seen, and the call waiting on a change of it. */
   let look: OwnLook | null = null
   let followTimer: ReturnType<typeof setTimeout> | null = null
-  /** Whose retry `followTimer` is, while it's one (a change's wait is nobody's). */
-  let retryFor: string | null = null
   /** Between the first listener and the last leaving: a read that comes back after that asks nothing. */
   let live = false
   let offLook: (() => void) | null = null
@@ -151,24 +152,17 @@ export function supabaseLake(k: Kernel, watchLook?: WatchLook): LakeApi {
   /**
    * Asks the server to bring the player's gifts up to their name and ribbon (lake_follow_me). Nothing waits on it.
    * Inside the window it answers the milliseconds left, and one retry comes then: not if the wait was dropped since
-   * (another player, or the last listener gone: clearFollow), nor while another call is already waiting. A retry that
-   * won't come lets that player's next first read ask again. An error is only logged.
+   * (another player or none, or the last listener gone, after which a sign-in's first read asks afresh; or a change of
+   * look, whose own call is coming: clearFollow), nor while another call is already waiting. An error is only logged.
    */
   function followMe(retry = true) {
-    const user = k.userId()
-    if (!user) return
+    if (!k.userId()) return
     const gen = followGen
     k.rpc<unknown>('lake_follow_me')
       .then((left) => {
-        if (typeof left !== 'number' || !(left > 0)) return
-        // the wait was dropped meanwhile (another player, none, or the last listener gone): this player's next first
-        // read asks again, so a sign-out and back inside the window isn't left behind
-        if (gen !== followGen) return void followedOnRead.delete(user)
-        if (!retry || followTimer) return
-        retryFor = user
+        if (!retry || typeof left !== 'number' || !(left > 0) || gen !== followGen || followTimer) return
         followTimer = setTimeout(() => {
           followTimer = null
-          retryFor = null
           followMe(false)
         }, Math.min(left, FOLLOW_DELAY_MS) + FOLLOW_RETRY_PAD_MS)
       })
@@ -176,8 +170,9 @@ export function supabaseLake(k: Kernel, watchLook?: WatchLook): LakeApi {
   }
 
   /**
-   * After a read: the first one for this player on this page asks lake_follow_me, for a follow that was skipped. Not
-   * once the last listener has gone (a read still on its way then); the next listener's own first read asks.
+   * After a read: the first one for this player since they signed in (or since the first listener joined) asks
+   * lake_follow_me, for a follow that was skipped. Not once the last listener has gone (a read still on its way then);
+   * the next listener's own first read asks.
    */
   function followOnFirstRead() {
     const user = k.userId()
@@ -186,15 +181,10 @@ export function supabaseLake(k: Kernel, watchLook?: WatchLook): LakeApi {
     followMe()
   }
 
-  /**
-   * Drops the wait for a call, and any retry an answer still on its way would start (`followGen`). A retry dropped
-   * here lets its player's next first read ask again.
-   */
+  /** Drops the wait for a call, and any retry an answer still on its way would start (`followGen`). */
   function clearFollow() {
     if (followTimer) clearTimeout(followTimer)
     followTimer = null
-    if (retryFor) followedOnRead.delete(retryFor)
-    retryFor = null
     followGen++
   }
 
@@ -288,9 +278,11 @@ export function supabaseLake(k: Kernel, watchLook?: WatchLook): LakeApi {
   function start() {
     live = true
     offUser = k.onUser(() => {
-      // another player, with their own right to the channel; the last one's wait for lake_follow_me goes
+      // another player, with their own right to the channel; the last one's wait for lake_follow_me goes, and this
+      // sign-in's first read asks for itself
       drop()
       clearFollow()
+      followedOnRead.clear()
       if (retryTimer) clearTimeout(retryTimer)
       retryMs = RETRY_MIN
       open()
@@ -313,6 +305,7 @@ export function supabaseLake(k: Kernel, watchLook?: WatchLook): LakeApi {
     look = null
     live = false
     clearFollow()
+    followedOnRead.clear()
   }
 
   return {
