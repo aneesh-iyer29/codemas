@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef } from 'react'
 import * as THREE from 'three'
 import { RigidBody, TrimeshCollider, type RapierCollider } from '@react-three/rapier'
-import { biomeAt, groundHeight, pathMask, smoothstep } from './shape'
+import { biomeAt, pathMask, smoothstep } from './shape'
 import { CLEARING_RADIUS, PLAY_RADIUS } from '../lib/config'
 import { BIOMES } from './sectors/biomes'
 import { snow } from './sectors/biomes/util'
@@ -10,14 +10,13 @@ import { PLAY, SHOT } from '../lib/devflags'
 import { railTint } from './rail/route'
 import { tagCollider } from '../activity/colliders'
 import { type ColliderDef, FixedColliders } from './sectors/scatter'
+import { groundGeometry } from './groundGrid'
+
+// the ground's radius lives with its grid (groundGrid.ts); still exported here for the modules that import it from here
+export { GROUND_EDGE } from './groundGrid'
 
 /** The rail bed's stone (the station track kit's ballast), tinted into the snow under the ring line. */
 const BALLAST = new THREE.Color('#6d655c')
-
-const SIZE = 2 * (PLAY_RADIUS + 320)
-const SEG = 440
-/** The ground is round: past this radius the frontier's far terrain (Details.tsx) takes over. */
-export const GROUND_EDGE = PLAY_RADIUS + 320
 
 const cA = new THREE.Color()
 const cB = new THREE.Color()
@@ -35,8 +34,8 @@ export function biomeColor(x: number, z: number, out: THREE.Color) {
 }
 
 function buildGround() {
-  const g = new THREE.PlaneGeometry(SIZE, SIZE, SEG, SEG)
-  g.rotateX(-Math.PI / 2)
+  // the grid and its heights (groundGrid.ts, which drawnGround() reads them back from), then the colours
+  const g = groundGeometry()
   const pos = g.attributes.position as THREE.BufferAttribute
   const xyz = pos.array as Float32Array
   const colors = new Float32Array(pos.count * 3)
@@ -45,12 +44,6 @@ function buildGround() {
   for (let j = 0; j < xyz.length; j += 3) {
     const x = xyz[j]
     const z = xyz[j + 2]
-    const r = Math.hypot(x, z)
-    if (r > GROUND_EDGE) {
-      // tuck the square's corners away underneath the far terrain
-      const k = GROUND_EDGE / r
-      xyz[j + 1] = groundHeight(x * k, z * k) - (r - GROUND_EDGE) * 1.5
-    } else xyz[j + 1] = groundHeight(x, z)
     biomeColor(x, z, c)
     c.lerp(trodden, pathMask(x, z) * 0.7)
     const rt = railTint(x, z)
