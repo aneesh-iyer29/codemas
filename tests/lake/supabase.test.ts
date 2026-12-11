@@ -39,6 +39,7 @@ function fakeKernel(o: { user?: string | null; name?: string | null; schema?: 'p
   let gate: Promise<void> | null = null
   const reads: string[] = []
   const rpcs: { fn: string; args: unknown }[] = []
+  let failing = false
   // lake_follow_me, which each first read for a player asks, answers nothing; any other RPC is the test's to script
   let rpc: (fn: string, args: unknown) => Promise<unknown> = (fn) =>
     fn === 'lake_follow_me' ? Promise.resolve(null) : Promise.reject(new Error('no rpc'))
@@ -64,6 +65,10 @@ function fakeKernel(o: { user?: string | null; name?: string | null; schema?: 'p
               const g = gate
               gate = null
               if (g) await g
+              if (failing) {
+                failing = false
+                return { data: null, error: { message: 'boom' } }
+              }
               return { data: rows.map((r) => ({ ...r })), error: null }
             },
           }
@@ -129,6 +134,8 @@ function fakeKernel(o: { user?: string | null; name?: string | null; schema?: 'p
       return open
     },
     setRpc: (f: typeof rpc) => (rpc = f),
+    /** The next pile read answers an error. */
+    failNextRead: () => (failing = true),
     signIn: (id: string | null, n: string | null) => {
       user = id
       name = n
@@ -739,4 +746,36 @@ test("a refusal that comes back after New York's midnight is remembered for the 
   f.setRpc(async () => ({ gift: row(1, 'Tester1'), replaced: null, count: 2 }))
   assert.equal((await api.catchGift(plain)).gift.slot, 1)
   assert.equal(f.rpcs.filter((r) => r.fn === 'catch_gift').length, 2)
+})
+
+test('a change of look, then the last listener leaving before FOLLOW_DELAY_MS, asks nothing', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const f = fakeKernel()
+  const w = watcher({ id: 'uuid-me', username: 'Tester1', coat: '#aa0000' })
+  const api = supabaseLake(f.k, w.watch)
+  const off = api.subscribe(() => {})
+  w.look('Tester1', '#bb0000')
+  t.mock.timers.tick(FOLLOW_DELAY_MS - 1)
+  off()
+  t.mock.timers.tick(30_000)
+  await tick()
+  assert.equal(follows(f), 0)
+})
+
+test('a first read that fails asks nothing, by load or by a join; the first that succeeds asks once', async (t) => {
+  t.mock.method(console, 'warn', () => {})
+  const f = fakeKernel()
+  const api = supabaseLake(f.k)
+  const off = api.subscribe(() => {})
+  f.failNextRead()
+  await assert.rejects(api.load(), /boom/)
+  f.failNextRead()
+  f.channels.at(-1)!.status!('SUBSCRIBED')
+  await tick()
+  assert.equal(f.reads.length, 2)
+  assert.equal(follows(f), 0, 'no read has succeeded yet')
+  await api.load()
+  await tick()
+  assert.equal(follows(f), 1)
+  off()
 })
