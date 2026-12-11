@@ -3,9 +3,10 @@
  * way `__codemas.rail.conflicts(6)` measures (an instance by its geometry's box under its own matrix at nine points, a
  * collider by its xz extent, a mesh by every vertex), nothing the sector draws stands within 6 m of the centreline or
  * in the Gingerbread Lane halt's reserve: the instanced families, the path lamps, the colliders, the gumball machine,
- * the caramel path and the bakery's garden of candies. The pass (src/world/sectors/bakery/corridor.ts, run by
- * BakerySector's `placedParts`) takes out only what stood there, with the colliders it owns. The lamp that stood on the
- * line moved in to the first clear place, and the gumball machine moved out onto ground the rail left as it was.
+ * the caramel path and the bakery's garden of candies (with the Decorating Tent and without). The pass
+ * (src/world/sectors/bakery/corridor.ts, run by BakerySector's `placedParts`) takes out only what stood there, with the
+ * colliders it owns. The lamp that stood on the line moved in to the first clear place, and the gumball machine moved
+ * out onto ground the rail left as it was.
  */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
@@ -16,7 +17,7 @@ import { polar } from '../../src/world/sectors/frame'
 import { caramelPath, placedParts } from '../../src/world/sectors/BakerySector'
 import { clearCorridor, instanceClear, propBox, SOFT } from '../../src/world/sectors/bakery/corridor'
 import * as LM from '../../src/world/sectors/bakery/landmarks'
-import { garden } from '../../src/world/sectors/bakery/poi'
+import { garden, TENT_GATE } from '../../src/world/sectors/bakery/poi'
 import { bxz, GUMBALL, POI_SITE } from '../../src/world/sectors/biomes/bakery'
 import { railBlocked, trackCoords } from '../../src/world/rail/route'
 import { railClear, shapeClear } from '../../src/world/rail/clear'
@@ -25,6 +26,14 @@ import type { Item, Shape } from '../../src/world/sectors/scatter'
 
 const L = makeLayout()
 const P = placedParts(L)
+/** The bakery's garden as the live sites build it (the gingerbread flag off), then as it is with the tent (on). */
+const gardens = () =>
+  [false, true].map((on) => {
+    TENT_GATE.on = on
+    const g = garden()
+    TENT_GATE.on = null
+    return g
+  })
 const tc = { s: 0, d: 0 }
 const dOf = (x: number, z: number) => (trackCoords(x, z, tc), tc.d)
 const theta = (x: number, z: number) => (((Math.atan2(x, -z) * 180) / Math.PI + 360) % 360).toFixed(1)
@@ -99,9 +108,10 @@ test('nothing the bakery sector draws stands within 6 m of the line or in the ha
   meshHits('gumballs', gm.balls.solid!, gumballMatrix, hits)
   meshHits('gumballGlobe', new THREE.SphereGeometry(LM.GUMBALL_GLOBE.r, 32, 16).translate(0, LM.GUMBALL_GLOBE.y, 0), gumballMatrix, hits)
   for (const g of caramelPath(L)) meshHits('caramelPath', g, new THREE.Matrix4(), hits)
-  const gd = garden()
-  meshHits('garden-candy', gd.candy.solid!, poiMatrix, hits)
-  meshHits('garden-soft', gd.soft.solid!, poiMatrix, hits)
+  for (const [i, gd] of gardens().entries()) {
+    meshHits(`garden-candy${i ? ' (tent)' : ''}`, gd.candy.solid!, poiMatrix, hits)
+    meshHits(`garden-soft${i ? ' (tent)' : ''}`, gd.soft.solid!, poiMatrix, hits)
+  }
   assert.deepEqual(hits, [])
 })
 
@@ -234,10 +244,9 @@ test('the caramel path stops short of the crossing and of the halt’s reserve, 
   const [, a1] = span(pieces[1]), [b0] = span(pieces[2])
   assert.ok(a1 < 275 && b0 > 291 && a1 > 273 && b0 < 293, `the gap runs from r ${a1.toFixed(1)} to ${b0.toFixed(1)} (the line crosses at 280.75)`)
   // the garden's candies: none where the rail's bed moved the ground (they'd stand buried or float)
-  const gd = garden()
   const v = new THREE.Vector3()
   let worst = 0
-  for (const geo of [gd.candy.solid!, gd.soft.solid!]) {
+  for (const geo of gardens().flatMap((gd) => [gd.candy.solid!, gd.soft.solid!])) {
     const p = geo.attributes.position
     for (let i = 0; i < p.count; i += 7) {
       v.fromBufferAttribute(p, i).applyMatrix4(poiMatrix)

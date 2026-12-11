@@ -20,7 +20,8 @@
 import * as THREE from 'three'
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js'
 import type { Prop, Shape } from '../scatter'
-import { poiToWorld } from '../../../features/gingerbread/plots'
+import { featureOn } from '../../../features/flags'
+import { poiToWorld, TENT_CLEAR } from '../../../features/gingerbread/plots'
 import { railClear } from '../../rail/clear'
 import { baseHeight, groundHeight } from '../../shape'
 import { build, caneGeo, grng, gumdropGeo, lathe, mintBall, paintFaces, planarTube, swirlDisc, tf, type CPart, type V3 } from './geo'
@@ -127,14 +128,26 @@ export const LAMPS: [number, number][] = [
   [-7.0, 17.6],
   [8.8, 16.7],
 ]
-/** The candy-cane fence round the plaza: arcs [from, to, radius], angles round the plaza centre (0 = +X, π/2 = +Z). */
-const FENCE_ARCS: [number, number, number][] = [
+/**
+ * The Decorating Tent (features/gingerbread) stands by the plaza while the gingerbread feature is on: the fence's third
+ * arc then stops at 38° for a side gate, the purple lollipop steps aside and the little candies keep off the tent's
+ * patch. With it off (the live sites until the owner turns it on) the POI is as it was before the tent. The flag is
+ * read each time the POI is built, so a feature switched off before then (registry.ts, after a failure) gets the old
+ * POI too. Tests set `on` to build either; null follows the flag.
+ */
+export const TENT_GATE: { on: boolean | null } = { on: null }
+const tentStands = (): boolean => TENT_GATE.on ?? featureOn('gingerbread')
+/**
+ * The candy-cane fence round the plaza: arcs [from, to, radius], angles round the plaza centre (0 = +X, π/2 = +Z). The
+ * third stops at 38° while the tent stands (TENT_GATE), leaving a side gate to it, and at 72° otherwise.
+ */
+const fenceArcs = (): [number, number, number][] => [
   [(108 * Math.PI) / 180, (160 * Math.PI) / 180, 10.9],
   [(180 * Math.PI) / 180, (200 * Math.PI) / 180, 10.9],
-  [(-20 * Math.PI) / 180, (72 * Math.PI) / 180, 11.2],
+  [(-20 * Math.PI) / 180, ((tentStands() ? 38 : 72) * Math.PI) / 180, 11.2],
 ]
-/** Big trees and candies round the pad: kind, x, z, scale, colour. */
-const BIG: ['cone' | 'cane' | 'lolly' | 'cupcake', number, number, number, string][] = [
+/** Big trees and candies round the pad: kind, x, z, scale, colour (the purple lollipop steps aside for the tent). */
+const big = (): ['cone' | 'cane' | 'lolly' | 'cupcake', number, number, number, string][] => [
   ['cone', -11.5, -6.5, 1.2, '#b8f0d8'],
   ['cone', 14.6, -7.6, 1.25, '#d9b8ff'],
   ['cone', 16.8, 1.8, 0.95, '#ffe27a'],
@@ -148,7 +161,7 @@ const BIG: ['cone' | 'cane' | 'lolly' | 'cupcake', number, number, number, strin
   ['cane', -22.5, -9.5, 6.5, '#ff6fa8'],
   ['cane', 11.5, 28.5, 5.0, '#e8344e'],
   ['lolly', -18.5, 19.5, 1.1, '#ff4f86'],
-  ['lolly', 16.5, 21.0, 1.2, '#9b6bff'],
+  tentStands() ? ['lolly', 21.5, 25.0, 1.2, '#9b6bff'] : ['lolly', 16.5, 21.0, 1.2, '#9b6bff'],
   ['lolly', 12.5, -13.5, 1.0, '#2fb36a'],
   ['lolly', -13.5, -11.5, 1.15, '#ff8a2a'],
   ['lolly', -12.0, 27.5, 1.0, '#2f9be0'],
@@ -717,7 +730,7 @@ export function shell(): Prop {
   }
 
   // ---- big frost things round the pad: ice-cream-cone trees and giant cupcakes
-  for (const [kind, x, z, s, col] of BIG) {
+  for (const [kind, x, z, s, col] of big()) {
     if (kind === 'cone') put(parts, 'cone', coneTreeProp(), col, [x, -0.08, z], x * 0.7 + z, s)
     else if (kind === 'cupcake') put(parts, 'cup', cupcakeProp(), col, [x, -0.05, z], x + z * 0.3, s)
   }
@@ -847,7 +860,7 @@ export function candyTrim(): Prop {
   // the sweet stalls by the path
   for (const [x, z, yaw, kind] of STALLS) parts.push({ geo: stall(kind).solid!, pos: [x, 0, z], rot: [0, yaw, 0] })
   // big canes and lollipops round the pad
-  for (const [kind, x, z, s, col] of BIG) {
+  for (const [kind, x, z, s, col] of big()) {
     if (kind === 'cane') put(parts, 'caneT', caneTreeProp(), col, [x, -0.1, z], x + z, s)
     else if (kind === 'lolly') put(parts, 'lolly', lollyProp(), col, [x, -0.12, z], x * 0.3 + z, s)
   }
@@ -1202,15 +1215,20 @@ const KIDS: [number, number, number, number, string, number][] = [
   [3.6, -4.2, -1.6, 0.6, '#3fbf6f', 0.06],
 ]
 type Bit = { kind: 'shrub' | 'gum' | 'lf' | 'mint' | 'mallow' | 'corn' | 'mush'; x: number; z: number; ry: number; s: number; color: string }
-let BITS: Bit[] | null = null
+/** bits() with the tent and without. */
+const BITS = new Map<boolean, Bit[]>()
 /** The little candies round the pad, a deterministic scatter: garden() draws them and colliders() boxes the tall ones. */
 function bits(): Bit[] {
-  if (BITS) return BITS
+  const tent = tentStands()
+  const made = BITS.get(tent)
+  if (made) return made
   const G = GARDEN
+  const B = big()
   const rand = grng(1210)
   const clear = (x: number, z: number) => {
     if (Math.hypot(x - PLAZA.x, z - PLAZA.z) < PLAZA.r + 1.6) return false
     if (z > 14 && Math.abs(x) < 5) return false // the path in
+    if (tent && x > TENT_CLEAR.x0 && x < TENT_CLEAR.x1 && z > TENT_CLEAR.z0 && z < TENT_CLEAR.z1) return false // the decorating tent
     if (x > -7.2 && x < 7 && z > -8 && z < 3.5) return false // the hall
     if (Math.hypot(x - TOWER.x, z - TOWER.z) < TOWER.r + 1.4) return false
     if (Math.hypot(x - OVEN.x, z - OVEN.z) < OVEN.r + 1.6) return false
@@ -1224,7 +1242,7 @@ function bits(): Bit[] {
     for (const [sx, sz] of STALLS) if (Math.hypot(x - sx, z - sz) < 2.9) return false
     for (const [tx, tz] of TRAILS) if (Math.hypot(x - tx, z - tz) < 0.95) return false
     if (Math.abs(z - 26.1) < 1.3 && x > -8.6 && x < 6.6) return false // the stroll between the stalls
-    for (const [, bx, bz, s] of BIG) if (Math.hypot(x - bx, z - bz) < 1.6 + s * (s > 2 ? 0.08 : 0.9)) return false
+    for (const [, bx, bz, s] of B) if (Math.hypot(x - bx, z - bz) < 1.6 + s * (s > 2 ? 0.08 : 0.9)) return false
     return true
   }
   const out: Bit[] = []
@@ -1246,10 +1264,12 @@ function bits(): Bit[] {
   // the railway passes the pad's tree side (build-gingerbread item 12): a candy within 6 m of its centreline or in the
   // Gingerbread Lane halt's reserve, or where its bed moved the ground (it would stand buried or float), isn't put down.
   // Taken out after the scatter, so the rest are as they were.
-  return (BITS = out.filter((b) => {
+  const kept = out.filter((b) => {
     const [x, z] = poiToWorld(b.x, b.z)
     return railClear(x, z, b.s) && Math.abs(groundHeight(x, z) - baseHeight(x, z)) <= 0.1
-  }))
+  })
+  BITS.set(tent, kept)
+  return kept
 }
 export function garden(): { candy: Prop; soft: Prop } {
   const candy: CPart[] = []
@@ -1257,7 +1277,7 @@ export function garden(): { candy: Prop; soft: Prop } {
   const G = GARDEN
   // the candy-cane fences: round the garden (open at the gate) and round the plaza
   caneFenceArc(candy, G.x, G.z, G.r, 0.42, Math.PI * 2 - 0.42, 0)
-  for (const [a0, a1, r] of FENCE_ARCS) caneFenceArc(candy, PLAZA.x, PLAZA.z, r, a0, a1, 1)
+  for (const [a0, a1, r] of fenceArcs()) caneFenceArc(candy, PLAZA.x, PLAZA.z, r, a0, a1, 1)
   // the garden: a lollipop tree, rings of lollipop flowers, gumdrop bushes, candy corn and meringue mushrooms
   put(candy, 'lolly', lollyProp(), '#ff4f86', [GARDEN_LOLLY.x, -0.12, GARDEN_LOLLY.z], 0.4, 1.0)
   for (let i = 0; i < 7; i++) {
@@ -1353,10 +1373,10 @@ export function colliders(): Shape[] {
     }
   }
   fence(GARDEN.x, GARDEN.z, GARDEN.r, 0.42, Math.PI * 2 - 0.42)
-  for (const [a0, a1, r] of FENCE_ARCS) fence(PLAZA.x, PLAZA.z, r, a0, a1)
+  for (const [a0, a1, r] of fenceArcs()) fence(PLAZA.x, PLAZA.z, r, a0, a1)
   for (const dz of [-1.3, 1.3]) bx(GARDEN.x + GARDEN.r, 0.9, GARDEN.z + dz, 0.32, 0.9, 0.32)
   // big trees and candies round the pad
-  for (const [kind, x, z, sc] of BIG) {
+  for (const [kind, x, z, sc] of big()) {
     if (kind === 'cone') cy(x, 2.4 * sc, z, 0.75 * sc, 2.4 * sc)
     else if (kind === 'cane') cy(x, sc / 2, z, 0.06 * sc + 0.08, sc / 2)
     else if (kind === 'lolly') cy(x, 1.7 * sc, z, 0.12 * sc + 0.05, 1.7 * sc)
