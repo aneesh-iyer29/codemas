@@ -6,8 +6,10 @@
  * sled again to open the door" in front of a door the latch kept open), and when noon passes between the push-off and
  * the finish, "best today" is the new day's (review of review-fixes-2: it was the day before's). Against a stand-in
  * server (api.ts, 0004): "Fastest today" asked for as the ride starts, a run token at each push-off, and the arrival
- * with that token, its time (a run from the top only) and the crashes since the last arrival. Dev starts part way
- * down (`at`), so no white fade is needed; the scene and the HUD load with the module but nothing renders.
+ * with that token, its time (a run from the top only) and the crashes since the last arrival; the arrival only for
+ * the player who arrived (none if someone else is signed in when its token comes back), with that player's own
+ * crashes (review of the five sled checkpoints). Dev starts part way down (`at`), so no white fade is needed; the scene
+ * and the HUD load with the module but nothing renders.
  */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
@@ -243,6 +245,77 @@ test('the server hears after the device: the board as the ride starts, a token a
     assert.ok(sledState().finishMs >= 40_000, `${sledState().finishMs} ms: inside the server's range`)
     await settle()
     assert.deepEqual(records()[4].args, { p_token: tok(6), p_ms: null, p_crashes: 0, p_assist: 0 })
+    mod.exit!('button')
+  } finally {
+    Object.assign(kernel, was)
+    setNow(new Date())
+  }
+})
+
+test("the arrival goes to the server for the player who arrived, with their own crashes: nothing for whoever is signed in when its token comes back", async () => {
+  type Call = { fn: string; args?: Record<string, unknown> }
+  const calls: Call[] = []
+  const A = '00000000-0000-4000-8000-0000000000a1', B = '00000000-0000-4000-8000-0000000000b2'
+  let user: string | null = A, n = 0, late = false
+  let release = () => {}
+  const tok = (i: number) => `00000000-0000-4000-8000-${String(i).padStart(12, '0')}`
+  const settle = () => new Promise<void>((r) => setImmediate(r))
+  const was = { mode: kernel.mode, rpc: kernel.rpc, userId: kernel.userId, username: kernel.username }
+  Object.assign(kernel, {
+    mode: 'supabase',
+    userId: () => user,
+    username: () => (user ? 'Tester1' : null),
+    rpc: (fn: string, args?: Record<string, unknown>) => {
+      calls.push({ fn, args })
+      if (fn === 'start_sled_run') {
+        const t = tok(++n)
+        return late ? new Promise((r) => (release = () => r(t))) : Promise.resolve(t)
+      }
+      if (fn === 'sled_board') return Promise.resolve([])
+      if (fn === 'record_sled_run') return Promise.resolve({ day: today(), best_ms: null, runs: 1, timed: false, rank: null })
+      return Promise.reject(new Error('NOT_FOUND'))
+    },
+  })
+  const records = () => calls.filter((c) => c.fn === 'record_sled_run')
+  // a dev start a metre above the line, already moving: over it within 120 frames, with a push-off (and its token)
+  const toFinish = () => {
+    ctx.params = { at: FINISH_S - 1, v: 12 }
+    mod.enter(C)
+    for (let i = 0; i < 120 && !sledState().finished; i++) frame()
+    assert.ok(sledState().finished, 'over the line')
+  }
+  try {
+    setNow(new Date(releaseAt(5).getTime() + 3_600_000))
+    // A arrives, and their run's token comes back after B has signed in, or after A signed out: no arrival for anyone
+    for (const next of [B, null]) {
+      user = A
+      late = true
+      toFinish()
+      user = next
+      release()
+      await settle()
+      assert.deepEqual(records(), [], `the token back with ${next === null ? 'nobody' : 'B'} signed in`)
+      mod.exit!('button')
+    }
+    late = false
+    // A crashes on a ride; B arrives with none of A's crashes, then A arrives with theirs
+    user = A
+    ctx.params = { at: FINISH_S - 100, v: 12 }
+    mod.enter(C)
+    for (let i = 0; i < 900 && sledState().phase !== 'crashed'; i++) frame({ moveX: 1 })
+    assert.equal(sledState().phase, 'crashed', 'steered off the course')
+    mod.exit!('button')
+    user = B
+    toFinish()
+    await settle()
+    assert.equal(records().length, 1)
+    assert.equal(records()[0].args!.p_crashes, 0, "B's arrival carries none of A's crashes")
+    mod.exit!('button')
+    user = A
+    toFinish()
+    await settle()
+    assert.equal(records().length, 2)
+    assert.equal(records()[1].args!.p_crashes, 1, "A's arrival carries A's crash")
     mod.exit!('button')
   } finally {
     Object.assign(kernel, was)

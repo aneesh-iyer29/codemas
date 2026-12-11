@@ -26,7 +26,7 @@
  * colour's progress p for shots).
  */
 import * as THREE from 'three'
-import { aim, damp, input as liveInput, popEnv, prefersReducedMotion, pushEnv, scriptInput } from '../../activity'
+import { aim, damp, input as liveInput, kernel, popEnv, prefersReducedMotion, pushEnv, scriptInput } from '../../activity'
 import type { ActivityCtx, ActivityInput, ActivityModule, ActPresence, CameraOut, ExitReason, PoseOut } from '../../activity'
 import { player } from '../../lib/runtime'
 import { useGame } from '../../lib/store'
@@ -116,13 +116,13 @@ let toasted = false
 /**
  * The server: this run's token (start_sled_run, asked at every push-off, so a finish always has its own run's; null
  * if none came), whether the board may time the run (from the top; not a dev start part way down or already moving),
- * and the crashes since the last arrival, on the day they happened, across rides (sent with the next arrival that
- * day; record_sled_run sums them).
+ * and each player's crashes since their last arrival (by kernel.userId(), a guest's apart), on the day they happened,
+ * across rides (sent with that player's next arrival that day; record_sled_run sums them).
  */
 let api: SledApi = sledApi()
 let runToken: Promise<string | null> = Promise.resolve(null)
 let fair = true
-let crashesSince = { day: 0, n: 0 }
+const crashesSince = new Map<string | null, { day: number; n: number }>()
 let lean = 0
 const startEye = new THREE.Vector3()
 let startYaw = 0
@@ -350,8 +350,8 @@ function crash(ctx: ActivityCtx<SledParams>) {
   const cause = hit.cause
   const furthest = stepper.cur.furthest
   const easier = assist === 1
-  const cd = today()
-  crashesSince = { day: cd, n: crashesSince.day === cd ? crashesSince.n + 1 : 1 }
+  const cd = today(), who = kernel.userId(), was = crashesSince.get(who)
+  crashesSince.set(who, { day: cd, n: was?.day === cd ? was.n + 1 : 1 })
   record((d) => {
     d.crashes++
     if (easier) d.easierCrashes++
@@ -417,11 +417,13 @@ function finish(ctx: ActivityCtx<SledParams>) {
     if (a === 0) d.best = d.best === null ? ms : Math.min(d.best, ms)
     d.bestAny = d.bestAny === null ? ms : Math.min(d.bestAny, ms)
   })
-  // then the server: the arrival (its door on every device), and the time if the board may have it. record() never
-  // throws; what it answers joins today's record (the faster best of the two)
-  const pending = runToken, timed = fair, crashes = crashesSince.day === arrivedOn ? crashesSince.n : 0
-  crashesSince = { day: 0, n: 0 }
-  void pending.then((tk) => api.record({ token: tk, ms: timed ? ms : null, crashes, assist: a }))
+  // then the server: the arrival (its door on every device), and the time if the board may have it, for the player
+  // signed in now, with their crashes (record() tells it nothing if they've signed out or changed by the time the
+  // token comes back). record() never throws; what it answers joins today's record (the faster best of the two)
+  const who = kernel.userId(), mine = crashesSince.get(who)
+  const pending = runToken, timed = fair, crashes = mine?.day === arrivedOn ? mine.n : 0
+  crashesSince.delete(who)
+  void pending.then((tk) => api.record({ token: tk, ms: timed ? ms : null, crashes, assist: a, user: who }))
   setHudView({ caption: 'You made it down', ready: false, card: null, skip: true, say: null })
   ctx.setHud({ hint: liveInput.touch ? null : { text: 'Skip', key: 'Esc' } })
 }

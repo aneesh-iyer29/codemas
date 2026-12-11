@@ -3,8 +3,9 @@
  * the player's day across devices, and "Fastest today". `sledApi()` picks by `kernel.mode`.
  * - `supabaseSled`: the edition's start_sled_run, record_sled_run, my_sled and sled_board through `kernel.rpc`. A
  *   failed call never holds up the ride: the door and the times live on this device first (state.ts), and the server
- *   hears after. A time the server can't vouch for (BAD_TIME: a token too young for it) is sent again untimed, so the
- *   arrival still counts there. What the server answers joins this device's record (`mergeServerDay`).
+ *   hears after, of an arrival only while the player who arrived is still signed in. A time the server can't vouch for
+ *   (BAD_TIME: a token too young for it) is sent again untimed, so the arrival still counts there. What the server
+ *   answers joins this device's record (`mergeServerDay`).
  * - `localSled`: there is no server to tell. "Fastest today" is the demo names' seeded times in demo builds (dev,
  *   `?demo=1`) and hidden in production's local mode, which invents nobody (FEATURES §2.12).
  */
@@ -39,11 +40,16 @@ export interface RecordInput {
   /** crashes on the way to this arrival */
   crashes: number
   assist: Assist
+  /** who arrived (kernel.userId() at the finish). Nothing is sent once someone else is signed in: the token is the
+   *  rider's, and under another player it would give them an arrival, and their door on every device, for a run they
+   *  never rode */
+  user: string | null
 }
 export interface SledApi {
   /** A run token, asked for at push-off; null when there's none to have (local mode, signed out, not released, offline). */
   start(): Promise<string | null>
-  /** Tells the server of one arrival; null when there's no server to tell, or it didn't take it. */
+  /** Tells the server of one arrival; null when there's no server to tell, it didn't take it, or the player who
+   *  arrived has signed out or changed. */
   record(r: RecordInput): Promise<SledRecord | null>
   /** The player's day on the server, merged into this device's record for the door; null when there is none, or when
    *  the player changed before it came back. */
@@ -77,8 +83,9 @@ export function supabaseSled(k: Kernel): SledApi {
       }
     },
     async record(r) {
-      const who = k.userId()
-      if (who === null) return null
+      // the player who arrived, still signed in (the finish's token can come back after a sign-out or a switch)
+      const who = r.user
+      if (who === null || k.userId() !== who) return null
       // a time only for the full run and within the server's range; anything else arrives untimed
       const ms = r.assist === 0 && r.ms !== null && r.ms >= MS_MIN && r.ms <= MS_MAX ? Math.round(r.ms) : null
       const send = (token: string | null, t: number | null) =>
@@ -94,6 +101,8 @@ export function supabaseSled(k: Kernel): SledApi {
           a = await send(r.token, ms)
         } catch (e) {
           if (!(e instanceof Error) || e.message !== 'BAD_TIME' || ms === null) throw e
+          // the player changed while the refusal came back: sent again, the rider's token would arrive for the next
+          if (k.userId() !== who) return null
           // the token couldn't vouch for the time (a refusal keeps nothing): the arrival, untimed, and the token used up
           console.warn(`[codemas] sled: the server didn't take the time ${fmtTime(ms)}; the arrival counts untimed`)
           a = await send(r.token, null)

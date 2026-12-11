@@ -63,7 +63,7 @@ test('production local mode tells nobody and shows no board; demo builds show th
   const { k } = fakeKernel({ mode: 'local' })
   const L = localSled(k)
   assert.equal(await L.start(), null)
-  assert.equal(await L.record({ token: null, ms: 50_000, crashes: 0, assist: 0 }), null)
+  assert.equal(await L.record({ token: null, ms: 50_000, crashes: 0, assist: 0, user: k.userId() }), null)
   assert.equal(await L.mine(), null)
   assert.deepEqual(await L.board(), [])
   const D = localSled(fakeKernel({ mode: 'local', demo: true }).k)
@@ -101,7 +101,7 @@ test('a run token: asked for when signed in, and only a uuid is taken; a refusal
   const out = fakeKernel({ user: null, rpc: () => TOKEN })
   const O = supabaseSled(out.k)
   assert.equal(await O.start(), null)
-  assert.equal(await O.record({ token: TOKEN, ms: 50_000, crashes: 0, assist: 0 }), null)
+  assert.equal(await O.record({ token: TOKEN, ms: 50_000, crashes: 0, assist: 0, user: out.k.userId() }), null)
   assert.equal(await O.mine(), null)
   assert.equal(out.calls.length, 0, 'signed out: no call')
 })
@@ -115,14 +115,14 @@ test('an arrival sends its token, a time only for the full run within 40 s to 10
     },
   })
   const S = supabaseSled(k)
-  assert.deepEqual(await S.record({ token: TOKEN, ms: 52_800.4, crashes: 2, assist: 0 }), { day: 4, best: 52_800, runs: 1, timed: true, rank: 3 })
+  assert.deepEqual(await S.record({ token: TOKEN, ms: 52_800.4, crashes: 2, assist: 0, user: k.userId() }), { day: 4, best: 52_800, runs: 1, timed: true, rank: 3 })
   assert.deepEqual(sent.at(-1), { p_token: TOKEN, p_ms: 52_800, p_crashes: 2, p_assist: 0 })
-  await S.record({ token: TOKEN, ms: 61_000, crashes: 0, assist: 1 })
+  await S.record({ token: TOKEN, ms: 61_000, crashes: 0, assist: 1, user: k.userId() })
   assert.equal(sent.at(-1)!.p_ms, null, 'an assisted run sends no time')
-  await S.record({ token: TOKEN, ms: 39_000, crashes: 5000, assist: 0 })
+  await S.record({ token: TOKEN, ms: 39_000, crashes: 5000, assist: 0, user: k.userId() })
   assert.equal(sent.at(-1)!.p_ms, null, 'a time the server would refuse is left off')
   assert.equal(sent.at(-1)!.p_crashes, 1000)
-  await S.record({ token: null, ms: 700_000, crashes: -3, assist: 2 })
+  await S.record({ token: null, ms: 700_000, crashes: -3, assist: 2, user: k.userId() })
   assert.deepEqual(sent.at(-1), { p_token: null, p_ms: null, p_crashes: 0, p_assist: 2 })
   // the server's answer joins the day's record: arrived, and its best where it is faster
   assert.equal(day(4).arrived, true)
@@ -141,7 +141,7 @@ test('a time the server can\'t vouch for goes again untimed, so the arrival coun
     },
   })
   const S = supabaseSled(k)
-  const r = await warned(() => S.record({ token: TOKEN, ms: 47_500, crashes: 1, assist: 0 }))
+  const r = await warned(() => S.record({ token: TOKEN, ms: 47_500, crashes: 1, assist: 0, user: k.userId() }))
   assert.deepEqual(r.v, { day: 4, best: null, runs: 2, timed: false, rank: null })
   assert.deepEqual(sent, [
     { p_token: TOKEN, p_ms: 47_500, p_crashes: 1, p_assist: 0 },
@@ -152,7 +152,7 @@ test('a time the server can\'t vouch for goes again untimed, so the arrival coun
   // TOO_SOON (or anything else) isn't sent again, and nothing throws into the ride
   refuse = 'TOO_SOON'
   sent.length = 0
-  const q = await warned(() => S.record({ token: TOKEN, ms: 47_500, crashes: 0, assist: 0 }))
+  const q = await warned(() => S.record({ token: TOKEN, ms: 47_500, crashes: 0, assist: 0, user: k.userId() }))
   assert.equal(q.v, null)
   assert.equal(sent.length, 1)
   assert.deepEqual(q.warns, [])
