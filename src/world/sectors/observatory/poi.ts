@@ -955,13 +955,15 @@ function build(): ObservatoryBuild {
     }
 
     // the stargazing lawn (right): telescopes aimed over the observatory, reclining benches, a lectern, a lamp. All of
-    // it stands where Starwatch Hill halt's bed leaves the ground as it was (its blend starts lifting it at about z 35),
-    // and the far bench and telescope stand farther out than the low juniper at (26, 33), clear of it
-    for (const [x, z, yaw, white] of [[17.5, 33.5, Math.PI + 0.3, 1], [22.5, 30.0, Math.PI - 0.25, 0], [32.4, 32.6, Math.PI + 0.55, 1]] as [number, number, number, number][]) {
+    // it stands on the flat pad, short of where Starwatch Hill halt's bed starts lifting the ground (about z 35), and
+    // it's staggered in depth so that from the arch, the ramp foot and the gravel the pieces don't stack up behind one
+    // another: the far telescope stands back past the low juniper, one bench sits between the other two telescopes and
+    // one by the lectern
+    for (const [x, z, yaw, white] of [[17.5, 33.5, Math.PI + 0.3, 1], [22.5, 30.0, Math.PI - 0.25, 0], [29, 31.6, Math.PI + 0.55, 1]] as [number, number, number, number][]) {
       ext.push(...place(telescopeParts(white === 1), [x, 0, z], yaw))
       col.push({ kind: 'cyl', x, y: 0.75, z, r: 0.5, hh: 0.75 })
     }
-    for (const [x, z, yaw] of [[21.5, 33.8, Math.PI], [29.3, 34.1, Math.PI + 0.4]] as [number, number, number][]) {
+    for (const [x, z, yaw] of [[16, 27.5, Math.PI], [20, 31.5, Math.PI + 0.4]] as [number, number, number][]) {
       ext.push(...place(benchParts(), [x, 0, z], yaw))
       col.push({ kind: 'box', x, y: 0.45, z, hx: 1.0, hy: 0.45, hz: 0.35, ry: yaw })
     }

@@ -43,10 +43,12 @@ test('the blanket reserve (plaza angles ±30–50°, R 6.8–9.6) holds no colli
 })
 
 test('the telescope station stands clear of every collider, just in front of the ladder as poi.ts builds it', () => {
-  // checked against the built observatory, not LADDER, so a ladder moved in the build alone, or a station that ends up
+  // checked against the built observatory, not LADDER: the ladder is found by its shape, so moving the ladder and the
+  // station together still passes, while a ladder moved or turned in the build alone, or a station beside the rails or
   // in the pier or the furniture, fails here
   const b = buildObservatory()
   type Shape = (typeof b.colliders)[number]
+  type Box = Extract<Shape, { kind: 'box' }>
   const f = OBSERVATORY
   const toLocal = (p: { x: number; z: number }) => {
     const dx = p.x - f.cx, dz = p.z - f.cz
@@ -66,13 +68,16 @@ test('the telescope station stands clear of every collider, just in front of the
     assert.ok(gap(c, rx, rz) >= 0.3, `${at} crowds where the player stands`)
     assert.ok(gap(c, ex, ez) >= 0.3, `${at} crowds where the player steps off`)
   }
-  // the ladder as built: the station's nearest collider, a turned box of a ladder's size
-  const lad = b.colliders.reduce((m, c) => (gap(c, rx, rz) < gap(m, rx, rz) ? c : m))
-  assert.ok(lad.kind === 'box' && Math.abs(lad.hy * 2 - LADDER.top) < 0.5 && lad.hx < 0.6 && lad.hz < 0.9, 'the nearest collider is the ladder')
-  // its rails meet the floor 0.6 m in front of its centre, turned by its yaw
+  // the ladder as built: of the boxes a ladder's size (about LADDER.top tall, narrow), the one nearest the station
+  const ladders = b.colliders.filter((c): c is Box => c.kind === 'box' && Math.abs(c.hy * 2 - LADDER.top) < 0.5 && c.hx < 0.6 && c.hz < 0.9)
+  assert.ok(ladders.length > 0, 'the build has a ladder-sized collider')
+  const lad = ladders.reduce((m, c) => (gap(c, rx, rz) < gap(m, rx, rz) ? c : m))
+  // its rails meet the floor 0.6 m in front of its centre, turned by its yaw; the station stands 0.5–1.2 m out from
+  // there (toward the door, not under the ladder) and within 0.3 m of the line between the rails
   const ry = lad.ry ?? 0
   const foot = [lad.x + Math.sin(ry) * 0.6, lad.z + Math.cos(ry) * 0.6]
-  const d = Math.hypot(rx - foot[0], rz - foot[1])
-  assert.ok(d > 0.5 && d < 1.2, `${d.toFixed(2)} m from the ladder's foot`)
-  assert.ok((rx - foot[0]) * Math.sin(ry) + (rz - foot[1]) * Math.cos(ry) > 0, 'in front of it (toward the door), not under the ladder')
+  const along = (rx - foot[0]) * Math.sin(ry) + (rz - foot[1]) * Math.cos(ry)
+  const side = (rx - foot[0]) * Math.cos(ry) - (rz - foot[1]) * Math.sin(ry)
+  assert.ok(along > 0.5 && along < 1.2, `${along.toFixed(2)} m in front of the ladder's foot`)
+  assert.ok(Math.abs(side) < 0.3, `${side.toFixed(2)} m to the side of the ladder's rails`)
 })
