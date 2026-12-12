@@ -8,8 +8,16 @@ import * as THREE from 'three'
 import { type AnimSet, useAnim } from './anim'
 import { SPRING_TIME } from './kit'
 
-/** `n`: puffs for this source (plumes: default `per`; shared sources: default `perSource`); `w`: nearness weight. */
-export type SteamSource = { x: number; y: number; z: number; size: number; rise: number; speed?: number; n?: number; w?: number }
+/** Shared puffs go to sources within this many metres of the camera (a source's `w` stretches it). */
+const NEAR = 260
+
+/**
+ * `n`: puffs for this source (plumes: default `per`; shared sources: default `perSource`); `w`: nearness weight.
+ * `extra`: puffs a shared source keeps in reserve, in their own slots at the end of the pool; `mul`, set at runtime,
+ * grows them in as the source's puffs × `mul` passes n, n + 1… (the geyser steams × 1.5 before a burst). Reserved slots
+ * never move, so steaming harder reassigns no other puff.
+ */
+export type SteamSource = { x: number; y: number; z: number; size: number; rise: number; speed?: number; n?: number; w?: number; mul?: number; extra?: number }
 
 const vert = /* glsl */ `
 uniform float uTime;
@@ -105,6 +113,16 @@ export function Steam({
 }) {
   const fixedN = plumes.reduce((n, p) => n + (p.n ?? per), 0)
   const total = fixedN + dynamic
+  // the reserve: each source's extra puffs, last in the pool, fixed for the life of the mesh
+  const extras = useMemo(() => {
+    const out: { s: SteamSource; i: number; j: number; k: number; z: number }[] = []
+    let k = total
+    sources.forEach((src, i) => {
+      for (let j = 0; j < (src.extra ?? 0) && k > fixedN; j++) out.push({ s: src, i, j, k: --k, z: 0 })
+    })
+    return out
+  }, [sources, total, fixedN])
+  const shared = total - extras.length
   const mesh = useMemo(() => {
     const g = new THREE.PlaneGeometry(1, 1)
     const seed = new Float32Array(total * 4)
@@ -125,16 +143,48 @@ export function Steam({
       im.setMatrixAt(k, _m)
       seed.set([(k * 0.618) % 1, 0.2, 0, 1], k * 4)
     }
+    // reserved puffs sit on their source from the start, hidden (size 0) until it steams harder, half a cycle out of
+    // step with its base puffs
+    for (const e of extras) {
+      const src = e.s
+      const n = src.n ?? perSource
+      const a = ((e.j + 0.5) / n) * Math.PI * 2 + e.i
+      _m.makeTranslation(src.x + Math.cos(a) * src.size * 0.14, src.y, src.z + Math.sin(a) * src.size * 0.14)
+      im.setMatrixAt(e.k, _m)
+      seed.set([((e.j + 0.5) / n + e.i * 0.371) % 1, src.speed ?? 0.16, 0, src.rise], e.k * 4)
+      e.z = 0
+    }
     g.setAttribute('aSeed', new THREE.InstancedBufferAttribute(seed, 4))
     im.instanceMatrix.needsUpdate = true
     return im
-  }, [plumes, per, total, name])
+  }, [plumes, per, total, name, extras, perSource])
 
   const state = useMemo(() => ({ next: 0, order: new Int32Array(sources.length), dist: new Float32Array(sources.length) }), [sources])
+  /** Each frame: a reserved puff's size follows its source's `mul` (0 while it rests or is out of reach). */
+  const growExtras = useMemo(
+    () => (cam: THREE.Vector3) => {
+      const seed = mesh.geometry.attributes.aSeed as THREE.InstancedBufferAttribute
+      let dirty = false
+      for (const e of extras) {
+        const src = e.s
+        const n = src.n ?? perSource
+        const near = (src.x - cam.x) ** 2 + (src.z - cam.z) ** 2 + ((src.y - cam.y) * 0.5) ** 2 <= (NEAR * (src.w ?? 1)) ** 2
+        const w = near ? Math.min(1, Math.max(0, n * ((src.mul ?? 1) - 1) - e.j)) : 0
+        const z = src.size * w
+        if (Math.abs(z - e.z) < 0.01 * src.size && !(z === 0 && e.z !== 0)) continue
+        e.z = z
+        seed.setZ(e.k, z)
+        dirty = true
+      }
+      if (dirty) seed.needsUpdate = true
+    },
+    [mesh, extras, perSource],
+  )
   useAnim(
     anims,
     useMemo(
       () => (t: number, _dt: number, cam: THREE.Vector3) => {
+        if (extras.length) growExtras(cam)
         if (!dynamic || !sources.length || t < state.next) return
         state.next = t + 0.5
         const { order, dist } = state
@@ -146,22 +196,22 @@ export function Steam({
         order.sort((a, b) => dist[a] - dist[b])
         const seed = mesh.geometry.attributes.aSeed as THREE.InstancedBufferAttribute
         let k = fixedN
-        for (let n = 0; n < sources.length && k < total; n++) {
+        for (let n = 0; n < sources.length && k < shared; n++) {
           const s = sources[order[n]]
-          if (dist[order[n]] > 260 * 260) break
+          if (dist[order[n]] > NEAR * NEAR) break
           const per = s.n ?? perSource
-          for (let j = 0; j < per && k < total; j++, k++) {
+          for (let j = 0; j < per && k < shared; j++, k++) {
             const a = (j / per) * Math.PI * 2 + order[n]
             _m.makeTranslation(s.x + Math.cos(a) * s.size * 0.14, s.y, s.z + Math.sin(a) * s.size * 0.14)
             mesh.setMatrixAt(k, _m)
             seed.setXYZW(k, (j / per + order[n] * 0.371) % 1, s.speed ?? 0.16, s.size, s.rise)
           }
         }
-        for (; k < total; k++) seed.setZ(k, 0)
+        for (; k < shared; k++) seed.setZ(k, 0)
         mesh.instanceMatrix.needsUpdate = true
         seed.needsUpdate = true
       },
-      [dynamic, sources, state, mesh, fixedN, total, perSource],
+      [dynamic, sources, state, mesh, fixedN, shared, perSource, extras, growExtras],
     ),
   )
   return <primitive object={mesh} />

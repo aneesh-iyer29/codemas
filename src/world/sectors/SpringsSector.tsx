@@ -174,6 +174,10 @@ function build() {
     { x: bathPool.x, y: bathPool.y + 0.2, z: bathPool.z, size: 3, rise: 4.5 },
     ...poiSteamWorld(),
   ]
+  // the geyser's vent steams × 1.5 through the build-up before a burst (Geyser sets its `mul`): its 2 puffs become 3,
+  // the third from a reserved slot of its own, so no other source's puffs are handed out again
+  const gi = sources.findIndex((s) => s.x === L.geyser.x && s.z === L.geyser.z)
+  const geyserSteam = gi >= 0 ? (sources[gi] = { ...sources[gi], extra: 1 }) : undefined
 
   // ---- colliders ----------------------------------------------------------------------------------------------
   const shapes: Shape[] = []
@@ -429,7 +433,7 @@ function build() {
   const plumes = [...L.plumes, ...poiPlumesWorld()]
   const dynamic = 40 - plumes.reduce((n, p) => n + (p.n ?? 3), 0)
 
-  return { L, waterGeo, matsGeo, airGeo, glowGeo, rims: rims!, pave, faces, boardwalks, fences, screens, rails, lavaBig, lavaSmall, bridge, sources, plumes, dynamic, shapes, bath: bathhouseProp() }
+  return { L, waterGeo, matsGeo, airGeo, glowGeo, rims: rims!, pave, faces, boardwalks, fences, screens, rails, lavaBig, lavaSmall, bridge, sources, geyserSteam, plumes, dynamic, shapes, bath: bathhouseProp() }
 }
 
 // shared, built once
@@ -504,7 +508,7 @@ export function SpringsSector() {
       <mesh name="sinter-mats" geometry={B.matsGeo} material={softDecalMaterial()} receiveShadow />
 
       {/* landmarks */}
-      <Geyser at={L.geyser} anims={anims} />
+      <Geyser at={L.geyser} anims={anims} steam={B.geyserSteam} />
       <Landmark name="arched-bridge" prop={P.bridge} position={pos(B.bridge)} rotation={rot(B.bridge)} snow={false} />
       <Landmark name="shrine" prop={P.shrine} position={pos(L.shrine)} rotation={rot(L.shrine)} />
       <Landmark name="bathhouse" prop={B.bath.body} position={pos(L.bath)} rotation={rot(L.bath)} snow={false} />

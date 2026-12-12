@@ -6,9 +6,12 @@
 import { useMemo, useRef } from 'react'
 import * as THREE from 'three'
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js'
+import { worldSec } from '../../../lib/worldTime'
 import { buildProp, glowMaterial, type Part, type Prop, PropMesh, propMaterial, propMaterialBare, type Shape } from '../scatter'
 import { type AnimSet, useAnim } from './anim'
-import { box, C, cone, cyl, gableGeo, ico, rod, sph, SPRING_TIME } from './kit'
+import { box, C, cone, cyl, gableGeo, ico, rod, sph, SPRING_TIME, waterMaterial } from './kit'
+import { blankGeyserState, geyserState, geyserT } from './schedule'
+import type { SteamSource } from './steam'
 
 type V3 = [number, number, number]
 export type Place = { x: number; y: number; z: number; ry: number }
@@ -114,31 +117,31 @@ function airMaterial(alpha: number, top: number, spray = false) {
   return m
 }
 
-/** Eruption state over the 20 s cycle (written into one shared object: no allocation per frame). */
-const ERUPTION = { h: 0, fade: 0, billow: 0, cycle: 0 }
+/** The eruption's look now (written into one shared object: no allocation per frame). */
+const ERUPTION = { h: 0, fade: 0, foam: 0, billow: 0, drift: 0, dome: 0, steam: 1 }
+const GS = blankGeyserState()
 /**
- * Column height factor `h` and fade 0..1 (surge, rise, roar, fall, rest), and the steam `billow` that builds over
- * the roaring column, then drifts off downwind and thins out through the rest, so the geyser never looks absent.
+ * The eruption on the shared world clock (schedule.ts, springs.md §3.2), so every player sees the same one: the column's
+ * height factor `h` and alpha `fade` (the rest's burbles and the build's pre-splashes show faintly), the foam ring's
+ * alpha (the vent pool seething through the build), the steam `billow` that builds over the roaring column, then drifts
+ * off downwind (`drift`, seconds) and thins out through the rest, so the geyser never looks absent, the vent pool's
+ * dome (metres) and the vent's steam factor.
  */
-export function eruption(t: number) {
-  const c = t % 20
+export function eruption(sec = worldSec()) {
+  const s = geyserState(geyserT(sec), GS)
   const E = ERUPTION
-  E.cycle = c
-  if (c < 1.6) (E.h = 0.04 * c), (E.fade = 0.25 * c)
-  else if (c < 3.4) {
-    const k = (c - 1.6) / 1.8
-    E.h = 0.08 + 0.92 * (1 - (1 - k) * (1 - k))
-    E.fade = 0.6 + 0.4 * k
-  } else if (c < 8.5) (E.h = 0.9 + 0.1 * Math.sin(c * 9.0) * Math.sin(c * 3.1)), (E.fade = 1)
-  else if (c < 11.5) {
-    const k = (c - 8.5) / 3
-    E.h = 1 - 0.75 * k
-    E.fade = 1 - k
-  } else (E.h = 0), (E.fade = 0)
-  if (c < 2.2) E.billow = 0
-  else if (c < 6) E.billow = THREE.MathUtils.smoothstep(c, 2.2, 6)
-  else if (c < 11.5) E.billow = 1
-  else E.billow = Math.pow(1 - (c - 11.5) / 8.5, 1.5)
+  const T = s.T
+  const tall = THREE.MathUtils.smoothstep(s.h, 0.05, 0.3)
+  E.h = s.h
+  E.fade = 0.3 + 0.7 * tall
+  E.foam = E.fade * Math.max(tall, 0.55 * s.glow)
+  if (T < 1) E.billow = 0
+  else if (T < 4.5) E.billow = THREE.MathUtils.smoothstep(T, 1, 4.5)
+  else if (T < 9) E.billow = 1
+  else E.billow = Math.pow(1 - (T - 9) / 15, 1.5)
+  E.drift = Math.max(0, T - 1)
+  E.dome = s.dome
+  E.steam = s.steam
   return E
 }
 
@@ -193,8 +196,14 @@ function airBalls(balls: [number, number, number, number][], alpha: number, v0: 
   return mergeGeometries(list, false)!
 }
 
-/** The sinter cone (a wide crusted lathe with a vent pool on top), the water column, its spray, a splash and a billow. */
-export function Geyser({ at, anims }: { at: { x: number; y: number; z: number }; anims: AnimSet }) {
+/** The vent pool's water level above the geyser's ground (SpringsSector's ventPool). */
+const VENT_WATER = 0.32
+
+/**
+ * The sinter cone (a wide crusted lathe with a vent pool on top), the water column, its spray, a splash, a billow and
+ * the vent pool's dome before a burst. `steam`: the vent's steam source, which steams harder through the build.
+ */
+export function Geyser({ at, anims, steam }: { at: { x: number; y: number; z: number }; anims: AnimSet; steam?: SteamSource }) {
   const collar = useMemo(() => {
     // the ground dips 0.6 m at the vent and stands ~0.6 m higher 2.6 m out: the cone's profile follows it (outer to
     // inner, so the lathe faces up and out)
@@ -271,53 +280,71 @@ export function Geyser({ at, anims }: { at: { x: number; y: number; z: number };
       cloud.push([WIND_X * d + Math.sin(k * 2.1) * 1.4, Math.sin(k * 1.3) * 1.1 + k * 0.25, WIND_Z * d + Math.cos(k * 1.7) * 1.4, 2.2 + (k % 3) * 0.6 - k * 0.05])
     }
     const billow = airBalls(cloud, 0.42, 0.25, 0.7, 0.85)
-    return { col, spray, splash, billow }
+    // the dome: the vent pool's water bulging up before a burst (a unit-high cap, scaled by the dome's height)
+    const dome = new THREE.SphereGeometry(1.45, 22, 5, 0, Math.PI * 2, 0, Math.PI / 2)
+    dome.scale(1, 1 / 1.45, 1)
+    {
+      const p = dome.attributes.position, n = p.count
+      const col = new Float32Array(n * 3), top = new THREE.Color('#9fe3df'), rim = new THREE.Color('#3fc1c9'), c = new THREE.Color()
+      for (let i = 0; i < n; i++) {
+        c.copy(rim).lerp(top, THREE.MathUtils.clamp(p.getY(i), 0, 1))
+        col.set([c.r, c.g, c.b], i * 3)
+      }
+      dome.setAttribute('color', new THREE.BufferAttribute(col, 3))
+    }
+    return { col, spray, splash, billow, dome }
   }, [])
   const col = useRef<THREE.Mesh>(null)
   const spray = useRef<THREE.Mesh>(null)
   const splash = useRef<THREE.Mesh>(null)
   const billow = useRef<THREE.Mesh>(null)
+  const dome = useRef<THREE.Mesh>(null)
   useAnim(
     anims,
     useMemo(
       () => (t: number, _dt: number, cam: THREE.Vector3) => {
         const near = (cam.x - at.x) ** 2 + (cam.z - at.z) ** 2 < 650 * 650
-        const e = eruption(t)
+        const e = eruption()
+        if (steam) steam.mul = e.steam
         const H = 18.5 * e.h
         mats.col.uniforms.uFade.value = e.fade
-        mats.splash.uniforms.uFade.value = e.fade
+        mats.splash.uniforms.uFade.value = e.foam
         const spread = THREE.MathUtils.smoothstep(e.h, 0.45, 0.95)
         mats.spray.uniforms.uFade.value = e.fade * spread
         mats.spray.uniforms.uSpread.value = 0.35 + 0.65 * spread
         mats.billow.uniforms.uFade.value = e.billow
-        const vis = near && e.fade > 0.01
         if (col.current) {
-          col.current.visible = vis
+          col.current.visible = near
           col.current.scale.set(1 + 0.2 * (1 - e.h), Math.max(0.01, H), 1 + 0.2 * (1 - e.h))
         }
         if (spray.current) {
-          spray.current.visible = vis && spread > 0.02
+          spray.current.visible = near && spread > 0.02
           spray.current.position.set(WIND_X * 0.64, H - 0.9, WIND_Z * 0.64)
         }
         if (splash.current) {
-          splash.current.visible = vis
+          splash.current.visible = near && e.foam > 0.01
           splash.current.scale.set(0.6 + 0.7 * e.h, 0.5 + 1.8 * e.h, 0.6 + 0.7 * e.h)
         }
         if (billow.current) {
-          const k = Math.max(0, e.cycle - 2.2)
+          const k = e.drift
           billow.current.visible = near && e.billow > 0.01
           billow.current.position.set(WIND_X * (1.2 + 0.95 * k), 11.5 + 0.85 * k, WIND_Z * (1.2 + 0.95 * k))
           const sc = 0.55 + 0.085 * k
           billow.current.scale.set(sc, sc * 0.9, sc)
           billow.current.rotation.y = 0.12 * Math.sin(t * 0.13)
         }
+        if (dome.current) {
+          dome.current.visible = near && e.dome > 0.004
+          dome.current.scale.set(1, Math.max(0.004, e.dome), 1)
+        }
       },
-      [mats, at],
+      [mats, at, steam],
     ),
   )
   return (
     <group position={[at.x, at.y, at.z]} name="geyser">
       <PropMesh prop={collar} name="geyser-collar" snow={false} castShadow={false} />
+      <mesh ref={dome} name="geyser-dome" geometry={geos.dome} material={waterMaterial()} position={[0, VENT_WATER - 0.01, 0]} visible={false} />
       <group name="air-geyser" position={[0, 0.35, 0]}>
         <mesh ref={col} geometry={geos.col} material={mats.col} visible={false} renderOrder={2} />
         <mesh ref={spray} geometry={geos.spray} material={mats.spray} visible={false} renderOrder={2} frustumCulled={false} />
