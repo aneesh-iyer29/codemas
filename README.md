@@ -15,6 +15,19 @@ browser, other tabs show up as other players, and three sample puzzles are inclu
 (Day 1 `MERRY CODEMAS`, Day 2 at Mount Rushmore `SNOWFLAKE`, Day 3 `HELLO`).
 Pretend it's another day with `?asof=2026-12-20T18:00:00Z` (the default is Dec 16, 1pm ET).
 
+```bash
+npx tsc -p tsconfig.app.json --noEmit           # type-check
+node --import ./tests/setup.mjs --test 'tests/**/*.test.ts'
+npx vite build
+```
+
+Database tests (`tests/*/db.sql`, `supabase/tests/editions.sql`) run with `psql` against a local Supabase stack
+(`supabase start`, then `supabase db reset`); each says how at its top.
+
+The design notes the code comments cite (`FEATURES.md §2.8`, `train.md`, `sled.md` and so on) are in
+[`docs/design/`](docs/design/): the feature plans and builder briefs there, and the brief for each area of the map in
+[`docs/design/world/`](docs/design/world/). They're the plans the game was built from, so details may have moved since.
+
 ## The world
 
 The map is a clock face seen from above, with 12 o'clock to the north (-Z).
@@ -22,15 +35,16 @@ The map is a clock face seen from above, with 12 o'clock to the north (-Z).
 | Where | What |
 |---|---|
 | Centre | The tree, in a clearing about a sixth of the map across. Each day's present (holding that day's clue) sits in the hollow under its lowest branches, and recovered gifts pile up beside them; Day 12 waits on a platform below the star |
-| 6 o'clock | Spawn plaza: the town hall (its notice counts down to launch, then to each day), boards for how it works, scoring, controls and the top players, all inside a fence with a gate toward the tree |
+| 6 o'clock | Spawn plaza: the town hall (its notice counts down to launch, then to each day), boards for before you start, how it works, scoring, controls and the top players, all inside a fence with a gate toward the tree |
 | 12 o'clock | Mount Rushmore (friends' faces: see below) |
-| 1–5, 7–11 | Placeholder plazas for the other POIs |
+| 1–5, 7–11 | Frozen Lake, Elsewhere (the house at the foot of the sled hill), Ski Lodge, Cozy Library, Codemas Central (the station), Hot Springs, Lighthouse, Observatory, Gingerbread Bakery, Ice Castle. Each sector is its own biome, out to the hills |
 
 - Days 1–11 stand alone: each can be solved without the others, in any order. Day 12 is the finale that
   brings them all together.
 - Each solve (days 1–11) grows one bough of a spiral walkway around the tree, in a different order for each player.
   When all 11 have grown, the walkway reaches the star and the Day 12 present appears there.
-- Walking within 26 units of a POI reveals it on your map (`M`). Until then it shows as `???` under cloud.
+- Walking within 26 units of a POI reveals it on your map (`M`). Until then it shows as `???` under cloud. Click a
+  place you've been (or Spawn, or the Tree) on the map to travel there (`src/world/warp.ts`).
 - Tree lights turn on as everyone's solve count grows. The star lights up when Day 12 releases.
 - Snowfall gets heavier each day.
 
@@ -43,6 +57,29 @@ The map is a clock face seen from above, with 12 o'clock to the north (-Z).
 
 Layout constants live in `src/lib/config.ts` (POI names and ids, release times) and `src/world/shape.ts`
 (terrain, tree profile, branch spiral).
+
+### Activities
+
+Each site has something to do, built as a feature under `src/features/` on the activity framework in
+`src/activity/` (enter, input, camera, transitions, presence; see `src/activity/index.ts` and
+[`docs/design/FEATURES.md`](docs/design/FEATURES.md)):
+
+| Feature key | What |
+|---|---|
+| `lake` | Ice fishing, and the gift pile under the tree |
+| `sled` | The sled run down to the house at Elsewhere |
+| `ski` | The chairlift and three ski runs |
+| `rail`, `train` | The ring railway and its halts; trains from Codemas Central to every site |
+| `springs` | Geyser rides, hot pools and the visitors' book at the pond shrine |
+| `skyview` | The lighthouse spyglass and stargazing at the observatory |
+| `tesseract` | The library's secret door and the room beyond it |
+| `gingerbread` | Building a gingerbread house, and Gingerbread Lane's gallery |
+| `castle` | The ice castle hall and its snow pillars |
+| `touch` | Phone and tablet controls |
+
+Dev builds turn every feature on (`?feat=-ski,+train` turns single ones off or on). Production builds turn on only
+those listed in `VITE_FEATURES` (`lake,sled,ski,springs,gingerbread,train,skyview,tesseract,castle,touch`), inlined at
+build time, so each change is a redeploy. A feature that fails to load switches itself off for the rest of the page.
 
 ### Adding a POI
 
@@ -137,13 +174,18 @@ puzzles, and refuses changes):
     positions in that place's frame. `poi` can also be `"spawn"` or `"tree"` (the tree's centre,
     unrotated); Day 12 uses `{"poi": "tree", "x": 0, "y": 0, "z": 2.6, "top": true}` for the star platform.
   - `prompt`: the question text shown in the pop-up. Days 1–11 should each work on their own, with no answer
-    from another day needed; Day 12 is where the other eleven come together.
+    from another day needed; Day 12 is where the other eleven come together. For a typing grid under the
+    ciphertext, start the prompt with a line `#grid aristocrat` (or `checkerboard`, `hill`, `nihilist`), then the
+    question's words, a blank line, and the ciphertext. The grid's letters fill the answer box; add `keywords`
+    (`#grid aristocrat keywords`) when the answer is something else, such as the keywords. The directive line is
+    never shown (`src/ui/prompt.ts`, `src/ui/CipherGrid.tsx`).
   - `pdf_path` (optional): upload the printable version to the private `live-questions` storage bucket
     (Storage → live-questions; never `questions`, the beta's), then put its file name here, e.g. `day-01.pdf`.
     Without one, the pop-up offers a clean print view of `prompt` instead (which can also be saved as a PDF).
   - `release_at` is already noon ET. It can move later, never earlier. A day that players have found can't be
     deleted.
-- `answers`: the answer. Matching ignores case, spaces and punctuation.
+- `answers`: the answer. Matching ignores case, spaces and punctuation. Separate several accepted answers with `|`
+  (`CANDY CANE|CANE CANDY` takes either order).
 
 Answers never reach the browser: `submit_answer()` checks them in the database, with a limit of 10 guesses
 a minute. The question and its PDF are only handed out to players who have found that day's gift, and you
@@ -157,10 +199,10 @@ Each place lives in `src/world/places/` and lists its spots in `SPOTS`.
 | Clock | `poi` | `spot` ids |
 |---|---|---|
 | 1 | `lake` (Frozen Lake) | `fishing-hole`, `hut-bench`, `skate-rack` |
-| 2 | `mill` (The Old Mill) | `wheel`, `sacks`, `cart` |
+| 2 | `mill` (Elsewhere) | `wheel`, `sacks`, `cart` |
 | 3 | `ski` (Ski Lodge) | `chair`, `ski-rack`, `deck` |
 | 4 | `library` (Cozy Library) | `shelf`, `armchair`, `book-return` |
-| 5 | `station` (Train Station) | `luggage-cart`, `cab` |
+| 5 | `station` (Codemas Central) | `luggage-cart`, `cab` |
 | 7 | `springs` (Hot Springs) | `waterfall`, `boulder-crack`, `towel-rack` |
 | 8 | `lighthouse` (Lighthouse) | `lamp-room`, `lobster-trap`, `rowboat` |
 | 9 | `observatory` (Observatory) | `telescope`, `map-drawer`, `tripod` |
@@ -199,5 +241,11 @@ it with two accounts in two browsers.
 
 ## Deploy
 
-Vercel project `codemas`, domain `codemas.aneeshiyer.com` (Porkbun: `CNAME codemas → cname.vercel-dns.com`).
-Pushing to `main` deploys.
+Two Vercel projects build from `main`, and pushing to `main` deploys both:
+
+| Project | Domain | Edition | Env |
+|---|---|---|---|
+| `codemas` | `codemas.aneeshiyer.com` | the real event (`live`) | `VITE_SUPABASE_URL`, `VITE_SUPABASE_ANON_KEY`, `VITE_FEATURES` |
+| `codemas-beta` | `beta.codemas.aneeshiyer.com` | the rehearsal (`public`) | the same, plus `VITE_SCHEDULE_SHIFT_DAYS=-8` |
+
+DNS is at Porkbun: `CNAME codemas → cname.vercel-dns.com`, and the same for `beta.codemas`.
