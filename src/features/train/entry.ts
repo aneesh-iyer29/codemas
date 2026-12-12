@@ -6,7 +6,7 @@
 import { lazy } from 'react'
 import { TrainGlyph, prefetchActivity, prefetchNear } from '../../activity'
 import type { ActivityDef, FeatureEntry } from '../../activity'
-import { PLATFORM_ANCHORS } from './anchors'
+import { PLATFORM_ANCHORS, PLATFORM_MIDDLES } from './anchors'
 import { registerTrainView } from './presenceView'
 import type { TrainParams } from './types'
 
@@ -31,7 +31,7 @@ export const entry: FeatureEntry = {
   activities: [train],
   boot() {
     const offView = registerTrainView()
-    const offPrefetch = prefetchNear(PLATFORM_ANCHORS, 120, () => prefetchActivity('train'))
+    const offPrefetch = prefetchNear(PLATFORM_MIDDLES, 120, () => prefetchActivity('train'))
     if (import.meta.env.DEV) void import('./dev')
     return () => {
       offView()

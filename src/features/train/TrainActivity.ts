@@ -139,6 +139,10 @@ let exitStop = -1
 let exitDoor = 0
 /** The arrival toast after the exit lands (a stop index, −1 for none). */
 let toastStop = -1
+/** Whether the train has left the platform you boarded at: getting off there before it has gets no arrival toast. */
+let leftHere = false
+/** The pending arrival toast: a ride started before it shows cancels it, so the toast never lands on a new picker. */
+let toastTimer: ReturnType<typeof setTimeout> | undefined
 /** A glide: start, the door, the end (eyes), and the look at either end. */
 let glideAt = 0
 let glideMs = GLIDE_MS
@@ -338,6 +342,7 @@ function seatAt(c: ActivityCtx<TrainParams>, kk: number, st: number) {
   claimAt = claimNow()
   seatCheckAt = performance.now()
   here = exitStopOf(tau(k, t))
+  leftHere = false
   yaw = stand(here, 0, feet)
   pitch = 0
   phase = 'ride'
@@ -573,6 +578,9 @@ const mod: ActivityModule<TrainParams> = {
     exitStop = -1
     exitDoor = 0
     toastStop = -1
+    leftHere = false
+    clearTimeout(toastTimer)
+    toastTimer = undefined
     glideStop = -1
     boardFade = false
     cardSig = ''
@@ -632,6 +640,7 @@ const mod: ActivityModule<TrainParams> = {
       case 'ride': {
         checkSeat(now)
         const at = standingAt(tau(k, t))
+        if (at !== here) leftHere = true
         if (chosen >= 0 && t >= chosenDep) {
           // the train left your stop while this tab slept: you're on its platform now (train.md §3.7)
           leave(chosen, doorIndex(seatNow()), QUICK_FADE)
@@ -755,6 +764,7 @@ const mod: ActivityModule<TrainParams> = {
         }
       }
       if (reason === 'teleport' || reason === 'signout' || reason === 'error' || reason === 'cinematic' || reason === 'phase') toastStop = -1
+      if (toastStop === here && !leftHere) toastStop = -1
       if (toastStop >= 0) arrivalToastLater(toastStop)
     } catch (e) {
       console.error('[codemas] train: exit', e)
@@ -782,7 +792,9 @@ const mod: ActivityModule<TrainParams> = {
 function arrivalToastLater(j: number) {
   const poi = STOPS[j].poi
   const known = !poi || useGame.getState().visited.includes(poi)
-  setTimeout(() => {
+  clearTimeout(toastTimer)
+  toastTimer = setTimeout(() => {
+    toastTimer = undefined
     const st = useGame.getState()
     if (st.phase !== 'ready') return
     if (poi && !known && st.visited.includes(poi)) return

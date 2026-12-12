@@ -50,6 +50,7 @@ import {
 import { CAMP, CAMP_FIRE_Y, CROSSING_BOARDS, footbridge, GATE, gatewayProp, transformProp } from './extras'
 import { HILL_SIGN, OLD_ENGINE, RUIN, SLEEPER_WALL, snowFortProp, STEP, TREE_SLEDGE, TREE_STACK, TROLLEY_ON_BLOCKS, YARD_CRANE } from './setpieces'
 import { POI_KEEP } from './poi'
+import type { FamilyBoxes } from './families'
 
 export const FAMS = [
   'pole', 'lamp', 'fence', 'warn', 'milepost',
@@ -137,7 +138,10 @@ const sAtU = (tr: Track, u: number, sMin = 0) => {
   return best.s
 }
 
-export function buildLayout(): Layout {
+/** The station sector's layout. Given the families' boxes (families.ts) it also takes out everything that reaches into
+ * Codemas Central's footprint or within 6 m of the ring line, as the rail survey measures (the pass at the end); without
+ * them, everything else as it is, for the test that shows the pass takes out nothing more. */
+export function buildLayout(boxes?: FamilyBoxes): Layout {
   const items = Object.fromEntries(FAMS.map((f) => [f, [] as Item[]])) as Record<Fam, Item[]>
   const colliders: Shape[] = []
   const reserved: { x: number; z: number; r: number }[] = []
@@ -183,7 +187,7 @@ export function buildLayout(): Layout {
   for (const k of POI_KEEP) reserve(wX(330 - k.z, k.x), wZ(330 - k.z, k.x), k.r)
   const box = (x: number, z: number, y0: number, hx: number, hy: number, hz: number, ry = 0) => colliders.push({ kind: 'box', x, y: y0 + hy, z, hx, hy, hz, ry })
   const cyl = (x: number, z: number, y0: number, r: number, hh: number) => colliders.push({ kind: 'cyl', x, y: y0 + hh, z, r, hh })
-  // props made solid (the yard's drums and crates, benches, churns, braziers, signs and posts, stacks, stones, logs):
+  // props made solid (crates of 1 m and more, benches, braziers, signs and posts, log piles, stones of 1 m and more):
   // none within 6 m of the line's centreline, in a halt's reserve or in Central's footprint, as the rail survey
   // measures them (the shape's reach out from its centre, plus half a metre to spare), nor within 34 m of (252, 0),
   // which Central lays out
@@ -196,25 +200,56 @@ export function buildLayout(): Layout {
   const solidBox = (x: number, z: number, y0: number, hx: number, hy: number, hz: number, ry = 0) => {
     if (solidOK(x, z, Math.hypot(hx, hz))) box(x, z, y0, hx, hy, hz, ry)
   }
+  // Codemas Central (train.md §4.6, build-central.md item 9): nothing of the sector stands in its footprint or within 6 m
+  // of the ring line's centreline, which runs through the sector beside it, measured the way `__codemas.rail.
+  // conflicts(6)` measures. The pieces built below that stood there are ghosts (the census still counts them and their
+  // keep-outs stay, so the fill lands where it always has), and given the families' boxes the pass at the end takes out
+  // every item, collider, fence panel, wire and perched crow that reaches in.
+  /** a point the survey reports: within 6 m of the centreline, or in the rail's keep-out or Central's footprint */
+  const inRail = (x: number, z: number) => {
+    if (railBlocked(x, z, 0)) return true
+    trackCoords(x, z, tc)
+    return Math.abs(tc.d) < 6
+  }
+  /** an xz box the survey reports: any of its corners, edge midpoints or centre in the rail's keep-out or Central's
+   * footprint, or the nearest of them within 6 m of the centreline (or the box straddling it) */
+  const boxInRail = (x0: number, z0: number, x1: number, z1: number) => {
+    let best = Infinity, sign = 0
+    for (let i = 0; i <= 2; i++)
+      for (let j = 0; j <= 2; j++) {
+        const x = x0 + ((x1 - x0) * i) / 2, z = z0 + ((z1 - z0) * j) / 2
+        if (railBlocked(x, z, 0)) return true
+        trackCoords(x, z, tc)
+        const sg = Math.sign(tc.d)
+        if (sign && sg && sg !== sign) return true
+        if (sg) sign = sg
+        best = Math.min(best, Math.abs(tc.d))
+      }
+    return best < 6
+  }
+  /** a collider the survey reports, by its centre and its reach (a box's half-diagonal, however it is turned) */
+  const shapeInRail = (c: Shape) => {
+    const ext = c.kind === 'box' ? Math.hypot(c.hx, c.hz) : c.r
+    trackCoords(c.x, c.z, tc)
+    return Math.abs(tc.d) - ext < 6 || railBlocked(c.x, c.z, ext)
+  }
   /** each solid prop's collider at scale 1, inside its drawn shape and under its top (box: half-sizes along the prop's
-   * own axes; cyl: radius and half-height), standing on the item's base */
+   * own axes; cyl: radius and half-height), standing on the item's base. Clutter under about 1 m gets none (MASTER
+   * rule 8): the drums (0.9 m), churns (0.84 m), fallen logs (0.36 m, under the walker's step) and the sleeper and rail
+   * stacks have no entry, and a crate keeps its box only where its top stands 1 m or more over the ground */
   const SOLID: Partial<Record<Fam, { box?: [number, number, number]; cyl?: [number, number] }>> = {
-    barrel: { cyl: [0.32, 0.45] },
     crate: { box: [0.46, 0.48, 0.46] },
-    churn: { cyl: [0.24, 0.42] },
     bench: { box: [0.9, 0.45, 0.3] },
     brazier: { cyl: [0.3, 0.6] },
     warn: { box: [0.26, 1.12, 0.08] }, // the pole, and as far out as the board (1.27 m up and higher) meets a walker
     milepost: { box: [0.2, 0.56, 0.06] },
     snowPole: { cyl: [0.06, 0.87] },
     snowman: { cyl: [0.5, 1] },
-    sleeperStack: { box: [1.15, 0.36, 1.15] },
-    railStack: { box: [4.3, 0.27, 0.45] },
     logPile: { box: [1.43, 0.8, 2.0] }, // out to the end posts and up to their tops
-    fallenLog: { box: [1.55, 0.18, 0.18] }, // wide enough on top to step up onto
   }
   const solid = (fam: Fam, x: number, z: number, y0: number, s = 1, ry = 0) => {
     const c = SOLID[fam]
+    if (fam === 'crate' && c?.box && y0 + 2 * c.box[1] * s - groundHeight(x, z) < 1) return
     if (c?.box) solidBox(x, z, y0, c.box[0] * s, c.box[1] * s, c.box[2] * s, ry)
     else if (c?.cyl && solidOK(x, z, c.cyl[0] * s)) cyl(x, z, y0, c.cyl[0] * s, c.cyl[1] * s)
   }
@@ -344,6 +379,12 @@ export function buildLayout(): Layout {
     const t = Math.max(0, Math.min(1, (s - laneLen[i - 1]) / l))
     return { x: ax + (bx - ax) * t, z: az + (bz - az) * t, dx: (bx - ax) / l, dz: (bz - az) / l }
   }
+  // the lane as drawn: its first stretch, from the spoke path, ran through what is now Codemas Central, so it starts
+  // 2.5 m past (300, 41), clear of the footprint beside the platforms' far end. The village still stands along `lane`
+  const laneDrawn: [number, number][] = (() => {
+    const p = laneAt(laneLen[3] + 2.5)
+    return [[p.x, p.z], ...lane.slice(4)]
+  })()
   /** a point beside the lane, `off` m toward the village (+v) side */
   const laneSide = (s: number, off: number) => {
     const l = laneAt(s)
@@ -381,8 +422,8 @@ export function buildLayout(): Layout {
     return pts
   }
 
-  // the spoke path, from the clearing's ring path out to the station forecourt (it runs on under the crossing)
-  const path: [number, number][] = [100, 160, 220, 280, 318].map((u) => [wX(u, 0), wZ(u, 0)])
+  // the spoke path, from the clearing's ring path out to Codemas Central's forecourt, whose paving begins at u 200
+  const path: [number, number][] = [100, 160, 199.8].map((u) => [wX(u, 0), wZ(u, 0)])
 
   const OFFMAX = 14.2 * DEG
   const isFree = (x: number, z: number, pad = 0, o: { rail?: number; lane?: number; poi?: number } = {}) => {
@@ -461,8 +502,9 @@ export function buildLayout(): Layout {
   puff(at(train[0], 0, 0.41 + 4.15, 3.0), { n: 9, rise: 7, size: 0.75, color: STEAM, speed: 0.16 })
   // the main yard road: a boxcar by the buffers, two hoppers under the coal stage
   consist(MAIN_TRACK, 17.6, [{ ...CAR.boxcar, color: PAL_MUSTARD }, { ...CAR.hopper, color: '#4e4a48' }, { ...CAR.hopper, color: '#6a5a50' }], false)
-  // siding B: a tanker, and the old handcar snowed in at the buffers
-  consist(sidingB, 10.5, [{ ...CAR.tanker, color: '#2e2e34' }], false)
+  // siding B: a tanker, and the old handcar snowed in at the buffers (the tanker stands 1.6 m further in than it did,
+  // clear of the buffer stop where the siding's turnout end, across Central's forecourt corner, was taken up)
+  consist(sidingB, 12.1, [{ ...CAR.tanker, color: '#2e2e34' }], false)
   {
     const t = trackAt(sidingB, trackLen(sidingB) - 3.0)
     const ry = Math.atan2(t.dx, t.dz) + 0.04
@@ -547,15 +589,13 @@ export function buildLayout(): Layout {
       items.pigeon.push({ x, y: turntable.y + roundRoofY(r) - 0.02, z, ry: rand() * Math.PI * 2, s: 1.5 })
     }
   }
-  // the yard signal box, with the dog asleep by its steps
+  // (the yard signal box, with the dog asleep by its steps, stood inside Codemas Central's waiting room: ghosts)
   const sb = poseUV(258, -15, yawUV(0, -1), 0.05)
-  one('yard-works', P.SIGNAL_BOX, sb)
-  box(sb.x, sb.z, sb.y, 3.1, 3.0, 1.9, sb.ry)
+  ghost('yard-works', P.SIGNAL_BOX, sb)
   reserve(sb.x, sb.z, 5)
-  puff(at(sb, 1.8, 7.25, -0.6), { n: 4, rise: 4, size: 0.4 })
   {
     const [x, , z] = at(sb, -2.2, 0, 2.7)
-    one('yard-works', DOG, poseXZ(x, z, sb.ry + 2.2, 0.02))
+    ghost('yard-works', DOG, poseXZ(x, z, sb.ry + 2.2, 0.02))
   }
   // yard workers' cabin and the platelayers' hut by the yard throat
   const cab = poseUV(204, -47.6, yawUV(0, 1))
@@ -578,15 +618,17 @@ export function buildLayout(): Layout {
   }
   for (const [u, v, du, dv, d] of [[223.5, -35.2, 0, 1, 'yard-works'], [208.5, -20.6, 0, -1, 'yard-works'], [287.5, -17.6, -0.64, 0.77, 'yard-works'], [476, 66.8, 0, 1, 'junction']] as const) {
     const q = poseUV(u, v, yawUV(du, dv), 0.03)
-    // (the turntable spur's lever, at u 287.5, went with the spur: train.md §4.6; the census still counts it)
-    if (u === 287.5) ghost(d, P.LEVER_FRAME, q)
+    // (the turntable spur's lever, at u 287.5, went with the spur: train.md §4.6, and the one at u 208.5 stood on
+    // Codemas Central's forecourt; the census still counts them)
+    if (u === 287.5 || u === 208.5) ghost(d, P.LEVER_FRAME, q)
     else one(d, P.LEVER_FRAME, q)
     reserve(q.x, q.z, 1.3)
   }
   const stack = (fam: Fam, u: number, v: number, du: number, dv: number, hx: number, hz: number, hy: number) => {
     const q = poseUV(u, v, yawUV(du, dv), 0.04)
     placeAt(fam, q)
-    box(q.x, q.z, q.y, hx, hy, hz, q.ry)
+    // (a stack under 1 m is clutter, with no box: MASTER rule 8)
+    if (2 * hy >= 1) box(q.x, q.z, q.y, hx, hy, hz, q.ry)
     reserve(q.x, q.z, Math.max(hx, hz) + 0.8)
   }
   stack('sleeperStack', 178, -43.2, 0, 1, 1.3, 1.3, 0.4)
@@ -650,37 +692,30 @@ export function buildLayout(): Layout {
       reserve(q.x, q.z, 0.8)
     }
   }
-  // the yard apron toward the station: a row of coal bays between old-sleeper walls, and the disused hand
-  // crane that once swung coal into the wagons on the line beside it
+  // (the yard apron toward the station: a row of coal bays between old-sleeper walls, which the ring line now runs
+  // through, and the disused hand crane, which stood on Codemas Central's platforms. Ghosts, the heaps and sleepers
+  // only counted, the keep-outs kept)
   {
     const rowV = -40.5
     for (const u of [266.5, 273, 279.5, 286]) {
       const q = poseUV(u, rowV, yawUV(1, 0), 0.04)
-      one('yard-works', SLEEPER_WALL, q)
-      box(q.x, q.z, q.y, 1.35, 0.4, 0.15, q.ry)
+      ghost('yard-works', SLEEPER_WALL, q)
       reserve(q.x, q.z, 1.6)
     }
     for (const u of [269.75, 276.25, 282.75]) {
-      for (const d of [-1.38, 1.38]) one('yard-works', SLEEPER_WALL, poseUV(u + d, rowV - 1.55, yawUV(0, 1), 0.04))
-      const w = poseUV(u, rowV - 1.55, yawUV(0, 1), 0.04)
-      box(w.x, w.z, w.y, 2.8, 0.4, 0.15, w.ry)
+      for (const d of [-1.38, 1.38]) ghost('yard-works', SLEEPER_WALL, poseUV(u + d, rowV - 1.55, yawUV(0, 1), 0.04))
       const sc = 2.05 + ((u * 13) % 5) * 0.08
       const x = wX(u, rowV + 0.35), z = wZ(u, rowV + 0.35)
-      add('coal', x, z, { s: sc, ry: u, sink: 0.16 })
-      // a ball whose cap matches the heap
-      const R = ((sc * 1.0) ** 2 + (sc * 0.55) ** 2) / (2 * sc * 0.55)
-      colliders.push({ kind: 'ball', x, y: groundHeight(x, z) + sc * 0.55 - 0.16 - R, z, r: R })
+      tally(x, z, 'coal')
       reserve(x, z, sc + 0.6)
     }
-    for (const [u, v, s] of [[272.5, -36.6, 0.6], [279, -35.8, 0.45], [287.5, -37.5, 0.5]] as const) add('coal', wX(u, v), wZ(u, v), { s, ry: v, sink: 0.08 })
+    for (const [u, v] of [[272.5, -36.6], [279, -35.8], [287.5, -37.5]] as const) tally(wX(u, v), wZ(u, v), 'coal')
     const cx = wX(279, -27.5), cz = wZ(279, -27.5)
     const gx = railDistance(cx + 0.5, cz) - railDistance(cx - 0.5, cz), gz = railDistance(cx, cz + 0.5) - railDistance(cx, cz - 0.5)
     const cq = poseXZ(cx, cz, Math.atan2(-gx, -gz) + 0.35, 0.05)
-    one('yard-works', YARD_CRANE, cq)
-    box(cq.x, cq.z, cq.y, 0.9, 0.36, 0.9, cq.ry)
-    cyl(cq.x, cq.z, cq.y + 0.72, 0.26, 2.4)
+    ghost('yard-works', YARD_CRANE, cq)
     reserve(cq.x, cq.z, 2.4)
-    add('oldSleepers', ...xz(cq, -2.4, -1.6), { ry: cq.ry + 0.7 })
+    tally(...xz(cq, -2.4, -1.6), 'oldSleepers')
   }
 
   // ------------------------------------------------------------------------------------------------------
@@ -724,7 +759,8 @@ export function buildLayout(): Layout {
     }
     runs.push(run)
   }
-  // along the spoke path's left side, ending at the yard signal box
+  // along the spoke path's left side (it ended at the yard signal box: its last three poles, from u 206, stood on
+  // Codemas Central's forecourt and in its footprint, and the pass at the end takes them out, with their wires)
   poleRun([110, 134, 158, 182, 206, 230, 252].map((u) => [wX(u, -7.2), wZ(u, -7.2)] as [number, number]))
   // along the main line's outer side from the station throat to the portal, then over the ridge
   {
@@ -756,9 +792,20 @@ export function buildLayout(): Layout {
     const sag = 0.15 + 0.0007 * L * L
     return [A[0] + (B[0] - A[0]) * t, A[1] + (B[1] - A[1]) * t - sag * 4 * t * (1 - t), A[2] + (B[2] - A[2]) * t]
   }
+  /** a span the pass at the end takes out: any point of its wires within 6 m of the line or in Central's footprint */
+  const cutSpan = (a: Pole, b: Pole) => {
+    if (!boxes) return false
+    for (let k = 0; k < POLE_WIRES.length; k++)
+      for (let j = 0; j <= 12; j++) {
+        const [x, , z] = wireAt(a, b, k, j / 12)
+        if (inRail(x, z)) return true
+      }
+    return false
+  }
   for (const r of runs)
     for (let i = 0; i < r.length - 1; i++) {
       const a = r[i], b = r[i + 1]
+      if (cutSpan(a, b)) continue
       for (let k = 0; k < POLE_WIRES.length; k++) {
         const N = 12
         for (let j = 0; j < N; j++) {
@@ -783,11 +830,13 @@ export function buildLayout(): Layout {
       if (si >= r.length - 1) continue
       const a = r[si], b = r[si + 1]
       const yaw = Math.atan2(b.x - a.x, b.z - a.z)
+      const gone = cutSpan(a, b)
       for (let c = 0; c < n; c++) {
         const k = Math.floor(rand() * 4)
         const t = 0.15 + rand() * 0.7
         const [x, y, z] = wireAt(a, b, k, t)
-        items.crow.push({ x, y, z, ry: yaw + (rand() > 0.5 ? 1 : -1) * Math.PI / 2 + (rand() - 0.5) * 0.5, s: 1.7 + rand() * 0.3 })
+        const crow = { x, y, z, ry: yaw + (rand() > 0.5 ? 1 : -1) * Math.PI / 2 + (rand() - 0.5) * 0.5, s: 1.7 + rand() * 0.3 }
+        if (!gone) items.crow.push(crow)
       }
     }
   }
@@ -914,7 +963,10 @@ export function buildLayout(): Layout {
         reserve(x, z, 0.8)
       }
       const gx = X.x + ln.dx * side * 8.5 - ln.dz * 3.4, gz = X.z + ln.dz * side * 8.5 + ln.dx * 3.4
-      add('fence', gx, gz, { ry: Math.atan2(ln.dx, ln.dz) + 0.25 * side })
+      const gry = Math.atan2(ln.dx, ln.dz) + 0.25 * side
+      add('fence', gx, gz, { ry: gry })
+      // a run of its own, for its box
+      fenceRuns.push([{ x: gx, z: gz, ry: gry }])
       reserve(gx, gz, 1.8)
       const wx = X.x + ln.dx * side * 11 + ln.dz * 2.6, wz = X.z + ln.dz * side * 11 - ln.dx * 2.6
       add('warn', wx, wz, { ry: Math.atan2(ln.dx * side, ln.dz * side) })
@@ -989,8 +1041,9 @@ export function buildLayout(): Layout {
     const l = laneSide(43, 10.5)
     return poseXZ(l.x, l.z, Math.atan2(-l.nx, -l.nz), 0.05)
   })()
-  one('village', XMAS_TREE, tree)
-  cyl(tree.x, tree.z, tree.y, 0.6, 1.5)
+  // (the tree and the pillar box stood inside Codemas Central's footprint: ghosts, their keep-outs kept; nothing draws
+  // the star)
+  ghost('village', XMAS_TREE, tree)
   reserve(tree.x, tree.z, 2.8)
   const star: [number, number, number] = [tree.x, tree.y + XMAS_STAR_Y, tree.z]
   {
@@ -1003,8 +1056,7 @@ export function buildLayout(): Layout {
     reserve(pm.x, pm.z, 2)
     const pb = laneSide(20, 3.4)
     const pq = poseXZ(pb.x, pb.z, Math.atan2(-pb.nx, -pb.nz), 0.03)
-    one('village', POSTBOX, pq)
-    cyl(pq.x, pq.z, pq.y, 0.3, 0.75)
+    ghost('village', POSTBOX, pq)
     reserve(pq.x, pq.z, 1)
     const gb = laneSide(47, 5.4)
     addSolid('bench', gb.x, gb.z, { ry: Math.atan2(tree.x - gb.x, tree.z - gb.z) })
@@ -1079,9 +1131,9 @@ export function buildLayout(): Layout {
     for (let i = 0; i < 4; i++) solidBox(...xz(q, -4 + i * 2.7, 0), q.y, 0.18, 0.67, 1.52, q.ry)
     solidBox(...xz(q, 3.6, 2.2), q.y, 0.55, 0.43, 0.46, q.ry)
     reserve(q.x, q.z, 5.5)
+    // (its cart reached into Codemas Central's footprint beside the portico: a ghost)
     const c = poseUV(232.5, 34.5, yawUV(-0.4, -1), 0.03)
-    one('village', P.COAL_CART, c)
-    box(c.x, c.z, c.y, 1.0, 0.9, 1.4, c.ry)
+    ghost('village', P.COAL_CART, c)
     reserve(c.x, c.z, 2.6)
     for (const [u, v] of [[229.5, 35.2], [230.2, 36.4], [222, 37]] as const) add('coal', wX(u, v), wZ(u, v), { s: 0.45, sink: 0.08, ry: u })
   }
@@ -1232,14 +1284,13 @@ export function buildLayout(): Layout {
     placeAt('snowman', sm)
     cyl(sm.x, sm.z, sm.y, 0.5, 1)
     reserve(sm.x, sm.z, 1.5)
-    // the snowball fight: two forts at the foot of the hill, piles of ammunition between them
+    // (the snowball fight, two forts at the foot of the hill with piles of ammunition between them, stood across the
+    // ring line beside Codemas Central: ghosts, the piles only counted, drawing their numbers as before)
     const f1 = { u: H.u - 30, v: H.v - 4 }, f2 = { u: H.u - 26.5, v: H.v + 11.5 }
     const fy = (a: { u: number; v: number }, b: { u: number; v: number }) => Math.atan2(wX(b.u, b.v) - wX(a.u, a.v), wZ(b.u, b.v) - wZ(a.u, a.v))
     for (const [f, o, flag] of [[f1, f2, '#c8302a'], [f2, f1, '#2c5aa8']] as const) {
       const q = poseUV(f.u, f.v, fy(o, f) + Math.PI, 0.06)
-      one('village', snowFortProp(flag), q)
-      const [cx, , cz] = at(q, 0, 0, 2.0)
-      box(cx, cz, q.y, 1.6, 0.6, 0.35, q.ry)
+      ghost('village', snowFortProp(flag), q)
       reserve(q.x, q.z, 3)
     }
     const rand = rng(3041)
@@ -1247,7 +1298,11 @@ export function buildLayout(): Layout {
       const t = 0.25 + i * 0.12 + (rand() - 0.5) * 0.06, w = (rand() - 0.5) * 6
       const u = f1.u + (f2.u - f1.u) * t + w * 0.94, v = f1.v + (f2.v - f1.v) * t - w * 0.27
       const x = wX(u, v), z = wZ(u, v)
-      if (isFree(x, z, 0.3)) add('snowballs', x, z, { ry: rand() * 6, s: 0.85 + rand() * 0.3, sink: 0.02 })
+      if (isFree(x, z, 0.3)) {
+        rand()
+        rand()
+        tally(x, z, 'snowballs')
+      }
     }
     // the hill's sign and a bench for whoever is minding the sledgers
     const sg = poseUV(H.u - 14.5, H.v - 15.5, yawUV(-1, -0.6), 0.05)
@@ -1473,8 +1528,8 @@ export function buildLayout(): Layout {
       reserve(st.x, st.z, 1.1)
     }
     const ss = besideTrack(MAIN_TRACK, s0 - 6.5, -16.5)
+    // (0.8 m tall: clutter, with no collider, MASTER rule 8)
     add('sleeperStack', ss.x, ss.z, { ry: Math.atan2(t.dx, t.dz) + 0.1 })
-    box(ss.x, ss.z, groundHeight(ss.x, ss.z), 1.3, 0.4, 1.3, Math.atan2(t.dx, t.dz) + 0.1)
     reserve(ss.x, ss.z, 2.1)
     const [lx, , lz] = at(hq, -2.3, 0, 2.5)
     add('lamp', lx, lz, { ry: hq.ry })
@@ -1488,18 +1543,75 @@ export function buildLayout(): Layout {
     // the outer slope: staggered rows of snow fences with the drifts they catch on their lee side, and the
     // ruin of an old cottage looking down over the lookout meadow
     const rand = rng(4880)
+    /**
+     * A panel's box is 3.1 x 1.4 x 0.24 m on its pose. A run of them gets as few boxes as take in all its panels while
+     * standing no more than 0.15 m off any panel's faces (the rows are staggered by up to ±0.25 m) on ground that varies
+     * by 0.4 m at most under each, so a walker meets each box where the fence is.
+     */
+    const fenceRun = (r: Pose[]) => {
+      const fit = (ps: Pose[]): Shape | null => {
+        const a = ps[0], b = ps[ps.length - 1]
+        let ux = Math.cos(a.ry), uz = -Math.sin(a.ry)
+        if (ps.length > 1) {
+          const l = Math.hypot(b.x - a.x, b.z - a.z)
+          ux = (b.x - a.x) / l
+          uz = (b.z - a.z) / l
+        }
+        let s0 = Infinity, s1 = -Infinity, t0 = Infinity, t1 = -Infinity, y0 = Infinity, y1 = -Infinity
+        const spans: [number, number][] = []
+        for (const q of ps) {
+          let p0 = Infinity, p1 = -Infinity
+          for (const [lx, lz] of [[-1.55, -0.12], [1.55, -0.12], [-1.55, 0.12], [1.55, 0.12]]) {
+            const [x, z] = toWorld(q.x, q.z, q.ry, lx, lz)
+            const along = (x - a.x) * ux + (z - a.z) * uz, across = (z - a.z) * ux - (x - a.x) * uz
+            s0 = Math.min(s0, along)
+            s1 = Math.max(s1, along)
+            p0 = Math.min(p0, across)
+            p1 = Math.max(p1, across)
+          }
+          spans.push([p0, p1])
+          t0 = Math.min(t0, p0)
+          t1 = Math.max(t1, p1)
+          y0 = Math.min(y0, q.y)
+          y1 = Math.max(y1, q.y)
+        }
+        if (y1 - y0 > 0.4 || spans.some(([p0, p1]) => p0 - t0 > 0.15 || t1 - p1 > 0.15)) return null
+        const ms = (s0 + s1) / 2, mt = (t0 + t1) / 2
+        return { kind: 'box', x: a.x + ux * ms - uz * mt, y: (y0 + y1 + 1.4) / 2, z: a.z + uz * ms + ux * mt, hx: (s1 - s0) / 2, hy: (y1 + 1.4 - y0) / 2, hz: (t1 - t0) / 2, ry: Math.atan2(-uz, ux) }
+      }
+      let piece: Pose[] = []
+      for (const q of r) {
+        if (piece.length && !fit([...piece, q])) {
+          colliders.push(fit(piece)!)
+          piece = []
+        }
+        piece.push(q)
+      }
+      if (piece.length) colliders.push(fit(piece)!)
+    }
     for (const [u0, v0, v1] of [[487, -3, -32], [495.5, -7, -29], [484.5, 45, 59]] as const) {
+      // a run ends where a panel is left out
+      let run: Pose[] = []
       for (let v = v0; v > v1; v -= 3.2) {
-        if (rand() < 0.14) continue
+        if (rand() < 0.14) {
+          if (run.length) fenceRun(run)
+          run = []
+          continue
+        }
         const u = u0 + (rand() - 0.5) * 0.5
         const q = poseUV(u, v - 1.6, yawUV(-1, (rand() - 0.5) * 0.08), 0.08)
-        if (!isFree(q.x, q.z, 0.4)) continue
+        if (!isFree(q.x, q.z, 0.4)) {
+          if (run.length) fenceRun(run)
+          run = []
+          continue
+        }
         placeAt('snowFence', q)
-        box(q.x, q.z, q.y, 1.55, 0.7, 0.12, q.ry)
+        run.push(q)
         reserve(q.x, q.z, 1.8)
         const [dx, , dz] = at(q, (rand() - 0.5) * 0.8, 0, -1.7 - rand() * 0.8)
         add('drift', dx, dz, { ry: q.ry + (rand() - 0.5) * 0.3, s: 0.75 + rand() * 0.35, sink: 0.12 })
       }
+      if (run.length) fenceRun(run)
     }
     const rq = poseUV(497, 44.5, yawUV(-27, -19), 0.1)
     one('lookout', RUIN, rq)
@@ -1575,7 +1687,8 @@ export function buildLayout(): Layout {
   }
   const fly: Layout['fly'] = []
   for (let i = 0; i < 4; i++) fly.push({ x: hf.x, y: hf.y + 26 + i * 1.6, z: hf.z, r: 11 + i * 3, w: 0.32 + i * 0.05, ph: i * 1.7 })
-  for (let i = 0; i < 4; i++) fly.push({ x: wX(206, -30), y: 19 + i * 1.4, z: wZ(206, -30), r: 14 + i * 4, w: -0.28 - i * 0.04, ph: i * 2.1 })
+  // (the second flock circles over the yard's far side: centred on (206, -30), it flew over Codemas Central's forecourt)
+  for (let i = 0; i < 4; i++) fly.push({ x: wX(196, -52), y: 19 + i * 1.4, z: wZ(196, -52), r: 14 + i * 4, w: -0.28 - i * 0.04, ph: i * 2.1 })
 
   // ------------------------------------------------------------------------------------------------------
   // the woodcutter's corner on the old-forest side, and deer in a clearing nearby
@@ -1792,6 +1905,9 @@ export function buildLayout(): Layout {
     { x: wX(404, -60), z: wZ(404, -60), r: 7, w: -0.2, ph: 3 },
   ]
   for (const h of [...hares, ...foxes]) reserve(h.x, h.z, h.r + 0.9)
+  // (the first fox's loop reached onto Codemas Central's forecourt: it runs 2 m further out, its keep-out left where it
+  // was, so the fill lands where it always has)
+  foxes[0] = { ...foxes[0], x: wX(194, 20), z: wZ(194, 20) }
 
   // ------------------------------------------------------------------------------------------------------
   // sleepers: on the ground they're one instanced set; on the viaduct deck they're their own set
@@ -1952,11 +2068,12 @@ export function buildLayout(): Layout {
             colliders.push({ kind: 'ball', x, y: groundHeight(x, z) + 0.15 * s, z, r: 0.75 * s })
             reserve(x, z, s)
           } else {
-            // everything else: stones from 0.85 (0.76 m tall) get the same ball as the big ones, and the logs and
-            // the yard's and the mine's drums and crates (one item each, the last added) their props' colliders; the
-            // reserves stay as they were, so the rest of the fill lands where it always has
+            // everything else: stones whose ball tops 1 m (0.9 s) get the same ball as the big ones, smaller ones
+            // being clutter (MASTER rule 8), and the logs and the yard's and the mine's drums and crates (one item
+            // each, the last added) whatever colliders solid() gives their props; the reserves stay as they were, so
+            // the rest of the fill lands where it always has
             const it = items[pk.fam][items[pk.fam].length - 1]
-            if (pk.col === 'stone' && s > 0.85 && solidOK(x, z, 0.75 * s)) colliders.push({ kind: 'ball', x, y: groundHeight(x, z) + 0.15 * s, z, r: 0.75 * s })
+            if (pk.col === 'stone' && 0.9 * s >= 1 && solidOK(x, z, 0.75 * s)) colliders.push({ kind: 'ball', x, y: groundHeight(x, z) + 0.15 * s, z, r: 0.75 * s })
             else if (pk.col === 'log' || pk.col === 'prop') solid(pk.fam, x, z, it.y, s, it.ry)
             reserve(x, z, pk.col === 'log' ? 2.2 : 0.6)
           }
@@ -1964,6 +2081,46 @@ export function buildLayout(): Layout {
         if (!ok) have.add(`skip-${guard}`)
       }
     }
+
+  // ------------------------------------------------------------------------------------------------------
+  // Codemas Central: take out every item that reaches in (by its family's box under its own matrix, as the rail survey
+  // tests instances), every fence and hedge panel among them (its run splits there) and every collider (by its centre
+  // and reach)
+
+  if (boxes) {
+    const o = new THREE.Object3D(), bb = new THREE.Box3()
+    const gonePanels = new Set<string>()
+    for (const fam of FAMS) {
+      const box = boxes[fam]
+      if (!box) continue
+      items[fam] = items[fam].filter((it) => {
+        if (movedItems.has(it)) return true
+        o.position.set(it.x, it.y, it.z)
+        o.rotation.set(it.rx ?? 0, it.ry ?? 0, it.rz ?? 0)
+        const s = it.s ?? 1
+        o.scale.set(it.sx ?? s, it.sy ?? s, it.sz ?? s)
+        o.updateMatrix()
+        bb.copy(box).applyMatrix4(o.matrix)
+        if (!boxInRail(bb.min.x, bb.min.z, bb.max.x, bb.max.z)) return true
+        if (fam === 'fence' || fam === 'hedge') gonePanels.add(`${it.x},${it.z}`)
+        return false
+      })
+    }
+    const split: Panel[][] = []
+    for (const r of fenceRuns) {
+      let cur: Panel[] = []
+      for (const q of r) {
+        if (!gonePanels.has(`${q.x},${q.z}`)) cur.push(q)
+        else if (cur.length) {
+          split.push(cur)
+          cur = []
+        }
+      }
+      if (cur.length) split.push(cur)
+    }
+    fenceRuns.splice(0, fenceRuns.length, ...split)
+    for (let i = colliders.length - 1; i >= 0; i--) if (shapeInRail(colliders[i])) colliders.splice(i, 1)
+  }
 
   // ------------------------------------------------------------------------------------------------------
   // fence colliders: one long box per run of panels, from the run's lowest ground to 1.2 m over its highest. A run
@@ -2022,6 +2179,47 @@ export function buildLayout(): Layout {
     if (gone.size) for (let i = colliders.length - 1; i >= 0; i--) if (gone.has(`${colliders[i].x},${colliders[i].z}`)) colliders.splice(i, 1)
   }
 
+  // boxes that continue one another (the viaduct's deck and parapets span by span, fence pieces end to end) become
+  // one box: same section (yaw within 0.01 rad, height and depth within 2 cm, centres within 5 cm of one level and one
+  // line) and meeting or overlapping end to end, within 0.1 m. The merged box is the pieces' union
+  {
+    type Box = Extract<Shape, { kind: 'box' }>
+    const bx = colliders.filter((c): c is Box => c.kind === 'box')
+    const up = bx.map((_, i) => i)
+    const find = (i: number): number => (up[i] === i ? i : (up[i] = find(up[i])))
+    for (let i = 0; i < bx.length; i++)
+      for (let j = i + 1; j < bx.length; j++) {
+        const a = bx[i], b = bx[j], ra = a.ry ?? 0
+        const turn = (((ra - (b.ry ?? 0)) % Math.PI) + Math.PI) % Math.PI
+        if (Math.min(turn, Math.PI - turn) > 0.01 || Math.abs(a.hy - b.hy) > 0.02 || Math.abs(a.hz - b.hz) > 0.02 || Math.abs(a.y - b.y) > 0.05) continue
+        const c = Math.cos(ra), sn = Math.sin(ra), dx = b.x - a.x, dz = b.z - a.z
+        if (Math.abs(dx * sn + dz * c) <= 0.05 && Math.abs(dx * c - dz * sn) - a.hx - b.hx < 0.1) up[find(i)] = find(j)
+      }
+    const groups = new Map<number, Box[]>()
+    bx.forEach((b, i) => groups.set(find(i), [...(groups.get(find(i)) ?? []), b]))
+    for (const g of groups.values()) {
+      if (g.length < 2) continue
+      const a = g[0], ra = a.ry ?? 0, c = Math.cos(ra), sn = Math.sin(ra)
+      let x0 = Infinity, x1 = -Infinity, z0 = Infinity, z1 = -Infinity, y0 = Infinity, y1 = -Infinity
+      for (const b of g) {
+        const dx = b.x - a.x, dz = b.z - a.z, lx = dx * c - dz * sn, lz = dx * sn + dz * c
+        x0 = Math.min(x0, lx - b.hx)
+        x1 = Math.max(x1, lx + b.hx)
+        z0 = Math.min(z0, lz - b.hz)
+        z1 = Math.max(z1, lz + b.hz)
+        y0 = Math.min(y0, b.y - b.hy)
+        y1 = Math.max(y1, b.y + b.hy)
+      }
+      const mx = (x0 + x1) / 2, mz = (z0 + z1) / 2
+      const m: Shape = { kind: 'box', x: a.x + mx * c + mz * sn, y: (y0 + y1) / 2, z: a.z - mx * sn + mz * c, hx: (x1 - x0) / 2, hy: (y1 - y0) / 2, hz: (z1 - z0) / 2, ry: ra }
+      // (the rail survey measures a collider's reach from its centre, so a long box near the line or Central's
+      // footprint can read as reaching in where its pieces don't: those keep their pieces)
+      if (shapeInRail(m)) continue
+      colliders[colliders.indexOf(a)] = m
+      for (const b of g.slice(1)) colliders.splice(colliders.indexOf(b), 1)
+    }
+  }
+
   // every building and bigger set piece should stand in one of the biome's pine-free KEEP_CLEAR circles (they
   // are listed there by hand, as pure data), unless the yard or the station's own clear ring (64 m, the shared
   // forest's) covers it: say so in development if one has been moved out
@@ -2045,7 +2243,7 @@ export function buildLayout(): Layout {
     narrow,
     stubs,
     path,
-    lane,
+    lane: laneDrawn,
     stream,
     sledgeRuns,
     wires,

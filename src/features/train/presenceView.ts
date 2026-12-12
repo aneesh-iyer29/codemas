@@ -4,7 +4,7 @@
  * no lag at 12 m/s. The packet's `p` is ignored while `act.s` names a seat.
  *
  * `act`: `{ k: 'train', ph, s, t0 }`, where ph is 0 riding, 1 boarding, 2 alighting, 3 on the platform choosing or
- * waiting (they stand there, so the default walk view draws them), `s` is train × 100 + seat (rules.ts seatCode), and
+ * waiting (they stand there, so the default walk view draws them), `s` is train × 100 + seat (seatCode.ts), and
  * `t0` is when they sat in that seat (`worldNow()` ms): riders take seats nobody shows, and in a clash the earlier
  * claim keeps it (rules.ts freeSeat and yieldSeat).
  *
@@ -12,9 +12,9 @@
  * already) and the decoder.
  */
 import * as THREE from 'three'
-import { registerPresenceView, type PresenceView } from '../../activity'
+import { featureOn, registerPresenceView, type PresenceView } from '../../activity'
 import { railNow, seatPose } from '../../world/rail/timetable'
-import { decodeSeat } from './rules'
+import { decodeSeat } from './seatCode'
 
 const ref = { train: 0, seat: 0 }
 const at = { pos: new THREE.Vector3(), yaw: 0 }
@@ -25,6 +25,9 @@ const view: PresenceView = {
   pose(r, out) {
     const act = r.state.act
     if (!act || act.ph === PH_PLATFORM) return
+    // with the rail switched off here there's no train to seat them in: the default view stands them where they
+    // boarded, where a rider's body stays parked
+    if (!featureOn('rail')) return
     if (!decodeSeat(act.s, ref)) return
     seatPose(ref, railNow(), at)
     out.pos.set(at.pos.x, at.pos.y + 1.6, at.pos.z)

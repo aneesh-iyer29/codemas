@@ -15,7 +15,11 @@
  * Since the ring railway (train.md §4.6) this is the heritage platform beside Codemas Central: the tracks end at
  * buffer stops at x ≈ -10 (biomes/station.ts HERITAGE_X), and the level crossing, the keeper's cottage and the
  * pieces that stood on the ring line's corridor are gone. The Express's cars are built by the exported car
- * builders below (expressEngine, expressTender, expressCoach), which the ring trains reuse.
+ * builders below (expressEngine, expressTender, expressCoach), which the ring trains reuse. What stood inside
+ * Central's footprint is gone too (train.md §4.6): the junction signal box, the village pond, the lamps and the
+ * fingerpost up the old path, the lane's holly hedge but its last bush, and two pines. Their keep-out circles in
+ * POI_KEEP stay, so the sector's scatter is unchanged. Central's forecourt reuses the old forecourt's builders
+ * (bigTree, HORSE and SLEIGH, PHONE_BOX, STALL, cartParts), exported below.
  */
 import * as THREE from 'three'
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js'
@@ -24,7 +28,7 @@ import { buildProp, type Part, type Prop } from '../scatter'
 import { STATION, STATION_N } from '../biomes/station'
 import { alongX, alongZ, B, Co, Cy, Dome, g, gable, gableEnds, Ic, p, Rock, Sp, type V3 } from './parts'
 import { BENCH, BIRCH, BIRCH_CLUMP, CRATE, HOLLY, MILK_CHURN, PICKET, SUITCASE, WATER_CRANE } from './props'
-import { HEDGE, POSTBOX, REEDS, SLEDGE, SNOWMAN, WREATH } from './more'
+import { HEDGE, POSTBOX, SLEDGE, SNOWMAN, WREATH } from './more'
 import { CROW, PIGEON } from './critters'
 import { RAIL_TOP } from './track'
 
@@ -70,8 +74,13 @@ const PINE_SPOTS: [number, number, number][] = [
   [45, -21, 1.0],
   [33, -54, 1.05],
 ]
-/** PINE_SPOTS that stood on the ring railway's corridor (train.md §4.6): not planted; their keep-out circles stay */
-const PINES_CUT: [number, number][] = [[-56, -8]]
+/** PINE_SPOTS that stood on the ring railway's corridor or inside Codemas Central's footprint (train.md §4.6): not
+ * planted; their keep-out circles stay */
+const PINES_CUT: [number, number][] = [
+  [-56, -8],
+  [-61, 9],
+  [-50, -19],
+]
 const SIGNAL_AT: [number, number] = [-44.5, -8.6]
 const POND_AT: [number, number] = [-11, 19.5]
 const LOT_AT = pathAt(18.5, 8.6)
@@ -282,7 +291,7 @@ const WALL_LANTERN: Part[] = [
 ]
 
 /** a luggage trolley; `load` picks what's stacked on it. The deck top is at y 0.45. */
-function cartParts(load: 'trunks' | 'mail' | 'cases'): Part[] {
+export function cartParts(load: 'trunks' | 'mail' | 'cases'): Part[] {
   const out: Part[] = [
     p(B(2.4, 0.1, 1.2), C.wood, [0, 0.4, 0]),
     ...[-0.55, 0.55].map((z) => p(B(2.4, 0.12, 0.07), C.iron, [0, 0.31, z])),
@@ -1272,8 +1281,8 @@ export function buildStationPoi(): StationPoi {
 
 
   // ------------------------------------------------------------------------------------------------------
-  // the arriving side: lamps and a fingerpost up the path, the junction signal box, the village pond, the
-  // Christmas tree sellers by the lane, the Railway Inn across the field from platform 2, hedges, pines
+  // the arriving side: the Railway Inn across the field from platform 2, the goods shed, the stationmaster's
+  // house, a family of snow people, the last of the lane's hedge, pines
 
   const pines: StationPoi['pines'] = []
   {
@@ -1284,76 +1293,10 @@ export function buildStationPoi(): StationPoi {
       box(x, y, z, hx, hy, hz, [0, ry, 0])
     }
 
-    // lamps alternating up the path and a fingerpost (the lamp at d 17 and the bench at d 23 stood on the ring
-    // line: train.md §4.6)
-    for (const [d, lat] of [
-      [29, 3.7],
-      [41, -3.7],
-    ] as const) {
-      const [x, z] = pathAt(d, lat)
-      lamp(BIG, x, 0, z, true)
-    }
-    {
-      const [x, z] = pathAt(9.5, -3.4)
-      DET.push(p(Cy(0.07, 0.09, 2.9, 6), '#f2efe8', [x, 1.45, z]), p(Sp(0.1, 6, 4), '#c8302a', [x, 2.95, z]))
-      const dirs: [number, number][] = [[PATH_DIR[0], PATH_DIR[1]], TT, EAST]
-      dirs.forEach(([dx, dz], i) => DET.push(...place(FINGER, x, 2.62 - i * 0.34, z, Math.atan2(-dz, dx))))
-      cyl(x, 1.45, z, 0.12, 1.45)
-    }
-
-    // the junction signal box beside the line west of the crossing, its windows toward the tracks
-    {
-      const [ox, oz] = SIGNAL_AT, ry = 0
-      BIG.push(...place(signalBoxParts(), ox, 0, oz, ry))
-      box(ox, 2.6, oz, 2.85, 2.6, 1.75)
-      const [cx, cz] = loc(ox, oz, ry, 1.9, -0.9)
-      smoke(cx, 7.3, cz, 0.85, 0.075)
-      const [fx, fz] = loc(ox, oz, ry, 2.2, 2.4)
-      DET.push(...place([p(B(0.9, 0.06, 0.12), C.red, [0, 1.25, 0]), ...[-0.3, 0, 0.3].map((x) => p(Cy(0.13, 0.1, 0.24, 8), '#c8302a', [x, 1.05, 0.06])), p(B(0.08, 1.25, 0.08), C.woodDark, [0, 0.62, -0.05])], fx, 0, fz, ry))
-      const [bx, bz] = loc(ox, oz, ry, -1.2, 2.3)
-      DET.push(...place(BUTT, bx, 0, bz))
-    }
-
-    // the village pond, frozen over: snow banked round it, reeds, a landing stage with skates, ducks on the
-    // ice, a heron at the edge, a bench and a lamp on the station side
-    {
-      const [ox, oz] = POND_AT
-      const n = 24
-      const rim: [number, number][] = []
-      for (let i = 0; i < n; i++) {
-        const a = (i / n) * Math.PI * 2
-        const r = 1 + 0.11 * Math.sin(a * 3 + 0.7) + 0.06 * Math.sin(a * 5 + 2.1)
-        rim.push([Math.cos(a) * 6.4 * r, Math.sin(a) * 4.6 * r])
-      }
-      const iceGeo = new THREE.ShapeGeometry(new THREE.Shape(rim.map(([x, z]) => new THREE.Vector2(x, -z)))).rotateX(-Math.PI / 2)
-      BARE.push(p(iceGeo, '#cfe3ef', [ox, 0.05, oz]), p(iceGeo, '#a9c6da', [ox + 0.7, 0.058, oz - 0.3], [0, 0.4, 0], [0.48, 1, 0.42]))
-      // skaters' trails
-      BARE.push(p(new THREE.TorusGeometry(1.7, 0.035, 3, 28), '#f4f8fb', [ox - 1.6, 0.07, oz + 0.6], [Math.PI / 2, 0, 0], [1, 0.62, 1]))
-      BARE.push(p(new THREE.TorusGeometry(1.3, 0.035, 3, 24), '#f4f8fb', [ox + 2.4, 0.07, oz - 0.4], [Math.PI / 2, 0, 0.5], [1, 0.7, 1]))
-      rim.forEach(([x, z], i) => DET.push(p(Dome(0.55 + (i % 3) * 0.12, 6, 3), '#f6f8fd', [ox + x * 1.04, -0.02, oz + z * 1.04], [0, Math.atan2(x, z), 0], [1.7, 0.32, 0.9])))
-      for (const i of [2, 7, 13, 18, 21]) {
-        const [x, z] = rim[i]
-        put('detail', REEDS, ox + x * 0.97, 0, oz + z * 0.97, i)
-      }
-      // the landing stage on the east bank, a pair of skates and a sledge on it
-      DET.push(p(B(2.6, 0.08, 1.2), C.wood, [ox + 5.2, 0.3, oz - 0.2]), ...[-1, 1].flatMap((sx) => [-1, 1].map((sz) => p(Cy(0.07, 0.07, 0.5, 6), C.woodDark, [ox + 5.2 + sx * 1.15, 0.2, oz - 0.2 + sz * 0.5]))))
-      for (const dz of [-0.12, 0.12]) DET.push(p(B(0.12, 0.13, 0.28), '#f2efe8', [ox + 4.6, 0.41, oz - 0.3 + dz], [0, 0.3, 0]), p(B(0.02, 0.03, 0.34), '#9aa0aa', [ox + 4.6, 0.33, oz - 0.3 + dz], [0, 0.3, 0]))
-      put('detail', SLEDGE, ox + 5.6, 0.34, oz - 0.1, 1.4)
-      for (const [x, z, r] of [
-        [-1.6, 1.4, 0.4],
-        [-0.7, 2.1, 1.1],
-        [0.3, 1.2, -0.5],
-      ] as const)
-        DET.push(...place(DUCK, ox + x, 0.05, oz + z, r))
-      DET.push(...place(HERON, ox - 6.5, 0, oz - 1.0, Math.PI / 2 + 0.3))
-      put('detail', BENCH, ox + 1.4, 0, oz - 6.1, 0)
-      box(ox + 1.4, 0.45, oz - 6.1, 0.9, 0.45, 0.3)
-      lamp(BIG, ox - 4.6, 0, oz - 5.4, false)
-      DET.push(...place(ROBIN, ox + 1.0, 0.52, oz - 6.1, 2.6))
-    }
-
-    // (the Christmas tree sellers' lot, the platelayers' hut and their woodyard stood on the ring line's corridor and
-    // are not built: train.md §4.6; their art stays below for central to re-place)
+    // (the lamps and the fingerpost up the old path, the junction signal box and the village pond stood inside
+    // Codemas Central's footprint, and the lamp at d 17 and the bench at d 23 on the ring line: not built,
+    // train.md §4.6. The Christmas tree sellers' lot, the platelayers' hut and their woodyard stood on the ring
+    // line's corridor and are not built either; their art stays below)
 
     // the Railway Inn across the field from platform 2: whitewashed, slate roof, lit bay windows, a fascia
     // with a little gold engine, benches and tables out front, barrels, a snowman
@@ -1470,7 +1413,7 @@ export function buildStationPoi(): StationPoi {
       }
     }
 
-    // holly hedges along the near side of the lane, with gaps
+    // the last bush of the holly hedge along the near side of the lane
     {
       const lane: [number, number][] = [
         [-38.2, 28.5],
@@ -1479,12 +1422,10 @@ export function buildStationPoi(): StationPoi {
         [24.9, 29.1],
       ]
       // (the run at x -31.5 … -24.5 crossed the ring line, and the first bush of the next, from x -22, stood 4.7 m
-      // from it: train.md §4.6)
-      const runs: [number, number][] = [
-        [-18.75, -15.5],
-        [-14, -5],
-        [-1.5, 10.5],
-      ]
+      // from it; the runs from x -18.75 to 7.5 stood inside Codemas Central's footprint: train.md §4.6. The bush
+      // left is the last of the run that began at x -1.5, 0.3 m further along the lane so its end clears the
+      // footprint's corner)
+      const runs: [number, number][] = [[7.8, 10.8]]
       const laneZ = (x: number) => {
         let i = 1
         while (i < lane.length - 1 && lane[i][0] < x) i++
@@ -1554,50 +1495,6 @@ export function buildStationPoi(): StationPoi {
 // ---------------------------------------------------------------------------------------------------------
 // One-off part lists used above
 
-/** one arm of a fingerpost, pointing +x from a post at the origin */
-const FINGER: Part[] = [p(B(0.95, 0.2, 0.05), '#f4f1ea', [0.55, 0, 0]), p(B(0.15, 0.15, 0.05), '#f4f1ea', [1.02, 0, 0], [0, 0, Math.PI / 4]), p(B(0.62, 0.05, 0.06), '#2a2a30', [0.5, 0, 0])]
-
-/** the junction signal box (front +z, its foot at the origin): brick locking room, glazed operating floor,
- * hipped slate roof, a steep stair at the -x end up to a landing and the door */
-function signalBoxParts(): Part[] {
-  const W = 5.6, D = 3.4, hw = W / 2, hd = D / 2
-  const out: Part[] = [
-    p(B(W, 2.7, D), C.brick, [0, 1.35, 0]),
-    p(B(W + 0.12, 0.3, D + 0.12), C.brickDark, [0, 0.15, 0]),
-    p(B(W + 0.16, 0.16, D + 0.16), C.stone, [0, 2.72, 0]),
-    ...[-1.7, 0, 1.7].flatMap((x) => place(windowParts(0.5, 0.72, { arch: true, sill: false, bars: false, i: 1.2 }), x, 1.3, hd)),
-    p(B(W, 0.8, D), C.cream, [0, 3.2, 0]),
-    p(B(W + 0.04, 0.08, D + 0.04), C.green, [0, 3.6, 0]),
-    g(B(W - 0.3, 1.1, 0.04), C.warm, [0, 4.2, hd + 0.01], 1.6),
-    ...[-1, 1].map((s) => g(B(0.04, 1.1, 1.8), C.warm, [s * (hw + 0.01), 4.2, 0.55], 1.6)),
-    ...[-1, 1].map((s) => g(B(1.1, 0.8, 0.04), C.warm, [s * 1.4, 4.25, -hd - 0.01], 1.4)),
-    p(B(W + 0.04, 0.3, D + 0.04), C.cream, [0, 4.9, 0]),
-    p(B(W + 0.3, 0.16, D + 0.3), C.green, [0, 5.1, 0]),
-    p(Co(1, 1, 4).rotateY(Math.PI / 4), C.slate, [0, 5.98, 0], [0, 0, 0], [(W + 0.8) / 1.414, 1.6, (D + 0.8) / 1.414]),
-    p(Sp(0.12, 6, 4), C.iron, [0, 6.85, 0]),
-    p(B(0.5, 1.9, 0.5), C.brickDark, [1.9, 6.2, -0.9]),
-    p(B(0.62, 0.12, 0.62), C.stone, [1.9, 7.15, -0.9]),
-    p(Cy(0.1, 0.12, 0.35, 8), '#a8603a', [1.9, 7.38, -0.9]),
-    // the nameboard under the windows
-    p(B(3.6, 0.44, 0.05), '#f4f1ea', [0, 3.15, hd + 0.03]),
-    ...Array.from({ length: 9 }, (_, i) => p(B(0.2, 0.2, 0.02), '#2a2a30', [-1.36 + i * 0.34, 3.15, hd + 0.06])),
-    ...place(WALL_LANTERN, 2.2, 3.0, hd),
-  ]
-  for (let i = 0; i <= 8; i++) out.push(p(B(0.07, 1.15, 0.06), C.cream, [-hw + 0.15 + (i * (W - 0.3)) / 8, 4.2, hd + 0.03]))
-  for (const s of [-1, 1]) for (let i = 0; i <= 3; i++) out.push(p(B(0.06, 1.15, 0.07), C.cream, [s * (hw + 0.03), 4.2, -0.35 + i * 0.6]))
-  // the stair at the -x end: a steep flight rising toward the back to a landing and the door
-  const sx = -hw - 0.55, z0 = 2.5, z1 = -0.6, rise = 3.05
-  const L = Math.hypot(z0 - z1, rise), a = Math.atan2(rise, z0 - z1)
-  for (const dx of [-0.42, 0.42]) out.push(p(B(0.06, 0.24, L), C.woodDark, [sx + dx, rise / 2, (z0 + z1) / 2], [a, 0, 0]))
-  for (let i = 1; i < 10; i++) out.push(p(B(0.8, 0.05, 0.28), C.wood, [sx, rise * (i / 10), z0 - (z0 - z1) * (i / 10)]))
-  out.push(p(B(0.05, 0.05, L), C.cream, [sx - 0.45, rise / 2 + 0.85, (z0 + z1) / 2], [a, 0, 0]))
-  out.push(p(B(1.1, 0.1, 1.2), C.woodDark, [sx, rise, z1 - 0.55]), ...[-1, 1].flatMap((s) => [p(B(0.1, rise, 0.1), C.woodDark, [sx + s * 0.48, rise / 2, z1 - 1.08]), p(B(0.05, 0.9, 0.05), C.cream, [sx - 0.5, rise + 0.45, z1 - 0.55 + s * 0.55])]))
-  out.push(p(B(0.05, 0.05, 1.2), C.cream, [sx - 0.5, rise + 0.9, z1 - 0.55]))
-  out.push(p(B(0.06, 1.9, 0.8), C.green, [-hw - 0.03, rise + 0.95, z1 - 0.55]), p(Sp(0.04, 6, 4), C.brass, [-hw - 0.07, rise + 0.95, z1 - 0.3]))
-  out.push(...place(WREATH_PARTS, -hw - 0.07, rise + 1.5, z1 - 0.55, -Math.PI / 2))
-  return out
-}
-
 /** a small holly wreath with a red bow (faces +z) */
 const WREATH_PARTS: Part[] = [p(new THREE.TorusGeometry(0.2, 0.07, 5, 12), '#24492f', [0, 0, 0.03]), p(B(0.14, 0.09, 0.05), '#c8302a', [0, -0.2, 0.08]), ...[0.7, 2.3, 4.1].map((a) => p(Sp(0.03, 5, 4), '#d02a2a', [Math.cos(a) * 0.2, Math.sin(a) * 0.2, 0.09]))]
 
@@ -1666,26 +1563,6 @@ const PICNIC: Part[] = [
   p(B(1.8, 0.07, 0.75), '#8a6a48', [0, 0.76, 0]),
   ...[-0.62, 0.62].map((z) => p(B(1.8, 0.06, 0.28), '#8a6a48', [0, 0.45, z])),
   ...[-0.75, 0.75].flatMap((x) => [p(B(0.07, 0.75, 0.07), '#5a4434', [x, 0.38, -0.2]), p(B(0.07, 0.75, 0.07), '#5a4434', [x, 0.38, 0.2]), p(B(0.07, 0.07, 1.5), '#5a4434', [x, 0.3, 0])]),
-]
-
-/** a mallard on the ice (faces +z) */
-const DUCK: Part[] = [
-  p(Sp(0.13, 8, 6), '#8a6a50', [0, 0.12, 0], [0, 0, 0], [0.85, 0.7, 1.25]),
-  p(Sp(0.075, 7, 5), '#2a6a3a', [0, 0.26, 0.12]),
-  p(B(0.05, 0.02, 0.08), '#e8b030', [0, 0.25, 0.21]),
-  p(Cy(0.075, 0.075, 0.03, 8), '#f2efe8', [0, 0.19, 0.1]),
-  p(Co(0.05, 0.1, 4), '#3a3a40', [0, 0.16, -0.16], [-1.9, 0, 0]),
-]
-
-/** a grey heron standing at the water's edge (faces +z) */
-const HERON: Part[] = [
-  p(Sp(0.16, 8, 6), '#9aa0a8', [0, 0.78, 0], [0.35, 0, 0], [0.8, 0.8, 1.5]),
-  p(Cy(0.035, 0.045, 0.42, 6), '#d8dce0', [0, 1.02, 0.18], [0.5, 0, 0]),
-  p(Sp(0.06, 6, 5), '#e8ecee', [0, 1.22, 0.3]),
-  p(B(0.02, 0.06, 0.03), '#2a2a30', [0, 1.25, 0.28]),
-  p(Co(0.022, 0.22, 4), '#d8a030', [0, 1.21, 0.44], [Math.PI / 2, 0, 0]),
-  ...[-0.05, 0.05].map((x) => p(Cy(0.012, 0.012, 0.66, 4), '#c8a060', [x, 0.33, 0.02])),
-  p(Co(0.09, 0.26, 4), '#6a7078', [0, 0.74, -0.26], [-2.2, 0, 0]),
 ]
 
 /** the Railway Inn (front +z, foot at the origin): whitewashed, two storeys, slate roof, bay windows lit, a
@@ -1975,7 +1852,7 @@ function miniTree(s: number): Part[] {
 }
 
 /** the forecourt's big Christmas tree: about 9.5 m with a star, fairy lights, baubles and presents */
-function bigTree(): Part[] {
+export function bigTree(): Part[] {
   const out: Part[] = [p(Cy(0.95, 1.05, 0.7, 12), '#7a3a2a', [0, 0.35, 0]), p(Cy(1.0, 1.0, 0.08, 12), '#c8a050', [0, 0.7, 0]), p(Cy(0.22, 0.3, 1.6, 7), '#5a4434', [0, 1.4, 0])]
   const tiers: [number, number, number][] = [
     [2.9, 2.4, 1.3],
@@ -2017,7 +1894,7 @@ function bigTree(): Part[] {
 }
 
 /** a brown horse in a red blanket and harness (faces +z; its rump at z -0.9) */
-const HORSE: Part[] = (() => {
+export const HORSE: Part[] = (() => {
   const brown = '#6b4a32', dark = '#3e2a1e'
   const out: Part[] = [
     p(Sp(0.5, 10, 8), brown, [0, 1.38, 0.2], [0, 0, 0], [0.62, 0.66, 1.3]),
@@ -2049,7 +1926,7 @@ const HORSE: Part[] = (() => {
 })()
 
 /** a red sleigh with gold trim, a tartan rug and a pile of parcels (faces +z, behind the horse) */
-const SLEIGH: Part[] = (() => {
+export const SLEIGH: Part[] = (() => {
   const red = '#b3203a', gold = '#d8b040'
   const out: Part[] = []
   for (const s of [-1, 1]) {
@@ -2065,7 +1942,7 @@ const SLEIGH: Part[] = (() => {
 })()
 
 /** a red telephone kiosk with glowing panes (door toward +z) */
-const PHONE_BOX: Part[] = (() => {
+export const PHONE_BOX: Part[] = (() => {
   const red = '#c42a26'
   const out: Part[] = [p(B(0.95, 0.12, 0.95), '#6a6a70', [0, 0.06, 0]), p(B(0.9, 2.3, 0.9), red, [0, 1.27, 0]), p(B(1.0, 0.18, 1.0), red, [0, 2.5, 0]), p(Dome(0.5, 10, 4), red, [0, 2.58, 0], [0, 0, 0], [1, 0.4, 1])]
   for (let k = 0; k < 4; k++) {
@@ -2089,7 +1966,7 @@ const PHONE_BOX: Part[] = (() => {
 })()
 
 /** a chestnut seller's stall: a green booth with a striped awning, a lit hatch and a glowing brazier (+z front) */
-const STALL: Part[] = (() => {
+export const STALL: Part[] = (() => {
   const out: Part[] = [p(B(2.0, 2.2, 1.5), C.green, [0, 1.1, -0.1]), p(B(2.1, 0.12, 1.6), C.cream, [0, 2.26, -0.1]), g(B(1.2, 0.7, 0.02), C.warm, [0, 1.35, 0.66], 1.6)]
   out.push(p(B(1.5, 0.08, 0.45), C.wood, [0, 0.98, 0.85]))
   for (let i = 0; i < 7; i++) out.push(p(B(0.3, 0.05, 1.0), i % 2 ? '#f4f1ea' : '#c8302a', [-0.9 + i * 0.3, 2.0, 1.0], [0.42, 0, 0]))

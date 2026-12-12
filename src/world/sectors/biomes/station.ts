@@ -177,7 +177,9 @@ const loopOff = (t: number) => 4.6 * smoothstep(25, 37, t) * (1 - smoothstep(76,
 const LOOP = finish('loop', param(25, 88, (t) => stationUV(t, loopOff(t))), () => 0, { cut: (_u, _s, i) => 25 + i < T_POI + HERITAGE_X.loop - 0.3 })
 
 const sidingA = finish('sidingA', param(226, 176, (u) => [u, YARD_V + 7.8 * smoothstep(226, 211, u)]), () => 0)
-const sidingB = finish('sidingB', param(206, 180, (u) => [u, YARD_V + 7.8 + 7.8 * smoothstep(206, 191, u)]), () => 0)
+// (siding B's turnout end crossed the corner of Codemas Central's forecourt, at u 200 and v -22: it is taken up from
+// u 197, where layout.ts stands a buffer stop, so its ballast and the stop's stays end clear of the paving)
+const sidingB = finish('sidingB', param(206, 180, (u) => [u, YARD_V + 7.8 + 7.8 * smoothstep(206, 191, u)]), () => 0, { cut: (u) => u > 197.5 })
 const spur = finish('spur', param(0, 42 - TURNTABLE.r - 0.3, (t) => [STATION.u0 - SH.hu * t, STATION.v0 - SH.hv * t]), () => 0, { cut: () => true })
 const stalls = STALLS.map((a, i) => finish(`stall${i}`, param(TURNTABLE.r + 0.4, 19.5, (t) => [TURNTABLE.u + Math.cos(a) * t, TURNTABLE.v + Math.sin(a) * t]), () => 0))
 

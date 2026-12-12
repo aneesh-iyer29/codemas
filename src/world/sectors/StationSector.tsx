@@ -9,75 +9,78 @@
  * from them).
  */
 import { type RefObject, useLayoutEffect, useMemo, useRef } from 'react'
-import { useFrame } from '@react-three/fiber'
+import { createPortal, useFrame, useThree } from '@react-three/fiber'
 import { Text } from '@react-three/drei'
 import * as THREE from 'three'
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js'
 import { groundHeight } from '../shape'
-import { glowMaterial, InstancedProps, type Item, PropInstances, PropMesh, propMaterial, propMaterialBare, StaticColliders, type Prop } from './scatter'
+import { buildProp, glowMaterial, InstancedProps, type Item, PropInstances, PropMesh, propMaterial, propMaterialBare, StaticColliders } from './scatter'
 import { OX, OZ, PX, PZ, STALLS, STATION, TRACKS } from './biomes/station'
 import { FONT_DISPLAY } from '../places/kit'
 import { ballastGeometry, railGeometry, SLEEPER_H, visibleRuns } from './station/track'
-import * as P from './station/props'
-import { CROW, CROW_FLY, PIGEON, PUFF, RABBIT } from './station/critters'
-import { DOE, FALLEN_LOG, FOX, HEDGE, JUNIPER, REEDS, SHEEP, SHEEP_GRAZING, SLEDGE, SNOWMAN, STAG } from './station/more'
-import { KERB, SNOW_FENCE, SNOW_POLE, SNOWBALLS, YOUNG_FIR } from './station/setpieces'
+import { CROW_FLY, PUFF, RABBIT } from './station/critters'
+import { FOX } from './station/more'
 import { groundRibbon, iceTexture, troddenTexture } from './station/strips'
 import { turntableBridgeProp, wheelProp, yawUV } from './station/landmarks'
 import { CAMP_FIRE, GATE } from './station/extras'
 import { buildLayout, type Fam, FAMS, type Layout, type Runner } from './station/layout'
+import { familyBoxes, FAMILY_PROP } from './station/families'
+import { bigTree, cartParts, HORSE, PHONE_BOX, SLEIGH, STALL } from './station/poi'
+import { Central } from '../../features/train/central/Central'
+import type { PropSources } from '../../features/train/central/props'
 
 export const HOUR = 5
 
 /** cull: hide the whole family while the camera is farther than this (3D) from every one of its instances;
  * snow: false draws it without snow on its upper faces (birch twigs, coal) */
-type FamDef = { prop: Prop; name: string; shadow?: boolean; cull?: number; snow?: boolean }
+/** each family's name, shadow, cull distance and snow (its prop: families.ts, whose boxes the layout's pass round Central measures) */
+type FamDef = { name: string; shadow?: boolean; cull?: number; snow?: boolean }
 const DEFS: Record<Fam, FamDef> = {
-  pole: { prop: P.POLE, name: 'telegraph-poles' },
-  lamp: { prop: P.LAMP_POST, name: 'lamps' },
-  fence: { prop: P.FENCE, name: 'fences', cull: 320 },
-  warn: { prop: P.WARNING_SIGN, name: 'warning-signs', cull: 240 },
-  milepost: { prop: P.MILE_POST, name: 'mileposts', cull: 220 },
-  churn: { prop: P.MILK_CHURN, name: 'churns', cull: 200 },
-  crate: { prop: P.CRATE, name: 'crates', cull: 260 },
-  barrel: { prop: P.BARREL, name: 'barrels', cull: 260 },
-  coal: { prop: P.COAL_PILE, name: 'coal', cull: 300, snow: false },
-  sleeperStack: { prop: P.SLEEPER_STACK, name: 'sleeper-stacks', cull: 280 },
-  railStack: { prop: P.RAIL_STACK, name: 'rail-stacks', cull: 280 },
-  logPile: { prop: P.LOG_PILE, name: 'log-piles', cull: 300 },
-  bench: { prop: P.BENCH, name: 'benches', cull: 240 },
-  oldSleepers: { prop: P.OLD_SLEEPERS, name: 'old-sleepers', cull: 240 },
-  oreHeap: { prop: P.ORE_HEAP, name: 'ore-heaps', cull: 280 },
-  hayrick: { prop: P.HAYRICK, name: 'hayricks' },
-  brazier: { prop: P.BRAZIER, name: 'braziers', cull: 280 },
-  stump: { prop: P.STUMP, name: 'stumps', cull: 260 },
-  tuft: { prop: P.TUFT, name: 'tufts', cull: 230 },
-  scrub: { prop: P.SCRUB, name: 'dogwood', cull: 300 },
-  scrubDark: { prop: P.SCRUB_DARK, name: 'scrub', cull: 300 },
-  birch: { prop: P.BIRCH, name: 'birches', shadow: true, snow: false },
-  birchClump: { prop: P.BIRCH_CLUMP, name: 'birch-clumps', shadow: true, snow: false },
-  holly: { prop: P.HOLLY, name: 'holly', cull: 300 },
-  bracken: { prop: P.BRACKEN, name: 'bracken', cull: 230 },
-  stone: { prop: P.STONE, name: 'stones', cull: 300 },
-  drift: { prop: P.DRIFT, name: 'drifts', cull: 260 },
-  fallenLog: { prop: FALLEN_LOG, name: 'fallen-logs', cull: 280 },
-  reeds: { prop: REEDS, name: 'bulrushes', cull: 220 },
-  juniper: { prop: JUNIPER, name: 'junipers', cull: 320 },
-  snowman: { prop: SNOWMAN, name: 'snowmen', cull: 300 },
-  sledge: { prop: SLEDGE, name: 'sledges', cull: 220 },
-  stag: { prop: STAG, name: 'stag', cull: 300 },
-  doe: { prop: DOE, name: 'does', cull: 300 },
-  sheep: { prop: SHEEP, name: 'sheep', cull: 300 },
-  sheepGrazing: { prop: SHEEP_GRAZING, name: 'sheep-grazing', cull: 300 },
-  hedge: { prop: HEDGE, name: 'hedgerow' },
-  kerb: { prop: KERB, name: 'kerb-stones', cull: 260 },
-  snowballs: { prop: SNOWBALLS, name: 'snowballs', cull: 200 },
-  snowFence: { prop: SNOW_FENCE, name: 'snow-fences', cull: 340 },
-  snowPole: { prop: SNOW_POLE, name: 'snow-poles', cull: 260 },
-  youngFir: { prop: YOUNG_FIR, name: 'plantation-firs', cull: 360 },
-  crow: { prop: CROW, name: 'air-crows', cull: 260 },
-  pigeon: { prop: PIGEON, name: 'air-pigeons', cull: 260 },
-  rabbit: { prop: RABBIT, name: 'rabbits', cull: 240 },
+  pole: { name: 'telegraph-poles' },
+  lamp: { name: 'lamps' },
+  fence: { name: 'fences', cull: 320 },
+  warn: { name: 'warning-signs', cull: 240 },
+  milepost: { name: 'mileposts', cull: 220 },
+  churn: { name: 'churns', cull: 200 },
+  crate: { name: 'crates', cull: 260 },
+  barrel: { name: 'barrels', cull: 260 },
+  coal: { name: 'coal', cull: 300, snow: false },
+  sleeperStack: { name: 'sleeper-stacks', cull: 280 },
+  railStack: { name: 'rail-stacks', cull: 280 },
+  logPile: { name: 'log-piles', cull: 300 },
+  bench: { name: 'benches', cull: 240 },
+  oldSleepers: { name: 'old-sleepers', cull: 240 },
+  oreHeap: { name: 'ore-heaps', cull: 280 },
+  hayrick: { name: 'hayricks' },
+  brazier: { name: 'braziers', cull: 280 },
+  stump: { name: 'stumps', cull: 260 },
+  tuft: { name: 'tufts', cull: 230 },
+  scrub: { name: 'dogwood', cull: 300 },
+  scrubDark: { name: 'scrub', cull: 300 },
+  birch: { name: 'birches', shadow: true, snow: false },
+  birchClump: { name: 'birch-clumps', shadow: true, snow: false },
+  holly: { name: 'holly', cull: 300 },
+  bracken: { name: 'bracken', cull: 230 },
+  stone: { name: 'stones', cull: 300 },
+  drift: { name: 'drifts', cull: 260 },
+  fallenLog: { name: 'fallen-logs', cull: 280 },
+  reeds: { name: 'bulrushes', cull: 220 },
+  juniper: { name: 'junipers', cull: 320 },
+  snowman: { name: 'snowmen', cull: 300 },
+  sledge: { name: 'sledges', cull: 220 },
+  stag: { name: 'stag', cull: 300 },
+  doe: { name: 'does', cull: 300 },
+  sheep: { name: 'sheep', cull: 300 },
+  sheepGrazing: { name: 'sheep-grazing', cull: 300 },
+  hedge: { name: 'hedgerow' },
+  kerb: { name: 'kerb-stones', cull: 260 },
+  snowballs: { name: 'snowballs', cull: 200 },
+  snowFence: { name: 'snow-fences', cull: 340 },
+  snowPole: { name: 'snow-poles', cull: 260 },
+  youngFir: { name: 'plantation-firs', cull: 360 },
+  crow: { name: 'air-crows', cull: 260 },
+  pigeon: { name: 'air-pigeons', cull: 260 },
+  rabbit: { name: 'rabbits', cull: 240 },
 }
 const SLEEPER_CULL = 300
 const CROW_FAM = FAMS.indexOf('crow')
@@ -434,8 +437,39 @@ const bounds = (items: Item[]) => {
   return b.expandByScalar(4)
 }
 
+let looks: PropSources | null = null
+/** Codemas Central's props (train.md §5.4): the old station's builders, and the sector's own lamp, bench and snowman */
+function centralLooks(): PropSources {
+  looks ??= {
+    tree: buildProp(bigTree()),
+    sleigh: buildProp([...HORSE, ...SLEIGH]),
+    lamp: FAMILY_PROP.lamp,
+    bench: FAMILY_PROP.bench,
+    snowman: FAMILY_PROP.snowman,
+    'cart-mail': buildProp(cartParts('mail')),
+    'cart-cases': buildProp(cartParts('cases')),
+    newsstand: buildProp(STALL),
+    phone: buildProp(PHONE_BOX),
+  }
+  return looks
+}
+
+/**
+ * Codemas Central stands with the sector, whatever the train feature's switch, but outside the sector's group: its draws
+ * and colliders are a part of their own (build-central.md's Central line; the census reports `feature-train-central`).
+ */
+function CentralPart() {
+  const scene = useThree((s) => s.scene)
+  return createPortal(
+    <group name="feature-train-central">
+      <Central looks={centralLooks()} />
+    </group>,
+    scene,
+  )
+}
+
 export function StationSector() {
-  const L = useMemo(() => buildLayout(), [])
+  const L = useMemo(() => buildLayout(familyBoxes()), [])
   const sleeperRef = useRef<THREE.Group>(null)
   const famRefs = useMemo(() => FAMS.map(() => ({ current: null as THREE.Group | null })), [])
   const culled = useMemo<Culled[]>(() => {
@@ -456,7 +490,7 @@ export function StationSector() {
         if (!items.length) return null
         return (
           <group key={f} ref={(g) => void (famRefs[i].current = g)}>
-            <PropInstances name={d.name} prop={d.prop} items={items} castShadow={d.shadow} snow={d.snow} />
+            <PropInstances name={d.name} prop={FAMILY_PROP[f]} items={items} castShadow={d.shadow} snow={d.snow} />
           </group>
         )
       })}
@@ -474,6 +508,7 @@ export function StationSector() {
       </group>
       <Life L={L} culled={culled} crowGroup={famRefs[CROW_FAM]} />
       <StaticColliders shapes={L.colliders} />
+      <CentralPart />
     </group>
   )
 }

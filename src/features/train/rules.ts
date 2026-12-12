@@ -307,18 +307,8 @@ export function yieldSeat(mine: number, theirs: number, coin: () => boolean): bo
 export const RIDE_YAW_STEP = Math.PI / 6
 export const rideYaw = (yaw: number) => Math.round(yaw / RIDE_YAW_STEP) * RIDE_YAW_STEP
 
-/** A seat's presence value, train * 100 + seat (build-central.md change 11), and back. */
-export const seatCode = (train: number, seat: number) => train * 100 + seat
-export function decodeSeat(s: number | undefined, out = { train: 0, seat: 0 }): { train: number; seat: number } | null {
-  if (s === undefined || !Number.isFinite(s) || s < 0) return null
-  const train = Math.floor(s / 100)
-  const seat = Math.round(s - train * 100)
-  if (train >= TRAINS + 2) return null
-  if (!(seat < 48 || seat === 90 || seat === 95)) return null
-  out.train = train
-  out.seat = seat
-  return out
-}
+/** A seat's presence value, train * 100 + seat (build-central.md change 11), and back: seatCode.ts. */
+export { decodeSeat, seatCode } from './seatCode'
 
 /** The arrival toast (train.md §7.2): "Arrived at Frostgate", with the site and its one activity line once discovered. */
 export function arrivalToast(j: number, site: string | null, line: string | null): { title: string; body?: string } {

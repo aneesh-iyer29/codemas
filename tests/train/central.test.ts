@@ -470,7 +470,7 @@ test("walking +v along the concourse's back wall, pushed into it, nobody stops d
   assert.deepEqual(stops, [])
 })
 
-test('nobody gets under a mezzanine stair: not from its open side, along the wall into its top, or by a jump', async () => {
+test('nobody gets under a mezzanine stair: not from its open side, along the wall into its top, by a jump, or off a hall bench', async () => {
   const walk = await walkers()
   const run = (u: number, v: number, feet: number, frames: number, input: (i: number) => [number, number, number, boolean?]) => {
     const w = walk(u, v, feet)
@@ -513,6 +513,19 @@ test('nobody gets under a mezzanine stair: not from its open side, along the wal
         assert.ok(!under, `a jump from u ${u}, v ${s * v} at ${speed} m/s lands under the flight at u ${under?.u.toFixed(2)}, v ${under?.v.toFixed(2)}, feet ${under?.feet.toFixed(2)}`)
       }
     }
+    // the review's bench jump: a running jump (26 m/s) off the hall's nearest bench row, through the side door, steering
+    // round onto the flight's masonry. With a 0.5 m slab, 320 of 8,640 such runs landed on the masonry at the flight's
+    // top end, with room for a capsule under the slab and the eye inside the steps
+    const benchTop = 2.2 // building.ts: each hall bench's collider, from the floor to 2.2
+    for (const u of [252.9, 253.4])
+      for (const v of [8.8, 9.4, 10])
+        for (const jump of [0, 2])
+          for (const turn of [6, 9, 12, 15, 22])
+            for (const [du, dv] of [[1, 0.5], [1, 1], [0.4, 1]] as const) {
+              const { seen } = run(u, s * v, benchTop + 0.02, 100, (i) => (i < turn ? [1, 0, 26, i === jump] : [du, s * dv, 26]))
+              const under = seen.find((r) => r.grounded && r.u > mezz.u0 - 0.2 && r.u < su1 && Math.abs(r.v) > mezz.v && Math.abs(r.v) < mezz.stairTo && r.feet > FLOOR + 0.3 && r.feet < surface(r.v) - 0.4)
+              assert.ok(!under, `off the bench at u ${u}, v ${s * v} (jump at frame ${jump}, turning (${du}, ${dv}) at ${turn}): landed under the flight at u ${under?.u.toFixed(2)}, v ${under?.v.toFixed(2)}, feet ${under?.feet.toFixed(2)}`)
+            }
     // and the flight still walks both ways between the floor and the deck, with no bench end in the way at its foot
     for (const u of [261.7, 262.2, 262.7]) {
       const down = run(u, s * 11, deck + 0.02, 150, () => [0, s, 9]).seen.find((r) => Math.abs(r.v) > mezz.stairTo + 0.8)

@@ -241,6 +241,7 @@ function gallery({ k, solids }: Part) {
   balustrade(k.bare, U(mezz.u1 - 0.08, deck, -mezz.v), U(mezz.u1 - 0.08, deck, v0))
   balustrade(k.bare, U(mezz.u1 - 0.08, deck, v1), U(mezz.u1 - 0.08, deck, mezz.v))
   solids.push(stationBox(mezz.u1 - 0.2, mezz.u1, deck, deck + 1.1, -mezz.v, v0, 'mezzanine-rail'), stationBox(mezz.u1 - 0.2, mezz.u1, deck, deck + 1.1, v1, mezz.v, 'mezzanine-rail'))
+  // its four iron posts have no colliders (central-notes.md decision 14: Central's 110 are spent)
   for (const v of [-mezz.v, -4, 4, mezz.v]) {
     const p = U(mezz.u1 - 0.2, 0, v)
     round(k.bare, p[0], p[2], FLOOR, dk, 0.13, 0.13, 8, C.green, { caps: false })
@@ -249,10 +250,13 @@ function gallery({ k, solids }: Part) {
     const su0 = mezz.u0 + 0.2, su1 = mezz.u0 + 2.2
     stair(k.bare, su0, su1, s * mezz.v, deck, s * mezz.stairTo, FLOOR, FLOOR, 28)
     const mid = (su0 + su1) / 2
-    solids.push(ramp(U(mid, FLOOR, s * mezz.stairTo), U(mid, deck, s * mezz.v), su1 - su0, 0.5, 'mezzanine-stair'))
+    // the flight's slab is 1 m thick (1.17 m deep under its steps). Over the masonry's top at the flight's top end it
+    // leaves 1.38 m, less than a capsule's 1.76: a 0.5 m slab left 1.97, and a running jump off a hall bench through a
+    // side door landed there, inside the steps (the review's bench jump). At 0.8 a walker can perch on the masonry's edge
+    solids.push(ramp(U(mid, FLOOR, s * mezz.stairTo), U(mid, deck, s * mezz.v), su1 - su0, 1.0, 'mezzanine-stair'))
     // the masonry under it, solid from the floor to 2.5 m up as far as the flight is 2.6 m over the floor. A jump (1.56 m
-    // and the controller's 0.75 m step) can't reach its top, and past its end the ramp's own slab (0.58 m deep) leaves
-    // less headroom than a player needs (a head grazes 0.11 m under its side at most), so nobody stands inside the steps
+    // and the controller's 0.75 m step) can't reach its top, and past its end the ramp's own slab leaves less headroom
+    // than a player needs, so nobody stands inside the steps
     const baseTop = FLOOR + 2.5
     const vb = mezz.stairTo - (baseTop + 0.1 - FLOOR) * ((mezz.stairTo - mezz.v) / (deck - FLOOR))
     solids.push(stationBox(su0, su1, FLOOR, baseTop, s > 0 ? mezz.v : -vb, s > 0 ? vb : -mezz.v, 'mezzanine-stair-base'))
