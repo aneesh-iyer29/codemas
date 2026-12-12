@@ -61,11 +61,13 @@ let firstGift = false
  */
 let firstGen = 0
 /**
- * The catch whose answer hadn't come when its card ended, putting the first-gift cutaway off (endReveal): if the tree
- * then refuses it, nothing is owed after all, as for any refused first gift. 0: none. Forgotten with the progress it
- * was saved in (loadProg).
+ * While the first-gift cutaway is owed, the first gifts that went without it: `putOff`, those whose cards ended with no
+ * answer yet (endReveal); `owedEarned`, whether one has landed, or it was owed when the progress was read. Once every
+ * one in `putOff` is refused and none has landed, nothing was owed after all, as no refused first gift owes it. Both
+ * are forgotten when it's spent, and with the progress (loadProg).
  */
-let owedBy = 0
+const putOff = new Set<number>()
+let owedEarned = false
 const cutEye = new THREE.Vector3()
 const cutTarget = new THREE.Vector3()
 const cutBlock: number[] = []
@@ -128,11 +130,14 @@ function loadProg() {
   const gen = ++progGen
   prog = { v: 1, gifts: 0, boots: 0, fish: 0 }
   progLoaded = false
-  owedBy = 0
+  putOff.clear()
+  owedEarned = false
   loadProgress<Progress>('lake', prog)
     .then((p) => {
       if (gen !== progGen) return
       if (p && p.v === 1) prog = { v: 1, gifts: p.gifts | 0, boots: p.boots | 0, fish: p.fish | 0, ...(p.owed === true ? { owed: true as const } : {}) }
+      // owed when read: no refusal heard on this page takes it back
+      owedEarned = !!prog.owed
       progLoaded = true
     })
     .catch(() => {})
@@ -140,8 +145,15 @@ function loadProg() {
 loadProg()
 kernel.onUser(() => loadProg())
 
-/** Puts the first-gift cutaway off to the next gift, or spends it: saved with the progress, so a reload keeps it. */
+/**
+ * Puts the first-gift cutaway off to the next gift, or spends it: saved with the progress, so a reload keeps it.
+ * Spending it forgets which gifts counted toward it (`putOff`, `owedEarned`).
+ */
 function setOwed(owed: boolean) {
+  if (!owed) {
+    putOff.clear()
+    owedEarned = false
+  }
   if (!!prog.owed === owed || !progLoaded) return
   const next: Progress = { v: 1, gifts: prog.gifts, boots: prog.boots, fish: prog.fish }
   if (owed) next.owed = true
@@ -271,6 +283,8 @@ function startReveal() {
     })().then(
       (r) => {
         applyChange({ slot: r.gift.slot, gift: r.gift, replaced: r.replaced, source: 'me' })
+        // a first gift that went without its cutaway has landed after all: it stays owed, whatever is refused now
+        if (putOff.delete(id)) owedEarned = true
         if (id !== run.catchId) return
         result = r
         // golden only while the catch is still under the frost: once the card is up, it and the catch in your hands
@@ -280,12 +294,9 @@ function startReveal() {
       (e) => {
         const why = refusalFor(e)
         if (why === REFUSAL.other) console.warn('[lake] catch failed', e)
-        // the first gift whose late answer put its cutaway off is refused after all: it owes none, as no refused first
-        // gift does
-        if (id === owedBy) {
-          owedBy = 0
-          setOwed(false)
-        }
+        // a first gift that went without its cutaway, with no answer then, is refused after all: once every such one
+        // is and none has landed, it's owed to nobody, as no refused first gift owes it
+        if (putOff.delete(id) && !putOff.size && !owedEarned) setOwed(false)
         // while its reveal lasts: its card says so if it isn't up yet, and it gets no cutaway
         if (id === run.catchId && run.reveal) {
           refusal = why
@@ -361,10 +372,12 @@ function endReveal() {
   const could = mine && !failed && !prefersReducedMotion() && !(result && currentAvoid().includes(result.gift.slot))
   if (could && result && result.gift.golden === run.golden) startCut(result.gift.slot)
   if (mine && cut >= 0) setOwed(false)
-  else if (could && (!result || result.gift.golden !== run.golden)) {
-    // with no answer yet, a refusal can still come: then it was never owed (see the catch's refusal)
-    if (!result && !prog.owed) owedBy = run.catchId
-    setOwed(true)
+  else if (could && (!result || result.gift.golden !== run.golden)) setOwed(true)
+  // while it's owed, a first gift that went without it counts toward it: one that has landed keeps it owed for good,
+  // and one with no answer yet keeps it owed until the tree refuses it (see the catch's answer and refusal)
+  if (mine && prog.owed && !failed) {
+    if (result) owedEarned = true
+    else putOff.add(run.catchId)
   }
   firstGift = false
   // the press that skipped the card doesn't start the next drop

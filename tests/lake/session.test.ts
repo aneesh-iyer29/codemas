@@ -334,6 +334,43 @@ async function refusingTree(me: Player) {
   return { ...tree, refuseFirst: (code: string) => refuse!(new Error(code)) }
 }
 
+/**
+ * Two first gifts whose cards end with no answer: the first puts the cutaway off, and the next, which has it, goes
+ * without it too. Then `answers` settles them in that order (catch 1 or 2, landed or refused), and the captions of the
+ * two gifts after them are returned (the tree answers those at once).
+ */
+async function twoPutOff(t: TestContext, id: string, answers: [1 | 2, 'landed' | 'refused'][]) {
+  const me = await newPlayer(id)
+  const held: { ok: (r: CatchResult) => void; no: (e: Error) => void }[] = []
+  let calls = 0
+  const tree = await scriptTree(() =>
+    ++calls <= 2
+      ? new Promise<CatchResult>((ok, no) => held.push({ ok, no }))
+      : Promise.resolve({ gift: me.gift(false), replaced: null, count: calls }),
+  )
+  try {
+    await sitAt('poi-2')
+    t.mock.timers.enable({ apis: ['setTimeout'] })
+    for (const n of [1, 2]) {
+      activityTick(DT)
+      await reelInGift()
+      await passCatchGap(t, tree, n)
+      for (let i = 0; i < 500 && run.reveal; i++) activityTick(DT)
+      assert.equal(run.reveal, 0, `card ${n} ended with no answer`)
+    }
+    for (const [n, how] of answers) {
+      if (how === 'landed') held[n - 1].ok({ gift: me.gift(false), replaced: null, count: n })
+      else held[n - 1].no(new Error('DAILY_LIMIT'))
+      await settle()
+    }
+    return [await nextGift(t, tree, 3), await nextGift(t, tree, 4)]
+  } finally {
+    tree.restore()
+    me.done()
+    await stopFishing(t)
+  }
+}
+
 test('a gift whose answer never comes still lands for onlookers, once its card is up', async (t) => {
   const { activityPresence } = await import('../../src/activity/driver')
   const { PH } = await import('../../src/features/lake/sim')
@@ -826,6 +863,150 @@ test('an owed cutaway stays owed through a next gift refused only after its card
     await settle()
     assert.equal(await nextGift(t, tree, 3), 'Your gift is under the tree', 'still owed: it plays now')
     assert.equal(await nextGift(t, tree, 4), null, 'once')
+  } finally {
+    tree.restore()
+    me.done()
+    await stopFishing(t)
+  }
+  assert.equal(current(), null)
+})
+
+test("two first gifts put off, the second landing before the first is refused: the cutaway stays owed for the next", async (t) => {
+  const caps = await twoPutOff(t, 'local-putoff-2landed-1refused', [[2, 'landed'], [1, 'refused']])
+  assert.deepEqual(caps, ['Your gift is under the tree', null], 'the second landed without it: the next has it, once')
+  assert.equal(current(), null)
+})
+
+test('two first gifts put off, the first refused before the second lands: the cutaway stays owed for the next', async (t) => {
+  const caps = await twoPutOff(t, 'local-putoff-1refused-2landed', [[1, 'refused'], [2, 'landed']])
+  assert.deepEqual(caps, ['Your gift is under the tree', null], 'the second was still out when the first was refused')
+  assert.equal(current(), null)
+})
+
+test('two first gifts put off, the second refused before the first lands: the cutaway stays owed for the next', async (t) => {
+  const caps = await twoPutOff(t, 'local-putoff-2refused-1landed', [[2, 'refused'], [1, 'landed']])
+  assert.deepEqual(caps, ['Your gift is under the tree', null], 'the first was still out when the second was refused')
+  assert.equal(current(), null)
+})
+
+test('two first gifts put off and both refused, in either order: nothing is owed', async (t) => {
+  assert.deepEqual(await twoPutOff(t, 'local-putoff-both-refused-a', [[2, 'refused'], [1, 'refused']]), [null, null])
+  assert.deepEqual(await twoPutOff(t, 'local-putoff-both-refused-b', [[1, 'refused'], [2, 'refused']]), [null, null])
+  assert.equal(current(), null)
+})
+
+test('a first gift put off, the next refused in time, then the first refused too: nothing is owed', async (t) => {
+  const me = await newPlayer('local-putoff-next-refused-in-time')
+  let refuse: ((e: Error) => void) | null = null
+  let calls = 0
+  const tree = await scriptTree(() => {
+    calls++
+    if (calls === 1) return new Promise<CatchResult>((_, no) => (refuse = no))
+    if (calls === 2) return Promise.reject(new Error('BAD_ANSWER'))
+    return Promise.resolve({ gift: me.gift(false), replaced: null, count: calls })
+  })
+  t.mock.method(console, 'warn', () => {})
+  try {
+    await sitAt('poi-2')
+    t.mock.timers.enable({ apis: ['setTimeout'] })
+    await reelInGift()
+    await passCatchGap(t, tree)
+    for (let i = 0; i < 500 && run.reveal; i++) activityTick(DT)
+    assert.equal(run.reveal, 0, 'the first card ended with no answer')
+    assert.equal(await nextGift(t, tree, 2), null, 'the next, which has the cutaway, is refused in time')
+    refuse!(new Error('DAILY_LIMIT'))
+    await settle()
+    assert.equal(await nextGift(t, tree, 3), null, 'both refused: nothing owed')
+  } finally {
+    tree.restore()
+    me.done()
+    await stopFishing(t)
+  }
+  assert.equal(current(), null)
+})
+
+test("another player's own first gift, put off and refused, owes nothing, though the last player's is still out", async (t) => {
+  const a = await newPlayer('local-putoff-switch-a')
+  let refuse: ((e: Error) => void) | null = null
+  let calls = 0
+  const tree = await scriptTree(() => {
+    calls++
+    // A's first gift is never answered; B's is refused later
+    if (calls === 1) return new Promise<CatchResult>(() => {})
+    if (calls === 2) return new Promise<CatchResult>((_, no) => (refuse = no))
+    return Promise.resolve({ gift: a.gift(false), replaced: null, count: calls })
+  })
+  try {
+    await sitAt('poi-2')
+    t.mock.timers.enable({ apis: ['setTimeout'] })
+    await reelInGift()
+    await passCatchGap(t, tree)
+    for (let i = 0; i < 500 && run.reveal; i++) activityTick(DT)
+    assert.equal(run.reveal, 0, "A's card ended with no answer")
+    // B signs in on this tab, and B's first gift is put off too, then refused
+    await signInAs('local-putoff-switch-b')
+    await settle()
+    activityTick(DT)
+    await reelInGift()
+    await passCatchGap(t, tree, 2)
+    for (let i = 0; i < 500 && run.reveal; i++) activityTick(DT)
+    assert.equal(run.reveal, 0, "B's card ended with no answer")
+    refuse!(new Error('DAILY_LIMIT'))
+    await settle()
+    assert.equal(await nextGift(t, tree, 3), null, "B's own refused: nothing owed")
+  } finally {
+    tree.restore()
+    a.done()
+    await stopFishing(t)
+  }
+  assert.equal(current(), null)
+})
+
+test('an owed cutaway that a gift lands without, under reduced motion, stays owed when the gift that put it off is refused', async (t) => {
+  const me = await newPlayer('local-putoff-rm-landed')
+  const tree = await refusingTree(me)
+  try {
+    await sitAt('poi-2')
+    t.mock.timers.enable({ apis: ['setTimeout'] })
+    await reelInGift()
+    await passCatchGap(t, tree)
+    for (let i = 0; i < 500 && run.reveal; i++) activityTick(DT)
+    assert.equal(run.reveal, 0, 'the first card ended with no answer')
+    // under reduced motion the next gift, which has the cutaway, lands without it
+    reducedMotion.matches = true
+    assert.equal(await nextGift(t, tree, 2), null, 'none under reduced motion')
+    reducedMotion.matches = false
+    // then the first is refused: a gift that went without the cutaway has landed, so it stays owed
+    tree.refuseFirst('DAILY_LIMIT')
+    await settle()
+    assert.equal(await nextGift(t, tree, 3), 'Your gift is under the tree', 'still owed: it plays now')
+    assert.equal(await nextGift(t, tree, 4), null, 'once')
+  } finally {
+    reducedMotion.matches = false
+    tree.restore()
+    me.done()
+    await stopFishing(t)
+  }
+  assert.equal(current(), null)
+})
+
+test('an owed cutaway read back with the progress stays owed through a gift that has it and is refused after its card', async (t) => {
+  await savedPlayer('local-owed-read-back', { v: 1, gifts: 1, boots: 0, fish: 0, owed: true })
+  ;(await newPlayer('local-owed-read-back-other')).done()
+  const me = await newPlayer('local-owed-read-back')
+  const tree = await refusingTree(me)
+  try {
+    await sitAt('poi-2')
+    t.mock.timers.enable({ apis: ['setTimeout'] })
+    await reelInGift()
+    await passCatchGap(t, tree)
+    for (let i = 0; i < 500 && run.reveal; i++) activityTick(DT)
+    assert.equal(run.reveal, 0, 'its card ended with no answer')
+    tree.refuseFirst('DAILY_LIMIT')
+    await settle()
+    // whatever earned it before the reload, no refusal heard here takes it back
+    assert.equal(await nextGift(t, tree, 2), 'Your gift is under the tree', 'still owed: it plays now')
+    assert.equal(await nextGift(t, tree, 3), null, 'once')
   } finally {
     tree.restore()
     me.done()
