@@ -10,6 +10,7 @@ import { B, concourseEnds, D, dAtU, FLOOR, G, S, sAtV, station, toUV, track, typ
 import { arc3, at, bar, box, Mesh3, round, sweep } from './kit'
 import { COL, type Part } from './building'
 import { ramp, stationBox, trackBox, type Solid } from './solids'
+import { trackCoords } from '../../../world/rail/route'
 
 const T = (d: number, y: number, s: number): Pt => at(track, d, y, s)
 const U = (u: number, y: number, v: number): Pt => at(station, u, y, v)
@@ -63,21 +64,46 @@ function platformBlock(m: Mesh3, s0: number, s1: number, strips: readonly Strip[
   }
 }
 
+const _tc = { s: 0, d: 0 }
+/** How far toward −d a chord box from s a to b, centred on the offset dm, sits at its middle: its sagitta (signed). */
+function chordDip(a: number, b: number, dm: number) {
+  const p = track(dm, 0, a, [0, 0, 0]), q = track(dm, 0, b, [0, 0, 0])
+  trackCoords((p[0] + q[0]) / 2, (p[2] + q[2]) / 2, _tc)
+  return dm - _tc.d
+}
+
 /**
  * A platform's colliders: n chord boxes and a ramp at each end. Where the inner edge follows the concourse wall (`d0` a
  * function), the chord boxes stand `clear` m further off it than the wall's nearest point to each chord, less 0.3.
+ *
+ * A chord box's middle sits inside the arc (5 cm for P2's, which are about 12 m long), so an island's face on that side
+ * would reach past its drawn coping toward the line: P2's toward track 1, P3's toward track 2, within the cars' 1.6 m
+ * half-width, where a coach's footboards (|z| 1.55) ran through them. That face moves back by the dip, so every face
+ * stays at or behind the drawn edge.
  */
 function platformSolids(out: Solid[], s0: number, s1: number, d0: number | ((s: number) => number), d1: number, n: number, tag: string, clear = 0) {
   const ds = (s1 - s0) / n
   for (let j = 0; j < n; j++) {
     const a = s0 + ds * j - 0.05, b = s0 + ds * (j + 1) + 0.05
-    const dIn = typeof d0 === 'number' ? d0 : Math.max(d0(a), d0(b)) - 0.3 + clear
-    out.push(trackBox(a, b, dIn, d1, 0, FLOOR, tag))
+    let dIn = typeof d0 === 'number' ? d0 : Math.max(d0(a), d0(b)) - 0.3 + clear
+    let dOut = d1
+    if (typeof d0 === 'number') {
+      const dip = chordDip(a, b, (dIn + dOut) / 2)
+      if (dip > 0) dIn += dip
+      else dOut += dip
+    }
+    out.push(trackBox(a, b, dIn, dOut, 0, FLOOR, tag))
   }
   for (const [edge, far] of [[s0, s0 - 4], [s1, s1 + 4]] as const) {
-    const dIn = typeof d0 === 'number' ? d0 : d0(edge) - 0.3
-    const dm = (dIn + d1) / 2
-    out.push(ramp(T(dm, 0, far), T(dm, FLOOR, edge), d1 - dIn, 0.5, `${tag}-ramp`))
+    let dIn = typeof d0 === 'number' ? d0 : d0(edge) - 0.3
+    let dOut = d1
+    if (typeof d0 === 'number') {
+      const dip = chordDip(far, edge, (dIn + dOut) / 2)
+      if (dip > 0) dIn += dip
+      else dOut += dip
+    }
+    const dm = (dIn + dOut) / 2
+    out.push(ramp(T(dm, 0, far), T(dm, FLOOR, edge), dOut - dIn, 0.5, `${tag}-ramp`))
   }
 }
 

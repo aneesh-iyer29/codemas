@@ -97,5 +97,9 @@ w.__codemas = {
     async state() {
       return (await import('./TrainActivity')).rideState()
     },
+    /** The rider's look from the view's default, in degrees (left and up positive), clamped like a player's. */
+    async look(yawDeg: number, pitchDeg = 0) {
+      return (await import('./TrainActivity')).devLook(yawDeg, pitchDeg)
+    },
   },
 }

@@ -7,15 +7,16 @@ import assert from 'node:assert/strict'
 import { buildCentral } from '../../src/features/train/central/index.ts'
 import { B, concourseEnds, D, dAtU, FLOOR, G, S, station, toUV, track, type Pt } from '../../src/features/train/central/frame.ts'
 import { inside, topAt, type Solid } from '../../src/features/train/central/solids.ts'
-import { centralDist, trackCoords, trackPoint } from '../../src/world/rail/route.ts'
+import { RAIL_TOP, centralDist, trackCoords, trackPoint } from '../../src/world/rail/route.ts'
 import { STOPS } from '../../src/world/rail/timetable.ts'
 import { insideSpawnPlaza } from '../../src/lib/spawnLock.ts'
 import { CAPSULE_HALF, CAPSULE_R, CENTER_UP } from '../../src/activity/standSpot.ts'
 
 const C = buildCentral()
 const TRACKS = [0, 11.5, 21.2]
-/** a coach's half width with a little slack, and its height above the bed */
-const HALF = 1.45, Y0 = 0.45, Y1 = 4.8
+/** rail's loading gauge (tests/rail/trains.test.ts): 1.6 m either side of a track's centre, from the rail top to 4.4 m
+ * over it (heights over the bed) */
+const GAUGE = 1.6, Y0 = RAIL_TOP, Y1 = RAIL_TOP + 4.4
 
 function positions(g: { attributes: { position: { array: ArrayLike<number> } } } | null): ArrayLike<number> {
   return g ? g.attributes.position.array : []
@@ -35,7 +36,7 @@ test('Central fits its budgets: triangles, colliders, no stray numbers', () => {
   console.log(`central: ${C.tris} triangles (snow ${meshes.snow.length / 9}, bare ${meshes.bare.length / 9}, glow ${meshes.glow.length / 9}, glass ${meshes.glass.length / 9}, under ${meshes.under.length / 9}), ${C.solids.length} colliders, ${C.clocks.length} clock faces, ${C.props.length} props`)
 })
 
-test('nothing of Central stands where a train passes on tracks 1, 2 or 3', () => {
+test('nothing of Central stands in the loading gauge of tracks 1, 2 or 3: no mesh, and no collider, the props’ included', async () => {
   const tc = { s: 0, d: 0 }
   const [s0, s1] = [S.p12[0] - 8, S.p12[1] + 8]
   for (const [name, a] of Object.entries(meshes)) {
@@ -44,15 +45,33 @@ test('nothing of Central stands where a train passes on tracks 1, 2 or 3', () =>
       if (y <= Y0 || y >= Y1) continue
       trackCoords(x, z, tc)
       if (tc.s < s0 || tc.s > s1) continue
-      for (const d of TRACKS) assert.ok(Math.abs(tc.d - d) >= HALF, `${name} vertex at (${x.toFixed(2)}, ${y.toFixed(2)}, ${z.toFixed(2)}) is ${(tc.d - d).toFixed(2)} m off the track at d ${d}`)
+      // the copings' edges stand on the gauge itself
+      for (const d of TRACKS) assert.ok(Math.abs(tc.d - d) >= GAUGE - 1e-3, `${name} vertex at (${x.toFixed(2)}, ${y.toFixed(2)}, ${z.toFixed(2)}) is ${(tc.d - d).toFixed(2)} m off the track at d ${d}`)
     }
   }
-  for (const sd of C.solids) {
-    for (let s = s0; s <= s1; s += 1) {
-      for (const d of TRACKS) {
-        for (let dd = -HALF; dd <= HALF + 1e-6; dd += HALF / 2) {
-          const w = trackPoint(s, d + dd, { x: 0, z: 0 })
-          for (let y = Y0; y <= Y1; y += 0.87) assert.ok(!inside(sd, [w.x, y, w.z]), `collider ${sd.tag} blocks track d ${d} at s ${s.toFixed(1)}`)
+  // every collider, sampled over its own reach: across the gauge every 0.1 m and 1 cm inside its edges, up it every 0.2 m
+  const { buildProps } = await import('../../src/features/train/central/props.ts')
+  const { buildProp } = await import('../../src/world/sectors/scatter.tsx')
+  const { FAMILY_PROP } = await import('../../src/world/sectors/station/families.ts')
+  const { HORSE, PHONE_BOX, SLEIGH, STALL, bigTree, cartParts } = await import('../../src/world/sectors/station/poi.ts')
+  const looks = {
+    tree: buildProp(bigTree()), sleigh: buildProp([...HORSE, ...SLEIGH]), lamp: FAMILY_PROP.lamp, bench: FAMILY_PROP.bench, snowman: FAMILY_PROP.snowman,
+    'cart-mail': buildProp(cartParts('mail')), 'cart-cases': buildProp(cartParts('cases')), newsstand: buildProp(STALL), phone: buildProp(PHONE_BOX),
+  }
+  const solids = [...C.solids, ...buildProps(C.props, looks).solids]
+  assert.equal(solids.length, 110, 'the building’s colliders and the props’')
+  const across: number[] = [-GAUGE + 0.01, GAUGE - 0.01]
+  for (let dd = -1.5; dd <= 1.5 + 1e-6; dd += 0.1) across.push(dd)
+  const w = { x: 0, z: 0 }
+  for (const sd of solids) {
+    trackCoords(sd.pos[0], sd.pos[2], tc)
+    const reach = sd.kind === 'cyl' ? Math.hypot(sd.r, sd.hh) : Math.hypot(sd.half[0], sd.half[1], sd.half[2])
+    for (const d of TRACKS) {
+      if (Math.abs(tc.d - d) > GAUGE + reach) continue
+      for (let s = tc.s - reach; s <= tc.s + reach; s += 0.25) {
+        for (const dd of across) {
+          trackPoint(s, d + dd, w)
+          for (let y = Y0; y <= Y1 + 1e-6; y += 0.2) assert.ok(!inside(sd, [w.x, y, w.z]), `collider ${sd.tag ?? sd.kind} is in track d ${d}'s gauge at s ${s.toFixed(1)}, ${dd.toFixed(2)} m off it, ${y.toFixed(2)} m up`)
         }
       }
     }

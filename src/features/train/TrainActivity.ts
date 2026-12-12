@@ -48,6 +48,7 @@ import {
   dwellLeft,
   exitStopOf,
   freeSeat,
+  glidePath,
   offersSkipWait,
   pickRows,
   platformStatus,
@@ -86,8 +87,7 @@ const WINDOW_YAW = 55 * DEG
 const FOOTPLATE_YAW = 12 * DEG
 const VIEW_PITCH = -3 * DEG
 const VIEW_BLEND_MS = 500
-/** A door's threshold, car-local: just outside the body side, at a standing eye over the coach floor. */
-const DOOR_Z = 1.45
+/** The glides' eye at their waypoints (rules.ts `glidePath`): a standing eye over the coach floor. */
 const DOOR_EYE_Y = SEATS.floorY + EYE_STAND - 0.05
 /** Fades: the skip and Skip the wait (600 ms in all), and leaving a moving train from the × or Esc. */
 const SKIP_FADE = { out: 210, hold: 120, in: 270 }
@@ -143,7 +143,8 @@ let toastStop = -1
 let leftHere = false
 /** The pending arrival toast: a ride started before it shows cancels it, so the toast never lands on a new picker. */
 let toastTimer: ReturnType<typeof setTimeout> | undefined
-/** A glide: start, the door, the end (eyes), and the look at either end. */
+/** A glide: start, its waypoints (a door's threshold; the balcony's step and end door), the end (eyes), and the look at
+ * either end. */
 let glideAt = 0
 let glideMs = GLIDE_MS
 /** Boarding behind a crossfade (reduced motion, or from far down the platform): the platform view holds till its midpoint. */
@@ -151,7 +152,8 @@ let boardFade = false
 let glideStop = -1
 let glideDoor = 0
 const g0 = new THREE.Vector3()
-const g1 = new THREE.Vector3()
+const gWay = [new THREE.Vector3(), new THREE.Vector3()]
+let gWays = 1
 const g2 = new THREE.Vector3()
 let gy0 = 0
 let gp0 = 0
@@ -172,6 +174,7 @@ const _ts: TrainState = { k: 0, frontS: 0, speed: 0, stop: -1, nextStop: 0, etaN
 const _b: Boarding = { k: 0, open: false, leaveIn: 0, inSec: 0 }
 const _rs = {} as RideStatus
 const _tc = { s: 0, d: 0 }
+const _path = [{ car: 2, x: 0, z: 0 }, { car: 2, x: 0, z: 0 }]
 
 const clamp = (v: number, a: number, b: number) => (v < a ? a : v > b ? b : v)
 const ease = (u: number) => (u <= 0 ? 0 : u >= 1 ? 1 : u < 0.5 ? 4 * u * u * u : 1 - Math.pow(-2 * u + 2, 3) / 2)
@@ -222,10 +225,15 @@ function stand(j: number, door: number, out: THREE.Vector3): number {
   return s[3]
 }
 
-/** The door's threshold (eye height) for seat-door `door` of the rider's coach, on side `side`, at t. */
-function doorPoint(door: number, side: number, t: number, out: THREE.Vector3) {
-  const car = 2 + (door >> 1)
-  return carPoint(car, t, door & 1 ? -4.2 : 4.2, DOOR_EYE_Y, side * DOOR_Z, out)
+/** The glide's waypoints (eye height, world) between the platform on side `side` and place `st` at t: boarding's order,
+ * or getting off's (`back`). */
+function wayPoints(st: number, side: number, t: number, back: boolean) {
+  const n = glidePath(st, side, _path)
+  for (let i = 0; i < n; i++) {
+    const p = _path[back ? n - 1 - i : i]
+    carPoint(p.car, t, p.x, DOOR_EYE_Y, p.z, gWay[i])
+  }
+  gWays = n
 }
 
 function siteOf(poi: string | null, j: number): string | null {
@@ -305,12 +313,10 @@ function board(kk: number, t: number) {
   claimAt = claimNow()
   seatCheckAt = performance.now()
   if (chosen >= 0) choose(chosen, t)
-  const door = doorIndex(seatNow())
-  const side = doorSide(here, feet.x, feet.z)
   g0.set(feet.x, feet.y + EYE_STAND, feet.z)
   gy0 = yaw
   gp0 = pitch
-  doorPoint(door, side, t, g1)
+  wayPoints(seatNow(), doorSide(here, feet.x, feet.z), t, false)
   gy1 = viewEye(view, t, g2)
   gp1 = VIEW_PITCH
   lookYaw = lookPitch = 0
@@ -320,7 +326,7 @@ function board(kk: number, t: number) {
   c.teleport(feet, yaw, pitch)
   glideMs = GLIDE_MS
   glideAt = performance.now()
-  boardFade = prefersReducedMotion() || g0.distanceTo(g1) > GLIDE_MAX
+  boardFade = prefersReducedMotion() || g0.distanceTo(gWay[0]) > GLIDE_MAX
   if (boardFade)
     void c.transition({
       ...QUICK_FADE,
@@ -363,7 +369,7 @@ function alight(j: number, t: number) {
   cameraEye(t, g0)
   gy0 = wrap(curYaw)
   gp0 = curPitch
-  doorPoint(door, doorSide(j, _stand.x, _stand.z), t, g1)
+  wayPoints(seatNow(), doorSide(j, _stand.x, _stand.z), t, true)
   g2.set(_stand.x, _stand.y + EYE_STAND, _stand.z)
   gy1 = yawEnd
   gp1 = 0
@@ -471,10 +477,21 @@ function cameraEye(t: number, out: THREE.Vector3): THREE.Vector3 {
 function glide(out: THREE.Vector3): number {
   const u = glideMs > 0 ? clamp((performance.now() - glideAt) / glideMs, 0, 1) : 1
   const w = ease(u)
-  const a = g0.distanceTo(g1), b = g1.distanceTo(g2)
-  const d = (a + b) * w
-  if (d <= a && a > 1e-6) out.lerpVectors(g0, g1, d / a)
-  else out.lerpVectors(g1, g2, b > 1e-6 ? (d - a) / b : 1)
+  // along the legs start, waypoints, end, by distance
+  let total = 0
+  for (let i = 0; i <= gWays; i++) total += (i ? gWay[i - 1] : g0).distanceTo(i < gWays ? gWay[i] : g2)
+  let d = total * w
+  out.copy(g2)
+  for (let i = 0; i <= gWays; i++) {
+    const a = i ? gWay[i - 1] : g0, b = i < gWays ? gWay[i] : g2
+    const l = a.distanceTo(b)
+    if (d <= l) {
+      if (l > 1e-6) out.lerpVectors(a, b, d / l)
+      else out.copy(b)
+      break
+    }
+    d -= l
+  }
   curYaw = gy0 + wrap(gy1 - gy0) * w
   curPitch = gp0 + (gp1 - gp0) * w
   return u
@@ -807,6 +824,14 @@ function arrivalToastLater(j: number) {
 /** Dev hooks (dev.ts) read the ride's state through this. */
 export function rideState() {
   return { phase, here, k, seat, view, chosen, exitStop, exitDoor, listOpen }
+}
+
+/** Dev hooks (`__codemas.train.look`): the look from the view's default, in degrees (left and up positive), clamped like
+ * the player's own; a view change or a new ride resets it. */
+export function devLook(yawDeg: number, pitchDeg: number) {
+  lookYaw = clamp(yawDeg * DEG, -YAW_LIM, YAW_LIM)
+  lookPitch = clamp(pitchDeg * DEG, PITCH_MIN - VIEW_PITCH, PITCH_MAX - VIEW_PITCH)
+  return { yaw: +(lookYaw / DEG).toFixed(1), pitch: +(lookPitch / DEG).toFixed(1) }
 }
 
 export default mod

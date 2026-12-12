@@ -8,7 +8,7 @@
  * PERIOD, written 0).
  */
 import { ringLength, trackCoords, trackPoint } from '../../world/rail/route'
-import { HEADWAY, PERIOD, STOPS, TRAINS, seatLocal } from '../../world/rail/timetable'
+import { CONSIST, HEADWAY, PERIOD, SEATS, STOPS, TRAINS, seatLocal } from '../../world/rail/timetable'
 import type { StopId } from '../../world/rail/timetable'
 
 /** The four trains in service, by index (train.md §5.5; owner question 3's defaults). */
@@ -273,6 +273,58 @@ export function doorIndex(seat: number): number {
   seatLocal(seat, _seat)
   if (_seat.car < 2) return 0
   return (_seat.car - 2) * 2 + (_seat.x >= 0 ? 0 : 1)
+}
+
+/**
+ * Where the board and alight glides pass a coach's side, car-local: a door's middle (x, negative for the rear door),
+ * just outside the body (z ±1.45, past rail's wall at 1.30 … 1.35) and just inside it (±1.0, past the interior's wall at
+ * 1.25), so a glide steps square through the doorway and only then turns to its seat. `CONSIST.doorX` is the door's
+ * inner jamb and the door is 0.7 m wide (rollingStock.ts). Crossing the walls at a slant instead, from the jamb, 36 of
+ * the 96 glides (48 seats, either side of the car) went through the pillar between the end window and the door; from
+ * the door's middle, still the 10 to a near-side aisle seat of a middle bay, through that pillar's corner.
+ */
+export const DOOR_X = CONSIST.doorX + 0.35
+export const DOOR_Z = 1.45
+export const DOOR_IN = 1.0
+
+/** The last coach, the one with the balcony. */
+export const LAST_CAR = CONSIST.coaches[CONSIST.coaches.length - 1]
+/**
+ * The last coach's end (rail's cars.ts): its body ends at x −3.9 in an end wall (x −3.90 … −3.84) with a closed door,
+ * 0.8 m wide and 1.9 m tall from the floor, centred. The balcony behind it has a side railing, open each side for the
+ * step between the brass post (inner face x −4.275) and the end wall; `BALCONY_STEP_X` is that gap's middle.
+ */
+export const END_DOOR = { x: -3.9, halfZ: 0.4, h: 1.9 } as const
+export const BALCONY_STEP_X = -4.09
+
+/**
+ * The car-local points a glide passes, in boarding order, between the platform on side `side` (±1) and a rider's place
+ * (`seat`, the balcony or the footplate); getting off passes them backward. The eye's height is TrainActivity's. Most
+ * places go through their door's middle, from just outside the body to just inside it (`DOOR_X`, `DOOR_Z`, `DOOR_IN`,
+ * `doorIndex`'s door). The last coach has no rear doors: the seats of its rear half go up the balcony's step, through
+ * the gap in its railing, and in by the end door from the balcony in front of it. The balcony's own rider goes only by
+ * the gap.
+ */
+export function glidePath(seat: number, side: number, out: { car: number; x: number; z: number }[]): number {
+  seatLocal(seat, _seat)
+  const put = (i: number, car: number, x: number, z: number) => {
+    out[i].car = car
+    out[i].x = x
+    out[i].z = z
+  }
+  if (_seat.car === LAST_CAR && _seat.x < 0) {
+    put(0, LAST_CAR, BALCONY_STEP_X, side * DOOR_Z)
+    if (seat === SEATS.balcony) return 1
+    put(1, LAST_CAR, BALCONY_STEP_X, 0)
+    return 2
+  }
+  const door = doorIndex(seat), car = 2 + (door >> 1), x = door & 1 ? -DOOR_X : DOOR_X
+  put(0, car, x, side * DOOR_Z)
+  // the footplate's rider still goes by the first coach's front door from just outside it: from the engine's cab, a
+  // step in there would cross that coach's front wall
+  if (_seat.car < 2) return 1
+  put(1, car, x, side * DOOR_IN)
+  return 2
 }
 
 /**
