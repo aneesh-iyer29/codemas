@@ -8,7 +8,8 @@
  * Abutments of stone fill the 3 m between each deck end and the flag's end, down below the banks, so the track never
  * floats where the ground falls away. The ballast is left out over the whole flagged length (`bridgeCuts`): the
  * abutments' and the arch's tops carry the sleepers, the girder decks carry them on timber. Everything is static,
- * written into the track chunks; the colliders are the walkable deck ('rideable') and the parapets or girders.
+ * written into the track chunks; the colliders are the walkable deck and its approaches ('rideable') and the parapets
+ * or girders.
  */
 import * as THREE from 'three'
 import type { ColliderDef } from '../sectors/scatter'
@@ -263,12 +264,27 @@ function bandBoxes(out: ColliderDef[], s0: number, s1: number, d0: number, d1: n
   }
 }
 
-/** Each bridge's walkable deck (abutments included) and its parapets or girders. */
+/** How far past each flag end the approach bands carry the walker on the bed (bridgeColliders), in 2 m pieces. */
+export const APPROACH = 6
+
+/**
+ * Each bridge's walkable deck (abutments included), its approaches, and its parapets or girders.
+ * - The approaches: the ground the walker stands on is Ground.tsx's 4 m grid, and a cell that spans a flag end reaches
+ *   down into the gully the flag keeps. For up to 3 m past the flag ends it sags under the bed (0.96 m at the brook's
+ *   east end), and from there the deck's end was a 0.8 m step, over the walker's 0.7 m autostep. A band on the bed
+ *   carries the walker over the sag for APPROACH m past each end, in 2 m pieces each at its own bed. Its top is the
+ *   bed, where the ground meets the line everywhere else, so the deck is a 0.12 m step up (its ballast top).
+ */
 export function bridgeColliders(): { rideable: ColliderDef[]; solid: ColliderDef[] } {
   const rideable: ColliderDef[] = [], solid: ColliderDef[] = []
   for (const b of RAIL_BRIDGES) {
     const bed = trackAt(b.s, _t).bed
     bandBoxes(rideable, b.s - b.half, b.s + b.half, -2.3, 2.3, BALLAST_TOP - 0.3, BALLAST_TOP, bed)
+    for (const side of [-1, 1])
+      for (let u = 0; u < APPROACH; u += 2) {
+        const a = side < 0 ? b.s - b.half - u - 2 : b.s + b.half + u
+        bandBoxes(rideable, a, a + 2, -2.3, 2.3, -0.5, 0, trackAt(a + 1, _t).bed)
+      }
     const reach = b.name === 'brook' ? b.deck / 2 + 2.5 : b.deck / 2
     const y1 = b.name === 'brook' ? 0.97 : b.name === 'river' ? 1.78 : 1.1
     for (const side of [-1, 1]) bandBoxes(solid, b.s - reach, b.s + reach, side < 0 ? -2.45 : 2.12, side < 0 ? -2.12 : 2.45, BALLAST_TOP, y1, bed)

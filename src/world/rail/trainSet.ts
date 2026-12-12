@@ -423,11 +423,15 @@ export class TrainSet {
     a.needsUpdate = true
   }
 
+  /** Whether the cars push the walker: Rail clears it while the line is hidden with the world, its poses frozen. */
+  blocking = true
+
   /**
    * The walker's moving blockers (`registerMovingBlockers`): a box per car within BLOCK_NEAR of the player, from this
-   * frame's poses. Returns how many it wrote.
+   * frame's poses (none while `blocking` is off). Returns how many it wrote.
    */
   readonly fill = (out: MovingBlocker[]): number => {
+    if (!this.blocking) return 0
     const px = player.pos.x, pz = player.pos.z
     let n = 0
     for (let k = 0; k < N; k++) {

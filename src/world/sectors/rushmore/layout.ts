@@ -258,6 +258,43 @@ function butteNormal(b: (typeof BUTTES)[number], a: number): [number, number] {
 
 export type Needle = { x: number; y: number; z: number; h: number; w: number }
 
+const SPIRE: LocalBox = [-1.4, 1.35, -1.35, 1.4], STACK: LocalBox = [-0.83, 0.93, -0.66, 0.63]
+/** The scatter families' geometry boxes (local x0, x1, z0, z1 at scale 1; a family drawn with two or three props takes
+ *  the box round all). */
+const PROP_BOX: Record<string, LocalBox> = {
+  pinesTall: [-4.3, 4.99, -3.97, 4.32], pinesYoung: [-1.92, 1.74, -1.78, 1.9], snags: [-1.84, 1.59, -1.46, 2.03],
+  junipers: [-1.64, 1.77, -1.69, 1.84], spiresA: SPIRE, spiresB: SPIRE, spiresC: SPIRE, boulders: [-0.98, 1.06, -0.97, 0.95],
+  slabs: [-1.58, 1.57, -1.07, 1.08], hoodoos: [-0.72, 0.96, -0.76, 0.79], cliffs: [-0.61, 0.61, -0.38, 0.27],
+  fallen: [-5.15, 4.52, -0.75, 0.75], cairns: [-0.4, 0.37, -0.49, 0.41], fence: [-1.58, 1.55, -0.09, 0.09],
+  crates: [-0.46, 0.46, -0.32, 0.32], tnt: [-0.39, 0.39, -0.24, 0.24], barrels: [-0.29, 0.29, -0.31, 0.31],
+  lanterns: [-0.08, 0.71, -0.16, 0.16], signs: [-0.73, 1.01, -0.69, 0.87], blocks: [-0.8, 0.8, -0.55, 0.56],
+  stacks2: STACK, stacks3: STACK, carts: [-0.58, 0.58, -0.62, 0.62], flatcars: [-1, 1, -1.7, 1.7],
+  hitch: [-1.3, 1.9, -0.08, 0.5], logs: [-0.61, 0.61, -1.21, 1.21], stumps: [-0.75, 0.75, -0.75, 0.75],
+  sage: [-0.63, 0.67, -0.79, 0.74], grass: [-0.21, 0.22, -0.19, 0.18], scree: [-0.93, 0.93, -0.79, 0.79],
+  tumbleweeds: [-0.58, 0.52, -0.59, 0.5], burrows: [-0.98, 0.98, -0.94, 1], shards: [-1.32, 1.18, -0.89, 1.36],
+  yuccas: [-0.62, 0.42, -0.46, 0.58], pears: [-0.3, 0.32, -0.27, 0.33], skulls: [-0.37, 0.37, -0.26, 0.38],
+  buckets: [-0.19, 0.19, -0.19, 0.19], ropes: [-0.31, 0.31, -0.3, 0.3],
+}
+
+/** How near the spur's centreline, where its rails are drawn, its own scatter dressing may reach (m). */
+export const SPUR_CLEAR = 0.7
+/** The scatter families the spur drops its own dressing of. The flatcars and the yard's hand-placed pieces aren't
+ *  scatter, so they stay. */
+export const SPUR_DRESSING = ['pinesTall', 'pinesYoung', 'snags', 'junipers', 'sage', 'grass', 'scree', 'yuccas', 'pears', 'boulders', 'slabs', 'cairns', 'stumps', 'fallen', 'tumbleweeds', 'skulls', 'burrows'] as const
+const FLARE = new Set(['pinesTall', 'snags'])
+let spurStrips: Strip[] | null = null
+/**
+ * Whether item `it` of scatter family `k` reaches within `w` of the spur's centreline where its rails are drawn
+ * (railPieces): by its low footprint, its geometry box (rail/clear.ts's convention), or for a tall pine or a snag its
+ * trunk's flare, 1 m round a unit.
+ */
+export function reachesSpur(k: string, it: { x: number; z: number; ry?: number; s?: number; sx?: number; sz?: number }, w = SPUR_CLEAR): boolean {
+  spurStrips ??= railPieces(spurPoints()).flatMap((sg) => sg.on.map(([u0, u1]) => ({ ...sg, u0, u1 })))
+  const box = PROP_BOX[k]
+  if (!box) throw new Error(`reachesSpur: no box for ${k}`)
+  return FLARE.has(k) ? spurStrips.some((st) => discOnStrip(it.x, it.z, it.s ?? 1, st, w)) : spurStrips.some((st) => boxOnStrip(it, box, st, w))
+}
+
 export const L = (() => {
   const R = rng(1201)
   const out = {
@@ -1077,22 +1114,7 @@ export const L = (() => {
   // collider at a prop's own feet goes with it, and a raven with its snag; small things under a moved prop are
   // cleared, and under the site pines and stone beds the monument now plants clear of the line (poi.ts).
   {
-    const SPIRE: LocalBox = [-1.4, 1.35, -1.35, 1.4], STACK: LocalBox = [-0.83, 0.93, -0.66, 0.63]
-    // geometry boxes (local x0, x1, z0, z1 at scale 1; a family drawn with two or three props takes the box round all)
-    const BOX: Record<string, LocalBox> = {
-      pinesTall: [-4.3, 4.99, -3.97, 4.32], pinesYoung: [-1.92, 1.74, -1.78, 1.9], snags: [-1.84, 1.59, -1.46, 2.03],
-      junipers: [-1.64, 1.77, -1.69, 1.84], spiresA: SPIRE, spiresB: SPIRE, spiresC: SPIRE, boulders: [-0.98, 1.06, -0.97, 0.95],
-      slabs: [-1.58, 1.57, -1.07, 1.08], hoodoos: [-0.72, 0.96, -0.76, 0.79], cliffs: [-0.61, 0.61, -0.38, 0.27],
-      fallen: [-5.15, 4.52, -0.75, 0.75], cairns: [-0.4, 0.37, -0.49, 0.41], fence: [-1.58, 1.55, -0.09, 0.09],
-      crates: [-0.46, 0.46, -0.32, 0.32], tnt: [-0.39, 0.39, -0.24, 0.24], barrels: [-0.29, 0.29, -0.31, 0.31],
-      lanterns: [-0.08, 0.71, -0.16, 0.16], signs: [-0.73, 1.01, -0.69, 0.87], blocks: [-0.8, 0.8, -0.55, 0.56],
-      stacks2: STACK, stacks3: STACK, carts: [-0.58, 0.58, -0.62, 0.62], flatcars: [-1, 1, -1.7, 1.7],
-      hitch: [-1.3, 1.9, -0.08, 0.5], logs: [-0.61, 0.61, -1.21, 1.21], stumps: [-0.75, 0.75, -0.75, 0.75],
-      sage: [-0.63, 0.67, -0.79, 0.74], grass: [-0.21, 0.22, -0.19, 0.18], scree: [-0.93, 0.93, -0.79, 0.79],
-      tumbleweeds: [-0.58, 0.52, -0.59, 0.5], burrows: [-0.98, 0.98, -0.94, 1], shards: [-1.32, 1.18, -0.89, 1.36],
-      yuccas: [-0.62, 0.42, -0.46, 0.58], pears: [-0.3, 0.32, -0.27, 0.33], skulls: [-0.37, 0.37, -0.26, 0.38],
-      buckets: [-0.19, 0.19, -0.19, 0.19], ropes: [-0.31, 0.31, -0.3, 0.3],
-    }
+    const BOX = PROP_BOX
     // what a moved prop may stand over (and clears away); the minimum scale of the families that move
     const SMALL = new Set(['sage', 'grass', 'scree', 'tumbleweeds', 'burrows', 'shards', 'yuccas', 'pears', 'skulls', 'buckets', 'ropes'])
     const MOVE: Record<string, number> = { pinesTall: 0, pinesYoung: 0, snags: 0, spiresA: 0, spiresB: 0, spiresC: 0, boulders: 1, slabs: 1, junipers: 1 }
@@ -1170,21 +1192,11 @@ export const L = (() => {
     const under = (it: Item, boxes: [number, number, number, number][]) => boxes.some((o) => it.x > o[0] && it.x < o[2] && it.z > o[1] && it.z < o[3])
     const siteBoxes = sites.map(([x, z]) => [x - 2.5, z - 2.5, x + 2.5, z + 2.5] as [number, number, number, number])
     for (const k of Object.keys(BOX)) for (const it of lists[k]) if ((SMALL.has(k) && under(it, placed)) || under(it, siteBoxes)) dropped.add(it)
-    // the spur's own dressing: a scatter item whose low footprint (its box; for a tall pine or a snag, the trunk's flare,
-    // 1 m round a unit) comes within 0.7 m of the centreline where the spur's rails are drawn goes too, after its draws
-    // like the rest. The flatcars and the yard's hand-placed pieces aren't scatter, so they stay, and a moved prop can't
-    // be there: the spur's sleepers are solid to the slide.
+    // the spur's own dressing: a scatter item that reaches its rails (reachesSpur) goes too, after its draws like the
+    // rest. A moved prop can't be there: the spur's sleepers are solid to the slide.
     {
-      const W = 0.7
-      const FLARE = new Set(['pinesTall', 'snags'])
       const moved = new Set(movers.map(([, it]) => it))
-      const strips = railPieces(spur).flatMap((sg) => sg.on.map(([u0, u1]) => ({ ...sg, u0, u1 })))
-      for (const k of ['pinesTall', 'pinesYoung', 'snags', 'junipers', 'sage', 'grass', 'scree', 'yuccas', 'pears', 'boulders', 'slabs', 'cairns', 'stumps', 'fallen', 'tumbleweeds', 'skulls', 'burrows'])
-        for (const it of lists[k]) {
-          if (dropped.has(it) || moved.has(it)) continue
-          const s = it.s ?? 1
-          if (FLARE.has(k) ? strips.some((st) => discOnStrip(it.x, it.z, s, st, W)) : strips.some((st) => boxOnStrip(it, BOX[k], st, W))) dropped.add(it)
-        }
+      for (const k of SPUR_DRESSING) for (const it of lists[k]) if (!dropped.has(it) && !moved.has(it) && reachesSpur(k, it)) dropped.add(it)
     }
     const gone = new Set<Shape>()
     for (const it of dropped) for (const c of feet.get(key(it.x, it.z)) ?? []) gone.add(c)

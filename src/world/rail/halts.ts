@@ -355,8 +355,10 @@ function shelter(g: Geo, h: HaltSpec) {
   g.add(shapes().torus, _M.clone().multiply(_S.makeScale(0.46, 0.46, 0.25)), BRASS)
 }
 
+/** The name board's posts and rim. The posts (d 4.575 … 4.625) stay inside the rim (4.57 … 4.63), so a long name's
+ *  first and last letters, which reach them, show on both faces. */
 function boardPosts(g: Geo, h: HaltSpec) {
-  for (const ds of [-1.45, 1.45]) box(g, h.board + ds, 4.6, H + 1.5, 0.05, 1.5, 0.05, IRON, 1)
+  for (const ds of [-1.45, 1.45]) box(g, h.board + ds, 4.6, H + 1.5, 0.05, 1.5, 0.025, IRON, 1)
   box(g, h.board, 4.6, H + 2.6, 1.68, 0.42, 0.03, BOARD_RIM)
 }
 
@@ -724,8 +726,8 @@ export type DialState = { lit: number; centre: 'off' | 'green' | 'amber'; clear:
 /**
  * The dial `inSec` before the halt's next arrival (`nextArrival`): one lamp per 15 s still to wait, all eight and a
  * green centre while a train stands (it arrived less than DWELL ago, so the next is more than HEADWAY − DWELL away),
- * the centre blinking amber in the last 15 s; the semaphore clears 6 s after the train arrives and drops 3 s after it
- * leaves. `on` false (the feature switched off): dark, at danger.
+ * the centre blinking amber in the last 15 s; the semaphore clears 3 s before the standing train leaves and drops 6 s
+ * after it has left. `on` false (the feature switched off): dark, at danger.
  */
 export function dialState(inSec: number, on: boolean, out: DialState = { lit: 0, centre: 'off', clear: false }): DialState {
   const standing = on && inSec > HEADWAY - DWELL
