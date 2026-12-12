@@ -101,6 +101,7 @@ const SUBMIT_ERRORS: Record<string, string> = {
   NOT_RELEASED: 'This day isn’t out yet.',
   NO_ANSWER_SET: 'This puzzle isn’t ready yet. Check back soon.',
   NOT_FOUND: 'Find this day’s envelope out in the world first.',
+  NOT_INVITED: 'This beta is invite-only. Play at codemas.aneeshiyer.com.',
 }
 
 /** Opens a clean, printable page of the question, for days without an uploaded PDF ("Save as PDF" works too). */

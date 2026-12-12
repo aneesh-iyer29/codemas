@@ -691,3 +691,8 @@ html[data-touch-layer] .prompt.prompt-btn kbd { display: none; }
   *, *::before, *::after { animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; transition-duration: 0.01ms !important; }
   .toast, .toast.leaving { animation: none; }
 }
+
+/* the beta's invite-only card, over the world like the landing card */
+.beta-gate { z-index: 60; }
+.beta-gate-title { margin: 0 0 6px; font: 600 24px/1.2 var(--font-display, var(--font)); letter-spacing: -0.01em; }
+.beta-gate .landing-card { display: grid; gap: 12px; justify-items: center; text-align: center; }

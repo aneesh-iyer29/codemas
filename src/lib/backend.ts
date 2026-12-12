@@ -55,7 +55,7 @@ export function scoreFor(release: Date, solved: Date): number {
 }
 
 /** Error codes passed through as they are: the server raises them as the exception message. */
-const knownCodes = new Set(['USERNAME_NOT_ALLOWED', 'NOT_RELEASED', 'NOT_FOUND', 'RATE_LIMITED', 'NO_PROFILE', 'NOT_SIGNED_IN', 'NO_ANSWER_SET'])
+const knownCodes = new Set(['USERNAME_NOT_ALLOWED', 'NOT_RELEASED', 'NOT_FOUND', 'RATE_LIMITED', 'NO_PROFILE', 'NOT_SIGNED_IN', 'NO_ANSWER_SET', 'NOT_INVITED'])
 
 /**
  * Adds uppercase error codes (`'BAD_CATCH'`) to the ones `friendlyError` passes through, so `kernel.rpc` and the

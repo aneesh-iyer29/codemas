@@ -5,6 +5,7 @@ import { closeMenu, freePointer, noteMapOpen, openMenu, resumePointer, useMenu }
 import { Modals } from './ui/Modals'
 import { DesktopOnly, Landing, Onboarding } from './ui/Screens'
 import { Loading } from './ui/Loading'
+import { BetaGate } from './ui/BetaGate'
 import { WorldBoundary } from './ui/WorldBoundary'
 import { useGame } from './lib/store'
 import { interactables, player } from './lib/runtime'
@@ -243,6 +244,7 @@ export default function App() {
         {phase === 'ready' && <Hud />}
         {phase === 'signed-out' && <Landing />}
         {phase === 'onboarding' && <Onboarding />}
+        <BetaGate />
         <Modals />
         <Loading />
       </WorldBoundary>
