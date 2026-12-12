@@ -9,14 +9,20 @@
  * - `simulate(dt?, seconds?, s?, T0?)` flies a ride from rest at frame time dt through the same Substepper (launched at
  *   T0 s into the cycle: the push may end early under a falling column) and reports the apex and where it lands on
  *   flat ground at the vent's height (no steering).
+ * - `soak(seat?)` sits you in a seat (an id like 'poi-lower-a', or an index: 3, 'poi-3'; default the nearest);
+ *   `seats()` lists them with who holds each; `soakState()` is the soak's state (async: its chunk loads on the first
+ *   soak); `monkeys()` the soakers, the visiting monkeys and the ground heights the World measured (null while it
+ *   isn't mounted).
  */
 import * as THREE from 'three'
 import { endActivity, startActivity, teleportPlayer, worldNow, worldSec } from '../../activity'
 import type { ExitReason } from '../../activity'
 import { player } from '../../lib/runtime'
-import type { GeyserParams } from './defs'
+import { SOAK_SEATS } from '../../world/sectors/springs/seats'
+import type { GeyserParams, SoakParams } from './defs'
 import { FlightSim } from './flight'
-import { asks, live } from './live'
+import { asks, live, soakDev, soakLive } from './live'
+import { remoteSitters, type Sitter } from './seating'
 import { GREAT } from './sites'
 import { ascentY, geyserState, geyserT, GLIDE, PH, RIDE, rideHoldEnd, rideHoldEndAt } from './tuning'
 
@@ -57,6 +63,21 @@ export function installDev(): () => void {
         spray: r3(live.spray),
       }
     },
+    soak: (seat?: string | number) => startActivity<SoakParams>('soak', seat === undefined ? {} : { seat }),
+    seats: () => {
+      const held = new Map(remoteSitters([] as Sitter[]).map((s) => [s.seat, s.id]))
+      return SOAK_SEATS.map((s) => ({
+        id: s.id,
+        x: r3(s.x),
+        z: r3(s.z),
+        water: r3(s.water),
+        yaw: r3(s.yaw),
+        exit: [r3(s.exit.x), r3(s.exit.y), r3(s.exit.z)],
+        by: soakLive.on && soakLive.seat === s.id ? 'you' : (held.get(s.id) ?? null),
+      }))
+    },
+    soakState: async () => ({ ...soakLive, ...(soakLive.on ? (await import('./soak')).soakState() : {}) }),
+    monkeys: () => soakDev.read?.() ?? null,
     simulate: (dt = 1 / 60, seconds = 25, s = 1, T0?: number) => {
       const sim = new FlightSim()
       const f = sim.f

@@ -6,7 +6,8 @@
  *   eruption ends.
  * - the countdown prompt's ring (entry.ts registers the prompt): it empties toward the burst while you wait on the vent;
  * - other riders' parasols (two instanced draws, open and furled) in their avatars' right hands, for every rider
- *   Players draws (their anchors visible).
+ *   Players draws (their anchors visible);
+ * - the visiting monkeys and the soakers' towels (Soakers.tsx).
  * It also measures the vent's floor once, hands the activity Rapier's world, and prefetches the activity's chunk.
  */
 import { useEffect, useMemo } from 'react'
@@ -18,6 +19,7 @@ import { propMaterialBare } from '../../world/sectors/scatter'
 import { parasolClosedProp, parasolOpenProp } from '../../world/sectors/springs/kit'
 import type { GeyserParams } from './defs'
 import { bindPhys } from './live'
+import Soakers from './Soakers'
 import { GREAT, onDisc } from './sites'
 import { blankGeyserState, geyserState, geyserT, GEYSER } from './tuning'
 
@@ -148,6 +150,7 @@ export default function SpringsWorld() {
     <group name="springs-world">
       <primitive object={remote.open} />
       <primitive object={remote.closed} />
+      <Soakers />
     </group>
   )
 }

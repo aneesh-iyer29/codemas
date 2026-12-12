@@ -1001,3 +1001,16 @@ export const parasolClosedProp = () =>
       { geo: cyl(0.012, 0.012, 0.2, 4), color: C.cedarD, pos: [0, 1.64, 0] },
     ]),
   )
+
+/**
+ * A folded bath towel, white with a blue stripe, as a soaker wears it on the head in place of a hat (springs.md §6.1).
+ * Its origin is the middle of its underside; the springs feature sets it on the head of every remote soaker.
+ */
+export const towelProp = () =>
+  once('towel', () =>
+    buildProp([
+      { geo: box(0.36, 0.06, 0.27), color: '#f4f1ea', pos: [0, 0.03, 0] },
+      { geo: box(0.3, 0.05, 0.22), color: '#ece6da', pos: [0, 0.08, -0.01], rot: [0, 0.12, 0] },
+      { geo: box(0.365, 0.022, 0.05), color: '#5b8fc7', pos: [0, 0.045, 0.075] },
+    ]),
+  )

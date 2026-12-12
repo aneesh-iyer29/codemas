@@ -1,8 +1,9 @@
 /**
- * The springs feature's registry entry (FEATURES.md §2.14, build-springs.md): the `geyser` activity; how other riders
- * look; the Great Geyser's countdown prompt; the catch that opens your parasol when you fall in sector 7; and the
- * activity's chunk prefetched as you walk up to the geyser. The launch itself and other riders' parasols are the World
- * (World.tsx), mounted near the geyser and the hot springs.
+ * The springs feature's registry entry (FEATURES.md §2.14, build-springs.md): the `geyser` and `soak` activities; how
+ * other riders and soakers look; the Great Geyser's countdown prompt and the pools' soaking prompts (prompts.ts); the
+ * catch that opens your parasol when you fall in sector 7; and the activities' chunks prefetched as you walk up. The
+ * launch itself, other players' parasols and towels, and the visiting monkeys are the World (World.tsx), mounted near
+ * the geyser and the hot springs.
  */
 import { lazy } from 'react'
 import * as THREE from 'three'
@@ -11,8 +12,9 @@ import type { FeatureEntry, PromptLabel } from '../../activity'
 import { player } from '../../lib/runtime'
 import { POI_U, uvToXZ } from '../../world/sectors/biomes/springs'
 import { SECTOR_INNER, sectorOf } from '../../world/sectors/frame'
-import { geyserDef, type GeyserParams } from './defs'
+import { geyserDef, soakDef, type GeyserParams } from './defs'
 import { registerSpringsViews } from './presence'
+import { registerSoakPrompts } from './prompts'
 import { GREAT, onDisc } from './sites'
 import { blankGeyserState, geyserState, geyserT, GLIDE } from './tuning'
 
@@ -43,6 +45,9 @@ const lastFall = { x: 0, z: 0, t: -1 }
 function boot() {
   const offs: (() => void)[] = []
   offs.push(registerSpringsViews())
+  offs.push(registerSoakPrompts())
+  // the soak's chunk, before anyone sits down
+  offs.push(prefetchNear([{ x: POI_X, z: POI_Z }], 60, () => prefetchActivity('soak')))
   offs.push(
     registerInteractable({
       id: 'springs-geyser',
@@ -81,7 +86,7 @@ function boot() {
 
 export const entry: FeatureEntry = {
   key: 'springs',
-  activities: [geyserDef],
+  activities: [geyserDef, soakDef],
   boot,
   World: lazy(() => import('./World')),
   near: [

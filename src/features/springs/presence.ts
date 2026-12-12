@@ -3,14 +3,17 @@
  * posed before the activity's chunk ever loads. The same view poses your own avatar in the chase camera, fed by the
  * activity's `presence()`.
  *
+ * Soakers (`act {k: 'soak', o, t0}`) sit at their seat from the seat table, sunk to the chest, with a towel.
+ *
  * `act {k: 'geyser', ph, s, t0, n}`: `ph` 0 ride, 1 glide, 2 fold, 3 land, 4 hop (tuning.ts PH); `s` the vent; `t0` when
  * the phase began (`worldNow()` ms); `n[0]` the ride's launch strength in percent. A rider climbs on the shared curve
  * from `t0` (`ascentY`, the push held to `rideHoldEndAt` that launch moment), so every client sees the same ascent
  * between the 5 Hz packets; a glider is dead-reckoned as every remote is, and leans into its turns by its sideways speed.
  */
-import { registerPresenceView, WORLD_EPOCH_MS, worldNow, type PresenceView, type Remote } from '../../activity'
+import { registerPresenceView, WORLD_EPOCH_MS, worldNow, wrapAngle, type PresenceView, type Remote } from '../../activity'
+import { seatOf } from '../../world/sectors/springs/seats'
 import { ventAt, SKIN } from './sites'
-import { ascentApex, ascentY, geyserT, GLIDE, hopApex, hopY, PH, rideHoldEndAt } from './tuning'
+import { ascentApex, ascentY, geyserT, GLIDE, hopApex, hopY, PH, rideHoldEndAt, SOAK } from './tuning'
 
 /** The eye convention: the avatar's root (the feet) + 1.6 m. */
 const EYE = 1.6
@@ -66,7 +69,40 @@ export const geyserView: PresenceView = {
   },
 }
 
+// ---- soakers (springs.md §6.1–6.2) ---------------------------------------------------------------------------------
+/** The soak pose's pelvis stands 0.60 above the avatar's root (Avatar.tsx: the seat 0.45, the coat's 0.15 below it). */
+const PELVIS = 0.6
+/** How far a soaker's head turns with their look, either way. */
+const HEAD = (40 * Math.PI) / 180
+
+/** A soaker's eye point (avatar root + 1.6) at water level `water`: the hips 0.55 under, the shoulders at the surface. */
+export const soakEyeY = (water: number): number => water - SOAK.hips - PELVIS + EYE
+
+/**
+ * `act {k: 'soak', o: seat, t0}`: the body at the seat from the seat table (never the dead-reckoned packet), sunk to
+ * the chest and facing the seat's way, the head turning with their look within ±40°, the towel (World.tsx) in place
+ * of the hat. An unknown seat leaves them where the packet puts them.
+ */
+export const soakView: PresenceView = {
+  pose(r, out) {
+    out.pose = 'soak'
+    out.hide = true
+    out.lean = 0
+    out.crouch = 0
+    const seat = seatOf(r.state.act?.o)
+    if (!seat) return
+    out.pos.set(seat.x, soakEyeY(seat.water), seat.z)
+    out.headYaw = clamp(wrapAngle(r.yaw - seat.yaw), -HEAD, HEAD)
+    out.yaw = seat.yaw
+  },
+}
+
 /** Registers the springs views; returns the unregister. */
 export function registerSpringsViews(): () => void {
-  return registerPresenceView('geyser', geyserView)
+  const a = registerPresenceView('geyser', geyserView)
+  const b = registerPresenceView('soak', soakView)
+  return () => {
+    a()
+    b()
+  }
 }

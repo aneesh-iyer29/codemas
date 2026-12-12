@@ -83,3 +83,21 @@ export function bindPhys(world: RapierWorld, rapier: RapierApi): () => void {
     phys.rapier = null
   }
 }
+
+/**
+ * The soak's shared state (soak.ts writes it; the monkeys, the prompts and the dev hooks read it). `lastSeat`,
+ * `lastT0` and `left` keep the last soak, so its monkeys can walk home after you get out.
+ */
+export const soakLive = {
+  on: false,
+  seat: '',
+  /** worldNow() ms when you sat down. */
+  t0: 0,
+  /** worldNow() ms when the last soak ended (0: none yet). */
+  left: 0,
+  lastSeat: '',
+  lastT0: 0,
+}
+
+/** Dev: the soakers' World's readout (Soakers.tsx sets it while mounted; dev.ts's `monkeys()` calls it). */
+export const soakDev: { read: (() => unknown) | null } = { read: null }
