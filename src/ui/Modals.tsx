@@ -415,7 +415,7 @@ function BoardModal() {
             <li>Open it. It holds either a cipher or a note pointing to where the cipher is hidden. Points start falling the moment it releases.</li>
             <li>Days 1 to 11 stand on their own, so solve them in any order. Day 12 brings them all together.</li>
             <li>Each solve grows a branch on the tree. Grow all 11 and climb to the star for the last present.</li>
-            <li>Walk to the sites around the clock to reveal them on your map.</li>
+            <li>Walk to the sites around the clock to reveal them on your map. Click a place you've been on the map to travel back there.</li>
           </ol>
         </section>
         <section>

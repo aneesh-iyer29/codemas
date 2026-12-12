@@ -8,6 +8,7 @@ import { useActivity } from '../activity/store'
 import { poiActivityLine } from '../features/flags'
 import { FeatureHuds } from '../features/registry'
 import { touchLayerOn } from '../activity/input'
+import { warpTo } from '../world/warp'
 import { ActivityHud, Ring } from './activity/ActivityHud'
 import { TouchControls } from './activity/TouchControls'
 import { Veil } from './activity/Veil'
@@ -80,7 +81,13 @@ function MapPanel({ closing }: { closing: boolean }) {
               return (
                 <li key={p.id} className={known ? 'known' : ''}>
                   <span className="hour">{p.hour}:00</span>
-                  <span className="name">{known ? p.name : '???'}</span>
+                  {known ? (
+                    <button type="button" className="name map-row-warp" onClick={() => void warpTo(p.id)} title={`Travel to ${p.name}`}>
+                      {p.name}
+                    </button>
+                  ) : (
+                    <span className="name">???</span>
+                  )}
                   {q && known && <span className="tag">Day {q.day} found here</span>}
                   {line && <span className="activity">{line}</span>}
                 </li>
@@ -88,8 +95,11 @@ function MapPanel({ closing }: { closing: boolean }) {
             })}
         </ul>
         <p className="map-foot">
-          Walk into a site to reveal it. Press <kbd>M</kbd> to go back.
+          Walk into a site to reveal it. Click a place you've been to travel there. Press <kbd>M</kbd> to go back.
         </p>
+        <button type="button" className="map-tree-btn lg lg-thick lg-capsule" onClick={() => void warpTo('tree')}>
+          Travel to the tree
+        </button>
       </div>
     </aside>
   )

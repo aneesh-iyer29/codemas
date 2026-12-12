@@ -6,6 +6,7 @@ import { POIS, SPAWN } from '../lib/config'
 import { player, remotes } from '../lib/runtime'
 import { useGame } from '../lib/store'
 import { poiCenter } from './Pois'
+import { warpTo } from './warp'
 
 const MAX_REVEAL = 16
 
@@ -95,20 +96,34 @@ export function MapView() {
             const hasQ = questions.some((q) => q.hide.poi === p.id && finds.includes(q.day))
             return (
               <Html key={p.id} position={[centers[i].x, 72, centers[i].z]} center zIndexRange={[20, 10]}>
-                <div className={`map-label lg lg-thick lg-capsule ${known ? 'known' : 'unknown'} ${hasQ && known ? 'has-q' : ''}`}>
-                  <span className="map-hour">{p.hour}</span>
-                  {known ? p.name : '???'}
-                </div>
+                {known ? (
+                  <button
+                    type="button"
+                    className={`map-label map-warp lg lg-thick lg-capsule known ${hasQ ? 'has-q' : ''}`}
+                    onClick={() => void warpTo(p.id)}
+                    title={`Travel to ${p.name}`}
+                  >
+                    <span className="map-hour">{p.hour}</span>
+                    {p.name}
+                  </button>
+                ) : (
+                  <div className="map-label lg lg-thick lg-capsule unknown">
+                    <span className="map-hour">{p.hour}</span>
+                    ???
+                  </div>
+                )}
               </Html>
             )
           })}
           <Html position={[0, 72, 0]} center zIndexRange={[20, 10]}>
-            <div className="map-label lg lg-thick lg-capsule tree">The Tree</div>
+            <button type="button" className="map-label map-warp lg lg-thick lg-capsule tree" onClick={() => void warpTo('tree')} title="Travel to the tree">
+              The Tree
+            </button>
           </Html>
           <Html position={[SPAWN.x, 72, SPAWN.z + 6]} center zIndexRange={[20, 10]}>
-            <div className="map-label lg lg-thick lg-capsule known below">
+            <button type="button" className="map-label map-warp lg lg-thick lg-capsule known below" onClick={() => void warpTo('spawn')} title="Travel to spawn">
               <span className="map-hour">6</span>Spawn
-            </div>
+            </button>
           </Html>
           {[...remotes.values()].map((r) => (
             <Html key={r.state.id} position={[r.pos.x, 72, r.pos.z]} center zIndexRange={[25, 15]}>
