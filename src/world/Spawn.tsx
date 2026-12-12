@@ -37,7 +37,7 @@ export const BOARD_POS = HALL_POS
  * there all four show at once, in reading order from left to right. `arc` is the distance round the circle between
  * neighbouring boards' centres, which leaves 2.2 m between their frames.
  */
-const CIRCLE = { x: 13, z: -7, r: 11, arc: 9.1 }
+const CIRCLE = { x: 13, z: -7, r: 11, arc: 7.6 }
 
 const fmtLaunch = (d: Date) =>
   d.toLocaleString('en-US', { weekday: 'long', month: 'long', day: 'numeric', hour: 'numeric', minute: '2-digit', timeZone: 'America/New_York' }) + ' ET'
@@ -566,11 +566,11 @@ export function Spawn() {
   const boards = useMemo(() => {
     const mid = Math.atan2(CIRCLE.x, -CIRCLE.z) // the bearing from spawn through the circle's centre
     const at = (k: number) => {
-      const a = mid + ((k - 1.5) * CIRCLE.arc) / CIRCLE.r
+      const a = mid + ((k - 2) * CIRCLE.arc) / CIRCLE.r
       const p = rel(CIRCLE.x + Math.sin(a) * CIRCLE.r, CIRCLE.z - Math.cos(a) * CIRCLE.r)
       return { pos: p, yaw: facing(p, CIRCLE.x, CIRCLE.z) }
     }
-    return { how: at(0), score: at(1), keys: at(2), leaders: at(3) }
+    return { first: at(0), how: at(1), score: at(2), keys: at(3), leaders: at(4) }
   }, [])
   const W = 6.4
   const H = 4
@@ -578,6 +578,21 @@ export function Spawn() {
   return (
     <group>
       <TownHall />
+      <Signboard {...boards.first} w={W} h={H} id="board-first" label="Read: before you start" onUse={openBoard}>
+        <BoardText
+          w={W}
+          title="Before you start"
+          lines={[
+            'These puzzles are non-standard and were',
+            'written for fun, not Science Olympiad',
+            'practice. Each may take a long time.',
+            'Solve them yourself or with partners,',
+            'with as little online help as you can.',
+            'Stuck? Message savage9274 on Discord',
+            'for a small hint.',
+          ]}
+        />
+      </Signboard>
       <Signboard {...boards.how} w={W} h={H} id="board-how" label="Read: how Codemas works" onUse={openBoard}>
         <BoardText
           w={W}

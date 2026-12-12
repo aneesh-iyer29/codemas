@@ -404,6 +404,25 @@ function BoardModal() {
   const open = useGame((s) => s.openModal)
   return (
     <Modal title="How to play" onClose={close} size="wide">
+      <section className="board-first">
+        <h3>Before you start</h3>
+        <ul>
+          <li>
+            These questions are non-standard and don't necessarily follow the Science Olympiad rules. I wrote them for
+            fun, so they aren't meant as test practice.
+          </li>
+          <li>Each one may take a long time to solve. They're puzzles in themselves, not test questions.</li>
+          <li>
+            Try to solve them yourself or with your partners, with as little online help as you can. Most frontier AI
+            models can solve these, but the fun comes from solving them yourself. At the end of the day, you get no
+            benefit from using AI.
+          </li>
+          <li>
+            If you're really stuck, message me on Discord at <strong>savage9274</strong> for a small hint.
+          </li>
+        </ul>
+        <p className="board-sign">Written by Aneesh Iyer</p>
+      </section>
       <div className="board-grid">
         <section>
           <h3>How it works</h3>
