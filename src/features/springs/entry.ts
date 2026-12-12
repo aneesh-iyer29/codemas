@@ -1,4 +1,91 @@
-import type { FeatureEntry } from '../types'
+/**
+ * The springs feature's registry entry (FEATURES.md §2.14, build-springs.md): the `geyser` activity; how other riders
+ * look; the Great Geyser's countdown prompt; the catch that opens your parasol when you fall in sector 7; and the
+ * activity's chunk prefetched as you walk up to the geyser. The launch itself and other riders' parasols are the World
+ * (World.tsx), mounted near the geyser and the hot springs.
+ */
+import { lazy } from 'react'
+import * as THREE from 'three'
+import { activeId, featureOn, prefetchActivity, prefetchNear, registerFallHook, registerInteractable, startActivity, useActivity, worldSec } from '../../activity'
+import type { FeatureEntry, PromptLabel } from '../../activity'
+import { player } from '../../lib/runtime'
+import { POI_U, uvToXZ } from '../../world/sectors/biomes/springs'
+import { SECTOR_INNER, sectorOf } from '../../world/sectors/frame'
+import { geyserDef, type GeyserParams } from './defs'
+import { registerSpringsViews } from './presence'
+import { GREAT, onDisc } from './sites'
+import { blankGeyserState, geyserState, geyserT, GLIDE } from './tuning'
 
-/** The springs feature's registry entry (FEATURES.md §2.14): a stub until its builder fills it in. */
-export const entry: FeatureEntry = { key: 'springs' }
+const EYE = 1.6
+const [POI_X, POI_Z] = uvToXZ(POI_U, 0)
+const clamp = (v: number, a: number, b: number) => (v < a ? a : v > b ? b : v)
+
+// ---- the geyser's countdown (springs.md §7.2) --------------------------------------------------------------------------
+const gs = blankGeyserState()
+
+/**
+ * The prompt inside the geyser's fence: status lines with nothing to press (shown disabled until prompts have a
+ * key-less status form; requests.md), the ring counting down to the burst while you stand on the vent.
+ */
+function geyserLabel(): PromptLabel {
+  const st = geyserState(geyserT(worldSec()), gs)
+  const on = onDisc(player.pos.x, player.pos.y - EYE, player.pos.z)
+  if (st.launch > 0) return on ? null : { text: 'Step into the spray to ride', disabled: true }
+  if (on) return { text: 'Stay on the vent to ride the eruption', ring: true, disabled: true }
+  return { text: `Next eruption in ${Math.max(1, Math.ceil(st.untilBurst))} s`, disabled: true }
+}
+
+// ---- the catch (springs.md §3.5, build-springs.md 6) ------------------------------------------------------------------
+let catching = false
+/** The walker's last airborne feet, for the fall's sideways speed (the walker rebuilds it from the keys each frame). */
+const lastFall = { x: 0, z: 0, t: -1 }
+
+function boot() {
+  const offs: (() => void)[] = []
+  offs.push(registerSpringsViews())
+  offs.push(
+    registerInteractable({
+      id: 'springs-geyser',
+      pos: new THREE.Vector3(GREAT.x, GREAT.floor, GREAT.z),
+      radius: GREAT.fence,
+      priority: 0,
+      when: () => featureOn('springs'),
+      label: geyserLabel,
+      action: () => {},
+    }),
+  )
+  // falling in sector 7 (off the chimney, a ledge or the volcano's rim): the parasol opens and you glide
+  offs.push(
+    registerFallHook((s) => {
+      const now = performance.now()
+      const gap = (now - lastFall.t) / 1000
+      const fresh = lastFall.t >= 0 && gap > 0 && gap < 0.1
+      const vx = fresh ? clamp((s.feet.x - lastFall.x) / gap, -12, 12) : 0
+      const vz = fresh ? clamp((s.feet.z - lastFall.z) / gap, -12, 12) : 0
+      lastFall.x = s.feet.x
+      lastFall.z = s.feet.z
+      lastFall.t = now
+      if (catching || s.vy >= GLIDE.autoVy || s.clearance <= GLIDE.autoClear) return false
+      if (!featureOn('springs') || activeId() || useActivity.getState().current) return false
+      if (sectorOf(s.feet.x, s.feet.z) !== 7 || Math.hypot(s.feet.x, s.feet.z) < SECTOR_INNER) return false
+      catching = true
+      void startActivity<GeyserParams>('geyser', { phase: 'glide', vy: s.vy, vx, vz }).finally(() => (catching = false))
+      return true
+    }),
+  )
+  // the chunk, before anyone needs it: within 60 m of the fence (a catch elsewhere in the sector: the World prefetches it)
+  offs.push(prefetchNear([{ x: GREAT.x, z: GREAT.z }], GREAT.fence + 60, () => prefetchActivity('geyser')))
+  if (import.meta.env.DEV) void import('./dev').then((m) => offs.push(m.installDev()))
+  return () => offs.forEach((f) => f())
+}
+
+export const entry: FeatureEntry = {
+  key: 'springs',
+  activities: [geyserDef],
+  boot,
+  World: lazy(() => import('./World')),
+  near: [
+    { x: GREAT.x, z: GREAT.z, r: 240 },
+    { x: POI_X, z: POI_Z, r: 240 },
+  ],
+}

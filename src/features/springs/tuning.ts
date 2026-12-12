@@ -4,15 +4,22 @@
  * the eruption without this feature; it is re-exported here.
  *
  * The push curves: vy climbs at RIDE.accel to vs and holds there until the push ends, then the spray's lighter gravity
- * (RIDE.g) takes over. A ride's push ends when the feet pass the column top (vent ground + 18.5 m), a hop's after
- * HOP.push seconds. Heights are the feet's, above the ground the push started from.
- *   - Ride, s = 1: a 0.25 s ramp (2.5 m), the column top at 1.05 s, the apex 32.79 m at 2.479 s (design: 32.9, 2.48).
- *   - Ride, s = 0.85: the apex 28.82 m at 2.409 s (design: 28.9, 2.42).
+ * (RIDE.g) takes over. A ride's push ends when the feet pass the column top (vent ground + 18.5 m), or the drawn top of
+ * a column already falling (a late launch: `rideHoldEndAt`), a hop's after HOP.push seconds. Heights are the feet's,
+ * above the ground the push started from.
+ *   - Ride, s = 1: a 0.25 s ramp (2.5 m), the column top at 1.05 s, the apex 32.79 m at 2.479 s (18.5 + 20²/28; the
+ *     design's 32.9 is a rounding slip).
+ *   - Ride, s = 0.85: the apex 28.82 m at 2.409 s (design: 28.9, 2.42). Launched at T 5.9, the column falls under it:
+ *     the push ends near 14.9 m and the apex is about 25 m.
  *   - Hop: the apex 11.88 m at 1.421 s (design: 11.9, 1.43).
  */
-import { GEYSER } from '../../world/sectors/springs/schedule'
+import { GEYSER, blankGeyserState, geyserState, geyserT } from '../../world/sectors/springs/schedule'
 
 export { GEYSER, geyserState, geyserT, blankGeyserState, type GeyserState, type GeyserPhase } from '../../world/sectors/springs/schedule'
+
+/** ride, glide, fold, land, hop: the geyser's flight phases, which are also its presence `ph` codes (build-springs.md 3). */
+export const PH = { ride: 0, glide: 1, fold: 2, land: 3, hop: 4 } as const
+export type Phase = (typeof PH)[keyof typeof PH]
 
 export const RIDE = { accel: 80, g: 14, vs: 20, late: GEYSER.late, axisPull: 2, steer: 2, steerAccel: 6, fov: 86, shake: 0.015 }
 export const HOP = { hold: 1.0, radius: 1.1, vs: 15, push: 0.35, nudge: 2.5, steer: 4 }
@@ -66,6 +73,53 @@ export function rideHoldEnd(s: number): number {
   const y1 = (vs * vs) / (2 * RIDE.accel)
   return t1 + Math.max(0, GEYSER.column - y1) / vs
 }
+
+const colState = blankGeyserState()
+/** The drawn column's top (m above the vent's ground) at T, counted full while it rises through the burst. */
+function columnTop(T: number): number {
+  const st = geyserState(geyserT(T), colState)
+  return st.phase === 'burst' ? GEYSER.column : GEYSER.column * st.h
+}
+const holdCache = new Map<number, number>()
+
+/**
+ * When a ride launched at T0 (s into the geyser's cycle) stops being pushed: at the column's full top
+ * (`rideHoldEnd`), or sooner where the feet reach the drawn top of a column that is flickering or falling (a launch
+ * late in the window), so you never ride on above the spray you can see. A function of (s, T0) alone, so every client
+ * draws a rider's climb from its `t0` the same way. A launch outside the window (a dev start) holds to the full top.
+ */
+export function rideHoldEndAt(s: number, T0: number): number {
+  const end = rideHoldEnd(s)
+  const T = geyserT(T0)
+  // launched outside the window (only a dev start does that): the full column
+  if (T >= GEYSER.fullUntil) return end
+  const key = Math.round(T * 1e4) * 1000 + Math.round(s * 100)
+  const hit = holdCache.get(key)
+  if (hit !== undefined) return hit
+  const vs = RIDE.vs * s
+  const over = (tau: number) => pushY(tau, vs, end) >= columnTop(T + tau)
+  // a coarse scan, then halving the first bracket where the feet pass the top
+  let t = end
+  const dt = 1 / 60
+  for (let a = 0; a < end; a += dt) {
+    const b = Math.min(end, a + dt)
+    if (!over(b)) continue
+    let lo = a
+    let hi = b
+    if (over(lo)) hi = lo
+    else
+      for (let k = 0; k < 14; k++) {
+        const m = (lo + hi) / 2
+        if (over(m)) hi = m
+        else lo = m
+      }
+    t = hi
+    break
+  }
+  if (holdCache.size > 64) holdCache.clear()
+  holdCache.set(key, t)
+  return t
+}
 export const hopHoldEnd = (): number => Math.max(HOP.vs / RIDE.accel, HOP.push)
 
 /** Feet height above the push's start, τ seconds in (`vs` the held speed, `t2` when the hold ends). */
@@ -99,10 +153,13 @@ export function pushApex(vs: number, t2: number): { t: number; y: number } {
   return { t, y: pushY(t, vs, t2) }
 }
 
-/** The Great Geyser's ascent: feet height above the vent's ground, τ s after launch at strength s (1 or 0.85). */
-export const ascentY = (tau: number, s = 1): number => pushY(tau, RIDE.vs * s, rideHoldEnd(s))
-export const ascentVy = (tau: number, s = 1): number => pushVy(tau, RIDE.vs * s, rideHoldEnd(s))
-export const ascentApex = (s = 1) => pushApex(RIDE.vs * s, rideHoldEnd(s))
+/**
+ * The Great Geyser's ascent: feet height above the vent's ground, τ s after launch at strength s (1 or 0.85), the push
+ * held until `t2` (the column top; `rideHoldEndAt(s, T0)` for a launch at a known moment).
+ */
+export const ascentY = (tau: number, s = 1, t2 = rideHoldEnd(s)): number => pushY(tau, RIDE.vs * s, t2)
+export const ascentVy = (tau: number, s = 1, t2 = rideHoldEnd(s)): number => pushVy(tau, RIDE.vs * s, t2)
+export const ascentApex = (s = 1, t2 = rideHoldEnd(s)) => pushApex(RIDE.vs * s, t2)
 /** A stair vent's hop: feet height above the vent, τ s after it fires. */
 export const hopY = (tau: number): number => pushY(tau, HOP.vs, hopHoldEnd())
 export const hopVy = (tau: number): number => pushVy(tau, HOP.vs, hopHoldEnd())

@@ -966,3 +966,38 @@ export const sinterProp = () =>
       { geo: ico(1, 0), color: '#efe3c4', pos: [0.1, 0.0, -0.5], scale: [0.3, 0.18, 0.28] },
     ]),
   )
+
+// ---------------------------------------------------------------------------------------------------------
+// The geyser rider's parasol (springs.md §5): its origin is the grip, where the right hand holds it, and it stands
+// up +Y. The springs feature draws it in a rider's hand (features/springs).
+
+/** The red paper parasol, open: a 2.7 m canopy on a 1.1 m shaft, with a cream rim, a finial and 8 stretchers. */
+export const parasolOpenProp = () =>
+  once('parasol-open', () => {
+    const parts: Part[] = [
+      { geo: cyl(0.022, 0.026, 1.3, 6), color: C.cedarD, pos: [0, 0.53, 0] },
+      { geo: cyl(0.036, 0.036, 0.16, 6), color: '#f2e2c4', pos: [0, -0.04, 0] },
+      { geo: cone(1.35, 0.5, 16), color: '#c0392b', pos: [0, 1.25, 0] },
+      { geo: cyl(1.36, 1.36, 0.05, 16, true), color: '#f2e2c4', pos: [0, 1.01, 0] },
+      { geo: sph(0.06, 6, 4), color: '#f2e2c4', pos: [0, 1.52, 0] },
+      { geo: cyl(0.06, 0.06, 0.05, 6), color: C.cedarD, pos: [0, 0.62, 0] },
+    ]
+    for (let k = 0; k < 8; k++) {
+      const a = (k / 8) * Math.PI * 2
+      parts.push({ geo: rod([0, 0.62, 0], [Math.cos(a) * 0.9, 1.02, Math.sin(a) * 0.9], 0.011, 0.011, 3), color: C.cedarD })
+    }
+    return buildProp(parts)
+  })
+
+/** The same parasol furled, as a wagasa closes: its paper gathered down the shaft from the crown, a cream tie round it. */
+export const parasolClosedProp = () =>
+  once('parasol-closed', () =>
+    buildProp([
+      { geo: cyl(0.022, 0.026, 0.42, 6), color: C.cedarD, pos: [0, 0.09, 0] },
+      { geo: cyl(0.036, 0.036, 0.16, 6), color: '#f2e2c4', pos: [0, -0.04, 0] },
+      { geo: cone(0.14, 1.25, 8), color: '#c0392b', pos: [0, 0.875, 0], rot: [Math.PI, 0, 0] },
+      { geo: cyl(0.052, 0.05, 0.06, 8), color: '#f2e2c4', pos: [0, 0.62, 0] },
+      { geo: cyl(0.145, 0.13, 0.06, 8), color: '#f2e2c4', pos: [0, 1.52, 0] },
+      { geo: cyl(0.012, 0.012, 0.2, 4), color: C.cedarD, pos: [0, 1.64, 0] },
+    ]),
+  )
