@@ -2,9 +2,10 @@
  * The editor store (gingerbread.md §3.6–§3.7, §9.3): every op undoes and redoes to the exact pieces at their exact
  * indices (shell changes too), a move is one op, the stacks hold 200, the draft autosaves after 500 ms and the card
  * asks only when a baked house differs, and Bake checks the body and the name, keeps the cooldown and tells the others.
- * The table holds one player's house: a change of player reopens it, and a bake that lands late changes only its own
- * player's table. What was begun on the table while open() read goes with the house it replaces, and a reopen whose
- * read went out before a bake landed loads the baked house.
+ * The table holds one player's house: a change of player reopens it (edits still waiting for their autosave go to the
+ * player who made them), and a bake that lands late changes only its own player's table. What was begun on the table
+ * while open() read goes with the house it replaces, and a reopen whose read went out before a bake landed loads the
+ * baked house.
  */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
@@ -523,6 +524,32 @@ test("a change of player reopens the table, and Bake never saves one player's ho
   assert.equal(n.listening(), 1)
   n.s().close()
   assert.equal(n.listening(), 0)
+})
+
+test('a change of player heard before the autosave: the edits waiting for it go to the player who made them', async () => {
+  const r = rig({ user: 'local-a' })
+  await r.s().open(1)
+  r.s().setKind(K.gumdrop)
+  r.s().place(spots(r.s().house, K.gumdrop, S.board, grid(-3, 3), grid(-3, 3))[0])
+  const edited = pieces(r.s().house)
+  assert.equal(r.draft('local-a'), null, 'not written yet')
+  r.become('local-b')
+  r.tell()
+  await tick()
+  const d = r.draft('local-a') as { house: HouseBody; baseRev: number }
+  assert.equal(JSON.stringify(d.house.pieces), edited, "A's last edits are A's draft")
+  assert.equal(d.baseRev, 0)
+  assert.equal(r.draft('local-b'), null, 'nothing for B')
+  assert.equal(r.timers.length, 0, 'no autosave left over')
+  assert.equal(houseHash(r.s().house), houseHash(starter('blank')), "B's table")
+  // signed out (an expired session): the same
+  r.s().place(spots(r.s().house, K.gumdrop, S.board, grid(-3, 3), grid(-3, 3))[0])
+  const b = pieces(r.s().house)
+  r.become(null)
+  r.tell()
+  await tick()
+  assert.equal(JSON.stringify((r.draft('local-b') as { house: HouseBody }).house.pieces), b)
+  assert.equal(r.timers.length, 0)
 })
 
 test("a bake landing after a close or a reopen changes only its own player's table", async () => {

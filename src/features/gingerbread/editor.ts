@@ -30,6 +30,7 @@ import {
   UNDO_MAX,
   cleanName,
   cloneBody,
+  draftKey,
   houseHash,
   isLine,
   parseHouse,
@@ -157,7 +158,7 @@ export interface EditorState {
   escape(): boolean
 }
 
-export const draftKey = (uid: string) => `gb:draft:${uid}`
+export { draftKey }
 
 const copy = (p: PieceV1) => [...p] as PieceV1
 const samePiece = (a: PieceV1, b: PieceV1) => a.length === b.length && a.every((x, i) => x === b[i])
@@ -250,11 +251,15 @@ export function createEditor(deps: EditorDeps): UseBoundStore<StoreApi<EditorSta
       pieces[moving.i] = copy(moving.before)
       return { v: 1, shell: h.shell, pieces }
     }
-    /** Writes the draft now: the house and the rev it was based on, or nothing once it's the baked house. */
-    const flush = () => {
+    /**
+     * Writes the draft now: the house and the rev it was based on, or nothing once it's the baked house. Only for the
+     * player the table holds while they're signed in, or (`handover`) as the table hears another player come in, for
+     * the one it still holds: edits waiting for their autosave are theirs.
+     */
+    const flush = (handover = false) => {
       cancelSave?.()
       cancelSave = null
-      if (!owner || deps.userId() !== owner) return
+      if (!owner || (!handover && deps.userId() !== owner)) return
       const { baked, pending } = get()
       // the draft card still asks about last visit's draft: nothing is written over it until the player chooses
       if (pending) return
@@ -316,7 +321,10 @@ export function createEditor(deps: EditorDeps): UseBoundStore<StoreApi<EditorSta
         get().cancelMove()
         if (cancelSave) flush()
         unUser ??= deps.onUser((id) => {
-          if (id !== owner) get().open(stationAt).catch(reopenFailed)
+          if (id === owner) return
+          // a switch made elsewhere (another tab, an expired session): the last edits go to the player who made them
+          if (cancelSave) flush(true)
+          get().open(stationAt).catch(reopenFailed)
         })
         set({ loading: true, failed: false })
         const uid = deps.userId()

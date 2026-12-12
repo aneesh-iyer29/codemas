@@ -117,6 +117,10 @@
   .gb-tray { max-height: min(232px, 32vh); }
   .gb-row { grid-template-columns: minmax(0, 1fr); gap: 6px; }
 }
+/* a phone: the five tabs draw in a little so all of them show from 360 px up (narrower, the strip scrolls) */
+@media (max-width: 480px) {
+  .gb-tabs button { padding: 0 clamp(5px, 1.9vw, 9px); font-size: clamp(12px, 3.4vw, 13px); }
+}
 
 /* ---------- sheets ---------- */
 .gb-sheet {

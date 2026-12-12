@@ -78,10 +78,12 @@ export async function bake(name: string): Promise<string | null> {
 
 /**
  * Dev: puts `house` on the table at `station` as a draft (with a baked house, the draft card's Keep editing is taken).
+ * The table closes first, so an edit's autosave still waiting lands before this house is written, not over it.
  */
 export async function loadHouse(house: HouseBody, station = view.station): Promise<boolean> {
   const uid = kernel.userId()
   if (!uid) return false
+  gameEditor().getState().close()
   kernel.kv.write(draftKey(uid), { house: JSON.parse(serializeHouse(house)), baseRev: 0 })
   await gameEditor().getState().open(station)
   const s = gameEditor().getState()

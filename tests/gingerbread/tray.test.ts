@@ -43,6 +43,41 @@ test('every kind has a tile and a name; a sized kind has a tile for each size, i
   }
   assert.equal(new Set(tiles.map((x) => `${x.kind}:${x.extra}`)).size, tiles.length, 'no tile twice')
   assert.equal(TABS[0].tiles.length, 0, 'the House tab holds the shell controls')
+  // a kind's tiles are its sizes (one name, size words small to large) or its styles (a name each, no size word)
+  const sized: string[] = []
+  for (const name of KINDS) {
+    const mine = tiles.filter((x) => x.kind === K[name])
+    const isSized = mine.length > 1 && new Set(mine.map((x) => x.label)).size === 1
+    if (isSized) sized.push(name)
+    const want = !isSized ? mine.map(() => undefined) : mine.length === 3 ? ['small', 'medium', 'large'] : ['small', 'large']
+    assert.deepEqual(mine.map((x) => x.size), want, name)
+  }
+  assert.deepEqual(sized, ['gumdrop', 'lollipop', 'drift', 'tree'])
+})
+
+test('each kind is named in a sentence by its own name', () => {
+  const names: Record<(typeof KINDS)[number], string> = {
+    door: 'door',
+    window: 'window',
+    chimney: 'chimney',
+    gumdrop: 'gumdrop',
+    peppermint: 'peppermint',
+    cane: 'candy cane',
+    lollipop: 'lollipop',
+    piping: 'piping',
+    licorice: 'licorice',
+    sprinkles: 'sprinkles',
+    hearts: 'candy hearts',
+    buttons: 'candy buttons',
+    friend: 'gingerbread friend',
+    drift: 'snowdrift',
+    tree: 'little tree',
+    wreath: 'wreath',
+    lamp: 'candy lamp',
+    snowman: 'snowman',
+  }
+  for (const name of KINDS) assert.equal(pieceWord(K[name]), names[name], name)
+  assert.equal(pieceWord(KINDS.length), 'piece')
 })
 
 test('a tile is named with its size and its cost, and tileFor finds it', () => {
@@ -77,6 +112,12 @@ test('the live region names the piece, where it went and the sugar; undo and red
     [{ t: 'add', i: 0, p: gum }, 'Undid placing gumdrop.', 'Redid placing gumdrop.'],
     [{ t: 'remove', i: 0, p: gum }, 'Undid removing gumdrop.', 'Redid removing gumdrop.'],
     [{ t: 'set', i: 0, before: gum, after: gum }, 'Undid changing gumdrop.', 'Redid changing gumdrop.'],
+    // a change names the piece as it is after it
+    [
+      { t: 'set', i: 0, before: gum, after: [K.peppermint, S.roofA, 0, 8, 0, 0] },
+      'Undid changing peppermint.',
+      'Redid changing peppermint.',
+    ],
     [
       { t: 'shell', before: sh, after: sh, prev: [], next: [], removed: [] },
       'Undid the house change.',
@@ -113,6 +154,10 @@ test('the status word, and the toasts a bake, a shell change and leaving end wit
   })
   assert.equal(bakeToast({ ...ok, hidden: true }, 'Mint Nook', true)?.title, 'Your house is hidden for now')
   assert.equal(bakeToast({ ...ok, hidden: true }, 'Mint Nook', true)?.tone, undefined)
+  assert.deepEqual(bakeToast({ ...ok, hidden: true }, 'Mint Nook', false), {
+    title: 'Your house is hidden for now',
+    body: "We're checking a report. Only you can see it.",
+  })
   const err = (error: string) => bakeToast({ ok: false, error }, 'Mint Nook', false)
   // the sheet shows a refused name under its field, and a second press while one bakes says nothing
   for (const e of ['BAD_NAME', 'NAME_NOT_ALLOWED', 'BUSY']) assert.equal(err(e), null, e)

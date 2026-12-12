@@ -13,8 +13,21 @@
  * The framework hands Enter and Space to a running activity, never to a focused HUD button. This HUD is a toolbox
  * worked from the keyboard too, so on its own buttons those two keys stay with the button (`keepKeys`). A mouse
  * press never focuses its buttons, so after a click Enter still places at the reticle.
+ *
+ * The sheets and cards are modal dialogs (`useDialog`): each takes focus, keeps Tab inside, and gives focus back to
+ * what had it (the Bake button, for one opened from the keyboard) when it closes.
  */
-import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent, type MouseEvent, type ReactNode } from 'react'
+import {
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type FormEvent,
+  type KeyboardEvent,
+  type MouseEvent,
+  type ReactNode,
+  type RefObject,
+} from 'react'
 import {
   CandyGlyph,
   DiceGlyph,
@@ -66,6 +79,56 @@ function keepFocus(e: MouseEvent) {
   if ((e.target as HTMLElement).closest('button')) e.preventDefault()
 }
 
+/** What Tab moves through in a dialog. */
+const TABBABLE = 'button:not([disabled]), input:not([disabled]), [tabindex]:not([tabindex="-1"])'
+
+/**
+ * A dialog's focus: `open` puts it inside when the dialog appears; when it closes, focus goes back to what had it
+ * before (if focus would otherwise be lost). Returns the dialog's keydown: Tab and Shift+Tab wrap round inside it.
+ */
+function useDialog(box: RefObject<HTMLElement | null>, open: () => void) {
+  // what had focus, read while the dialog first renders: the commit that shows it takes the rail and the dock away
+  // (useCovered), and with them the button that opened it
+  const [back] = useState(() => (typeof document === 'undefined' ? null : document.activeElement))
+  const opener = useRef(open)
+  useLayoutEffect(() => {
+    const el = box.current
+    opener.current()
+    return () => {
+      const now = document.activeElement
+      if (now && now !== document.body && !el?.contains(now)) return
+      if (!(back instanceof HTMLElement) || back === document.body) return
+      if (back.isConnected) {
+        back.focus()
+        return
+      }
+      // the rail and the dock come back as the dialog goes: the opener's new self (same data-refocus) takes focus
+      const name = back.dataset.refocus
+      if (!name) return
+      setTimeout(() => {
+        const a = document.activeElement
+        if (a && a !== document.body) return
+        document.querySelector<HTMLElement>(`[data-refocus="${CSS.escape(name)}"]`)?.focus()
+      }, 0)
+    }
+  }, [box, back])
+  return (e: KeyboardEvent<HTMLElement>) => {
+    if (e.key !== 'Tab') return
+    const items = [...e.currentTarget.querySelectorAll<HTMLElement>(TABBABLE)]
+    if (!items.length) return
+    const first = items[0]
+    const last = items[items.length - 1]
+    const at = document.activeElement
+    if (e.shiftKey && (at === first || !e.currentTarget.contains(at))) {
+      e.preventDefault()
+      last.focus()
+    } else if (!e.shiftKey && (at === last || !e.currentTarget.contains(at))) {
+      e.preventDefault()
+      first.focus()
+    }
+  }
+}
+
 const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1)
 
 const ROOF_WORDS: Record<string, string> = {
@@ -106,6 +169,7 @@ function Tool(p: ToolProps) {
     <button
       type="button"
       className="gb-tool"
+      data-refocus={p.label}
       aria-label={p.label}
       title={p.keyHint ? `${p.label} (${p.keyHint})` : p.label}
       aria-pressed={p.pressed}
@@ -408,6 +472,7 @@ function BakeButton() {
     <button
       type="button"
       className="btn primary gb-bake"
+      data-refocus="bake"
       title="Bake (B)"
       disabled={busy || status === 'baking' || status === 'baked'}
       onClick={() => ed.getState().setSheet('name')}
@@ -442,6 +507,16 @@ function Dock() {
   const tab = useBuildUi((s) => s.tab)
   const [el, setEl] = useState<HTMLDivElement | null>(null)
   useDockPad(el)
+  // where the strip scrolls (the narrowest phones), the chosen tab comes into view: [ and ] reach the ends too
+  useEffect(() => {
+    const strip = el?.querySelector<HTMLElement>('.gb-tabs')
+    const b = strip?.children[tab]
+    if (!strip || !b) return
+    const s = strip.getBoundingClientRect()
+    const r = b.getBoundingClientRect()
+    if (r.left < s.left) strip.scrollLeft -= s.left - r.left + 4
+    else if (r.right > s.right) strip.scrollLeft += r.right - s.right + 4
+  }, [el, tab])
   if (covered) return null
   const pieces = tab >= 1
   return (
@@ -519,10 +594,11 @@ function NameSheet() {
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
   const field = useRef<HTMLInputElement>(null)
-  useEffect(() => {
+  const box = useRef<HTMLFormElement>(null)
+  const trap = useDialog(box, () => {
     field.current?.focus()
     field.current?.select()
-  }, [])
+  })
   const close = () => ed.getState().setSheet(null)
   const submit = async (e: FormEvent) => {
     e.preventDefault()
@@ -536,10 +612,13 @@ function NameSheet() {
   }
   return (
     <form
+      ref={box}
       className="gb-sheet lg lg-thick lg-sheen lg-lens lg-window"
       role="dialog"
+      aria-modal="true"
       aria-labelledby="gb-name-title"
       onSubmit={submit}
+      onKeyDown={trap}
     >
       <h2 id="gb-name-title">Name your house</h2>
       <label className="gb-field-label" htmlFor="gb-name">
@@ -598,15 +677,15 @@ function NameSheet() {
 
 function Card(p: { title: string; body?: string; children: ReactNode }) {
   const box = useRef<HTMLDivElement>(null)
-  useEffect(() => {
-    box.current?.querySelector<HTMLButtonElement>('.btn.primary')?.focus()
-  }, [])
+  const trap = useDialog(box, () => box.current?.querySelector<HTMLButtonElement>('.btn.primary')?.focus())
   return (
     <div
       ref={box}
       className="gb-sheet lg lg-thick lg-sheen lg-lens lg-window"
       role="dialog"
+      aria-modal="true"
       aria-labelledby="gb-card-title"
+      onKeyDown={trap}
     >
       <p id="gb-card-title" className="gb-card-title">
         {p.title}
@@ -622,7 +701,7 @@ function Sheets() {
   const failed = useEd((s) => s.failed && !s.loading)
   if (failed)
     return (
-      <Card title="Your house didn't load." body="Check your connection and try again.">
+      <Card key="failed" title="Your house didn't load." body="Check your connection and try again.">
         <button type="button" className="btn primary" onClick={() => void ed.getState().open(view.station)}>
           Try again
         </button>
@@ -631,7 +710,7 @@ function Sheets() {
   if (sheet === 'name') return <NameSheet />
   if (sheet === 'draft')
     return (
-      <Card title="You have unbaked changes from last time.">
+      <Card key="draft" title="You have unbaked changes from last time.">
         <button type="button" className="btn" onClick={() => ed.getState().dropDraft()}>
           Use my baked house
         </button>
@@ -642,7 +721,7 @@ function Sheets() {
     )
   if (sheet === 'startOver')
     return (
-      <Card title="Start over with a plain cottage? You can undo this.">
+      <Card key="startOver" title="Start over with a plain cottage? You can undo this.">
         <button type="button" className="btn" onClick={() => ed.getState().setSheet(null)}>
           Cancel
         </button>
