@@ -2,10 +2,13 @@
  * The lodge's first ski rack stands 0.9 m from the Ski Lodge's `ski-rack` hiding spot (build-ski change 17). With
  * skiing on, an unfound gift there still wins the prompt everywhere it did without the rack (priority 10 against the
  * rack's 0). A found gift's Reopen (priority −1, 1.5 m) gives way to "Put on skis" wherever the rack reaches, as
- * HiddenGifts.tsx and entry.ts intend; here that is all of its reach (the day's card still opens the question).
+ * HiddenGifts.tsx and entry.ts intend; here that is all of its reach (the day's card still opens the question). The
+ * gift's numbers are read from HiddenGifts.tsx's source (as tests/lake/prompts.test.ts reads them), since it registers
+ * its prompt from a React effect: a change there is checked here.
  */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
 import * as THREE from 'three'
 import { player, registerInteractable } from '../../src/lib/runtime.ts'
 import { useGame } from '../../src/lib/store.ts'
@@ -23,16 +26,34 @@ function at(x: number, z: number) {
 
 useGame.setState({ mode: 'play', modal: null, phase: 'ready', prompt: null })
 
+/** HiddenGifts.tsx's gift prompt: today unfound, priority 10 within a 3.4 m sphere; found, −1 within 1.5 m; 0.6 m up. */
+const GIFT = (() => {
+  const src = readFileSync(new URL('../../src/world/HiddenGifts.tsx', import.meta.url), 'utf8')
+  const read = (re: RegExp, what: string) => {
+    const m = re.exec(src)
+    assert.ok(m, `HiddenGifts.tsx: no gift prompt ${what} this test can read`)
+    return m
+  }
+  const radius = read(/radius: found \? ([\d.]+) : ([\d.]+),/, 'radius')
+  const priority = read(/priority: found \? (-?[\d.]+) : (-?[\d.]+),/, 'priority')
+  const pos = read(/pos: hidePos\.clone\(\)(?:\.add\(new THREE\.Vector3\(0, (-?[\d.]+), 0\)\))?,/, 'position')
+  return {
+    unfound: { radius: Number(radius[2]), priority: Number(priority[2]) },
+    found: { radius: Number(radius[1]), priority: Number(priority[1]) },
+    lift: Number(pos[1] ?? 0),
+  }
+})()
+
 test('an unfound gift behind the lodge rack wins the prompt wherever it did before the rack', () => {
   const spot = hideWorld({ poi: 'ski', spot: 'ski-rack' }).pos
   // the gift as HiddenGifts registers it (with no wall test: the POI registers its own only when drawn)
   const gift = (found: boolean) =>
     registerInteractable({
       id: 'gift-9',
-      pos: spot.clone().add(new THREE.Vector3(0, 0.6, 0)),
+      pos: spot.clone().add(new THREE.Vector3(0, GIFT.lift, 0)),
       reach: 'sphere',
-      radius: found ? 1.5 : 3.4,
-      priority: found ? -1 : 10,
+      radius: (found ? GIFT.found : GIFT.unfound).radius,
+      priority: (found ? GIFT.found : GIFT.unfound).priority,
       label: () => (found ? 'Reopen' : 'Pick up the locked gift'),
       action: () => {},
     })

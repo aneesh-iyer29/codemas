@@ -116,8 +116,8 @@ export function SkiRig() {
 
 /** The two skis on the snow under the feet (rolled onto their edges with the boots) and the poles from the hands (gear.ts). */
 function placeGear(mesh: THREE.InstancedMesh) {
-  for (let i = 0; i < 2; i++) mesh.setMatrixAt(i, skiMatrix(_m, i ? 1 : -1, rig.x, rig.y, rig.z, rig.yaw, rig.nx, rig.ny, rig.nz, rig.lean))
-  for (let i = 0; i < 2; i++) mesh.setMatrixAt(2 + i, poleMatrix(_m, i ? 1 : -1, rig.x, rig.y, rig.z, rig.yaw, rig.lean, rig.crouch))
+  for (let i = 0; i < 2; i++) mesh.setMatrixAt(i, skiMatrix(_m, i ? 1 : -1, rig.x, rig.y, rig.z, rig.yaw, rig.nx, rig.ny, rig.nz, rig.lean, rig.crouch))
+  for (let i = 0; i < 2; i++) mesh.setMatrixAt(2 + i, poleMatrix(_m, i ? 1 : -1, rig.x, rig.y, rig.z, rig.yaw, rig.lean, rig.crouch, rig.nx, rig.ny, rig.nz))
   mesh.instanceMatrix.needsUpdate = true
 }
 

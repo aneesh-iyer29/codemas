@@ -138,9 +138,11 @@ export function zoneAt(x: number, z: number, out: ZoneSample) {
   }
   // the roads
   const q = roadNear(x, z)
-  // where Snowberry runs into the Summit Run (from r 467 down), a skier nearer the run's centre line than the road's
-  // is on the run: blue skiers keep the run's speed down their own line, and green ones the road's down theirs
-  const onBlue = q.i >= 0 && ROADS[q.i].id === 'snowberry' && inRun(blue, r, lat, 2) && Math.abs(lat - blue.lat(r)) + 1 < q.d
+  // where Snowberry runs into the Summit Run (their banks meet from r 473 down), a skier nearer the run's centre line
+  // than the road's, or no more than a metre farther, is on the run: blue skiers keep the run's speed down their own
+  // line and green ones the road's down theirs, and where the two centre lines meet (r 444–436, the road's last 8 m)
+  // the run has them. Not above r 500: Snowberry starts inside the run's 50 m wide top, and its banks there are its own.
+  const onBlue = r < 500 && q.i >= 0 && ROADS[q.i].id === 'snowberry' && inRun(blue, r, lat, 2) && Math.abs(lat - blue.lat(r)) < q.d + 1
   if (q.i >= 0 && roadMask(q.i, q.d) > 0.4 && !onBlue) {
     if (ROADS[q.i].id === 'snowberry') {
       set(out, 'green', 0.035, 14.5, 11)

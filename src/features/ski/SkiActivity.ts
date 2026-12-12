@@ -23,6 +23,7 @@ import type { SkiParams } from './entry'
 import { createSki, EV, placeSki, stepSki, type Caster, type CastHit, type SkiInput, type SkiState } from './physics'
 import { isRouteId, nearestOnRoute, route, routePoint, type RouteId } from './routes'
 import { phys, rig, SkiRig, SNOW_TO_ROOT } from './SkiRig'
+import { rootDrop } from './gear'
 import { setPatches, surfaceHeight } from './surface'
 import { SKI } from './tuning'
 
@@ -454,7 +455,8 @@ const mod: ActivityModule<SkiParams> = {
   pose(out: PoseOut) {
     const s = S
     if (!s) return
-    out.pos.set(rig.x, rig.y + SNOW_TO_ROOT + EYE, rig.z)
+    // the root comes down a little in a lean, so the boots stay on the skis' bindings (gear.ts rootDrop)
+    out.pos.set(rig.x, rig.y + SNOW_TO_ROOT - rootDrop(rig.lean, rig.crouch) + EYE, rig.z)
     out.yaw = rig.yaw
     out.pitch = 0
     out.pose = 'ski'

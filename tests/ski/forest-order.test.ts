@@ -30,6 +30,8 @@ const PROBES: [string, Fn, number, number][] = [
   ['Ridge Road', 'rocks', 533, -1],
   ['Ridge Road', 'groom', 533, 4],
   ['Ridge Road', 'pines', 541, 115],
+  // its far end: a rock asked first there is the one the restore of S.rock keeps (without it, 0.1 for 0.567)
+  ['Ridge Road', 'rocks', 529, 120],
   ['the terraces', 'pines', 560, -80],
   ['the terraces', 'rocks', 560, 0],
   ['the terraces', 'groom', 580, -40],

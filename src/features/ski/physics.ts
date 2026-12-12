@@ -8,6 +8,7 @@
 import { sampleSurface, surfaceCurvature, surfaceHeight, type SurfaceSample } from './surface'
 import { newZone, zoneAt, type ZoneSample } from './zones'
 import { SKI } from './tuning'
+import { kickerFace, type KickerFace } from '../../world/sectors/ski/kickers'
 
 /** One frame's controls. steer: +1 = right; throttle: +1 = W (tuck / pole), −1 = S (plough / hockey stop). */
 export type SkiInput = { steer: number; throttle: number; pop: boolean; crouch: boolean }
@@ -292,23 +293,6 @@ function groundStep(s: SkiState, inp: SkiInput, dt: number, Z: ZoneSample, cast?
   if (!move(s, dt, cast)) return
 
   const h = surfaceHeight(s.x, s.z)
-  // more than SKI.step up in one substep is a kicker's side under the hip cast's reach (half a metre), not snow to
-  // ride up onto: step back and bounce off it as off a wall, facing down the rise
-  if (h - s.y > SKI.step) {
-    s.x -= s.vx * dt
-    s.y -= s.vy * dt
-    s.z -= s.vz * dt
-    const e = 0.3
-    const wx = surfaceHeight(s.x - e, s.z) - surfaceHeight(s.x + e, s.z), wz = surfaceHeight(s.x, s.z - e) - surfaceHeight(s.x, s.z + e)
-    const wl = Math.hypot(wx, wz)
-    // (a face it can't make out: straight back along the path)
-    const back = Math.hypot(s.vx, s.vz) || 1
-    if (wl > 1e-6) hitWall(s, wx / wl, wz / wl)
-    else hitWall(s, -s.vx / back, -s.vz / back)
-    s.y = surfaceHeight(s.x, s.z)
-    return
-  }
-
   // stay on the snow, or take off over a lip or a crest that falls away faster than gravity
   let off = s.y - h > SKI.takeoffGap
   const hv = Math.hypot(s.vx, s.vz)
@@ -346,7 +330,9 @@ function airStep(s: SkiState, inp: SkiInput, dt: number, cast?: Caster) {
   s.vz -= s.vz * k
   s.yaw = wrap(s.yaw - inp.steer * SKI.steer.air * dt)
   s.lean += (0 - s.lean) * Math.min(1, dt * 4)
-  if (!move(s, dt, cast)) return
+  move(s, dt, cast)
+  // (crashed into something: tumbleStep takes over; stopped or turned by a wall: still land if down on the snow)
+  if (s.tumble > 0) return
   const h = surfaceHeight(s.x, s.z)
   if (s.y <= h) land(s, h)
 }
@@ -400,11 +386,18 @@ function tumbleStep(s: SkiState, dt: number, cast?: Caster) {
   s.tumble -= dt
   if (!s.grounded) {
     s.vy -= g * dt
-    if (move(s, dt, cast)) {
-      const h = surfaceHeight(s.x, s.z)
-      if (s.y <= h) {
-        s.y = h
-        s.grounded = true
+    move(s, dt, cast)
+    const h = surfaceHeight(s.x, s.z)
+    if (s.y <= h) {
+      // down on the snow, keeping no speed into it (as land())
+      s.y = h
+      s.grounded = true
+      const S = sampleSurface(s.x, s.z, s.surf)
+      const vn = s.vx * S.nx + s.vy * S.ny + s.vz * S.nz
+      if (vn < 0) {
+        s.vx -= vn * S.nx
+        s.vy -= vn * S.ny
+        s.vz -= vn * S.nz
       }
     }
   } else {
@@ -444,7 +437,8 @@ function tumbleStep(s: SkiState, dt: number, cast?: Caster) {
 
 /**
  * Moves by v·dt, sweeping for obstacles first: a glancing touch slides along, a firmer one bumps (speed ×0.6, a
- * wobble), a square hit at 7 m/s or more tumbles. Returns false when an obstacle stopped the move short.
+ * wobble), a square hit at 7 m/s or more tumbles. No move, on the snow, in the air or tumbling, ends with the feet more
+ * than SKI.step under the snow (stepWall). Returns false when an obstacle or such a rise stopped the move short.
  */
 const _slide: CastHit = { toi: 1, nx: 0, ny: 0, nz: 0 }
 
@@ -471,44 +465,93 @@ function hitWall(s: SkiState, nx: number, nz: number) {
 }
 
 function move(s: SkiState, dt: number, cast?: Caster): boolean {
+  const x0 = s.x, y0 = s.y, z0 = s.z
   const dx = s.vx * dt, dy = s.vy * dt, dz = s.vz * dt
+  let c: Caster | undefined
   if (s.ghost > 0) s.ghost = Math.max(0, s.ghost - dt)
-  else if (cast && s.speed > 1) {
-    const H = s.hit
-    if (cast(s.x, s.y + SKI.hit.hip, s.z, dx, dy, dz, H)) {
-      // already inside something (a placement, a recovery): after a few substeps, ignore obstacles long enough to leave
-      if (H.toi < 1e-3 && ++s.stuck >= 4) {
-        s.stuck = 0
-        s.ghost = 0.3
-      }
-      const t = Math.max(0, H.toi - 0.02)
-      s.x += dx * t
-      s.y += dy * t
-      s.z += dz * t
-      // the hit normal, horizontal (posts and walls); a flat or missing one pushes back along our own path
-      let nx = H.nx, nz = H.nz
-      let hl = Math.hypot(nx, nz)
-      if (hl < 0.3) {
-        nx = -s.vx
-        nz = -s.vz
-        hl = Math.hypot(nx, nz) || 1
-      }
-      hitWall(s, nx / hl, nz / hl)
-      // the rest of the step slides along the obstacle (a skier brushing a fence keeps going), if that way is clear
-      const rest = 1 - t
-      const rx = s.vx * dt * rest, ry = s.vy * dt * rest, rz = s.vz * dt * rest
-      if (rx * rx + rz * rz > 1e-8 && !cast(s.x, s.y + SKI.hit.hip, s.z, rx, ry, rz, _slide)) {
-        s.x += rx
-        s.y += ry
-        s.z += rz
-      }
-      if (s.grounded) s.y = surfaceHeight(s.x, s.z)
-      return false
-    }
+  else if (cast && s.speed > 1) c = cast
+  if (c && c(x0, y0 + SKI.hit.hip, z0, dx, dy, dz, s.hit)) meet(s, dx, dy, dz, dt, c)
+  else if (risesPast(x0 + dx, y0 + dy, z0 + dz)) stepWall(s, dx, dz, dt, c)
+  else {
+    s.stuck = 0
+    s.x += dx
+    s.y += dy
+    s.z += dz
+    return true
   }
-  s.stuck = 0
-  s.x += dx
-  s.y += dy
-  s.z += dz
-  return true
+  if (s.grounded) s.y = surfaceHeight(s.x, s.z)
+  // stopped short with no progress (under a millimetre, on the snow once back on it: inside something after a
+  // placement or a recovery, pressed into a corner, or creeping at an edge the slide can't get past): after a few such
+  // substeps in a row, ignore obstacles long enough to leave
+  if (Math.hypot(s.x - x0, s.y - y0, s.z - z0) >= 1e-3) s.stuck = 0
+  else if (++s.stuck >= 4) {
+    s.stuck = 0
+    s.ghost = 0.3
+  }
+  return false
+}
+
+/**
+ * An obstacle the cast met at s.hit.toi along (dx, dy, dz): up to it (unless a rise too tall to step up comes first),
+ * meet it (hitWall), then the rest of the substep slides along it (a skier brushing a fence keeps going) if that way is
+ * clear and passes the step rule (beside a kicker's side wall, the table is no place to slide up onto). In the air
+ * against a wall, the skier still falls (or rises) along it, down to the snow at most, where the caller lands them.
+ */
+function meet(s: SkiState, dx: number, dy: number, dz: number, dt: number, c: Caster) {
+  const H = s.hit
+  let t = Math.max(0, H.toi - 0.02)
+  if (t > 0 && risesPast(s.x + dx * t, s.y + dy * t, s.z + dz * t)) t = 0
+  s.x += dx * t
+  s.y += dy * t
+  s.z += dz * t
+  // the hit normal, horizontal (posts and walls); a flat or missing one pushes back along our own path
+  let nx = H.nx, nz = H.nz
+  let hl = Math.hypot(nx, nz)
+  const wall = hl >= 0.7 // mostly horizontal: a wall's face, a trunk's side
+  if (hl < 0.3) {
+    nx = -s.vx
+    nz = -s.vz
+    hl = Math.hypot(nx, nz) || 1
+  }
+  hitWall(s, nx / hl, nz / hl)
+  const rest = 1 - t
+  const rx = s.vx * dt * rest, ry = s.vy * dt * rest, rz = s.vz * dt * rest
+  if (rx * rx + rz * rz > 1e-8 && !risesPast(s.x + rx, s.y + ry, s.z + rz) && !c(s.x, s.y + SKI.hit.hip, s.z, rx, ry, rz, _slide)) {
+    s.x += rx
+    s.y += ry
+    s.z += rz
+  } else if (!s.grounded && wall && ry * H.ny >= 0) s.y = Math.max(s.y + ry, surfaceHeight(s.x, s.z))
+}
+
+/** Whether the snow at (x, z) stands more than SKI.step over feet at height y: too tall a rise for one substep. */
+function risesPast(x: number, y: number, z: number) {
+  return surfaceHeight(x, z) - y > SKI.step
+}
+
+const _face: KickerFace = { nx: 0, nz: 0 }
+/**
+ * The step rule: the move (dx, dz) would end where the snow stands more than SKI.step over the feet. That's a kicker's
+ * side (or the deck's edge) under the hip cast's reach (half a metre), not snow to ride or land on: meet it as a wall,
+ * its normal from the kicker's own frame (anything else: the rise around, from a ±0.3 m stencil), then carry the
+ * substep on along it if that way passes the same rule and is clear (c, the obstacle cast, when move() casts), so a
+ * skier brushing a side keeps going rather than standing still against it.
+ */
+function stepWall(s: SkiState, dx: number, dz: number, dt: number, c?: Caster) {
+  const x0 = s.x, y0 = s.y, z0 = s.z
+  if (kickerFace(x0, z0, x0 + dx, z0 + dz, _face)) hitWall(s, _face.nx, _face.nz)
+  else {
+    const e = 0.3
+    const wx = surfaceHeight(x0 - e, z0) - surfaceHeight(x0 + e, z0), wz = surfaceHeight(x0, z0 - e) - surfaceHeight(x0, z0 + e)
+    const wl = Math.hypot(wx, wz)
+    // (a face it can't make out: straight back along the path)
+    const back = Math.hypot(s.vx, s.vz) || 1
+    if (wl > 1e-6) hitWall(s, wx / wl, wz / wl)
+    else hitWall(s, -s.vx / back, -s.vz / back)
+  }
+  const ax = s.vx * dt, ay = s.vy * dt, az = s.vz * dt
+  if (ax * ax + az * az < 1e-10 || risesPast(x0 + ax, y0 + ay, z0 + az)) return
+  if (c && c(x0, y0 + SKI.hit.hip, z0, ax, ay, az, _slide)) return
+  s.x = x0 + ax
+  s.y = y0 + ay
+  s.z = z0 + az
 }

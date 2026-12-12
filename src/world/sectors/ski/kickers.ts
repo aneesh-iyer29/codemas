@@ -67,3 +67,45 @@ export function kickerAt(x: number, z: number, out: KickerSample): boolean {
   }
   return found
 }
+
+export type KickerFace = { nx: number; nz: number }
+/**
+ * The kicker face crossed going from (x0, z0) to (x1, z1): its outward normal (nx, nz), horizontal and unit, from the
+ * kicker's own frame (±u for a side, ±w for an end; at a corner, the face the segment crosses last). False when (x1, z1)
+ * is on no kicker, or (x0, z0) is already on it. Pure and allocation-free: physics.ts meets a side too tall to ride up
+ * onto (its step rule) as a wall with this normal.
+ */
+export function kickerFace(x0: number, z0: number, x1: number, z1: number, out: KickerFace): boolean {
+  const K = KICKER
+  const ks = parkKickers()
+  for (let i = 0; i < ks.length; i++) {
+    const k = ks[i]
+    const dx1 = x1 - k.x, dz1 = z1 - k.z
+    if (dx1 * dx1 + dz1 * dz1 > REACH2) continue
+    const u1 = dx1 * k.c - dz1 * k.s, w1 = dx1 * k.s + dz1 * k.c
+    if (u1 < -K.half || u1 > K.half || w1 < K.start || w1 > K.end) continue
+    const dx0 = x0 - k.x, dz0 = z0 - k.z
+    const u0 = dx0 * k.c - dz0 * k.s, w0 = dx0 * k.s + dz0 * k.c
+    // where along the segment it crosses each face it starts outside of: the last is the one it came in by
+    let t = -1, su = 0, sw = 0
+    if (u0 > K.half) {
+      t = (u0 - K.half) / (u0 - u1)
+      su = 1
+    } else if (u0 < -K.half) {
+      t = (-K.half - u0) / (u1 - u0)
+      su = -1
+    }
+    const tw = w0 > K.end ? (w0 - K.end) / (w0 - w1) : w0 < K.start ? (K.start - w0) / (w1 - w0) : -1
+    if (tw > t) {
+      t = tw
+      su = 0
+      sw = w0 > K.end ? 1 : -1
+    }
+    if (t < 0) continue
+    // local u runs along the world's (c, −s), w along (s, c) (frameAt)
+    out.nx = su * k.c + sw * k.s
+    out.nz = -su * k.s + sw * k.c
+    return true
+  }
+  return false
+}

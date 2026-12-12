@@ -21,7 +21,7 @@ import { setPatches, surfaceHeight } from '../src/features/ski/surface.ts'
 import { UNLOAD_DECK } from '../src/world/sectors/ski/liftTiming.ts'
 import { Substepper } from '../src/activity/motion.ts'
 import { ROUTE_PTS, rl } from '../src/features/ski/routes.ts'
-import { roadNear, RUNS } from '../src/world/sectors/biomes/ski.ts'
+import { roadMask, roadNear, ROADS, RUNS } from '../src/world/sectors/biomes/ski.ts'
 import { ringR } from '../src/world/rail/route.ts'
 import * as THREE from 'three'
 import { natureData } from '../src/world/sectors/ski/nature.tsx'
@@ -365,14 +365,49 @@ console.log(`walk ${WALK} m/s, run ${RUN} m/s; stop floor r ${f1(STOP_MIN)}${FIR
 
 if (want('runs')) {
   console.log('== runs (bot follows the centre line, tucks when straight, crouches in the moguls) to the clearing')
+  // Each route's own snow, from its own line and not from zoneAt (the zones are what's checked): near the run's centre
+  // line from its top (the Ibex's: below the banks of Ridge Road, which brings skiers to it) to the apron (r 414), and near
+  // Snowberry's until it meets the Summit Run's (2 m apart: its last 10 m are the run's). Near: within 2 m of
+  // Snowberry's line, 1 m of the Summit Run's (where the road crosses it, more than a metre toward the road is the
+  // road's), 6 m of the Ibex's (the bot cuts its bend at speed; nothing else is near). Every sample there must be the
+  // run's zone.
+  const SB = ROADS.findIndex((p) => p.id === 'snowberry')
+  const sbMeet = (() => {
+    // the road's arc length where its centre line first comes within 2 m of the Summit Run's
+    const run = RUNS.find((p) => p.id === 'summit-run'), pts = ROADS[SB].pts.map(([r, l]) => rl(r, l))
+    let s0 = 0
+    for (let i = 0; i < pts.length - 1; i++) {
+      const [ax, az] = pts[i], [bx, bz] = pts[i + 1], l = Math.hypot(bx - ax, bz - az)
+      for (let k = 0; k < l * 4; k++) {
+        const x = ax + ((bx - ax) * k) / (l * 4), z = az + ((bz - az) * k) / (l * 4), r = Math.hypot(x, z)
+        if (Math.abs(r * Math.atan2(z, x) - run.lat(r)) < 2) return s0 + k / 4
+      }
+      s0 += l
+    }
+    return s0
+  })()
+  const q0 = { i: -1, d: 0, s: 0, tx: 0, tz: 0 }
+  const onRoad = (r, lat) => {
+    const q = roadNear(...rl(r, lat), q0)
+    return q.i === SB && q.s < sbMeet ? q.d : Infinity
+  }
+  const onRun = (id, startsOn) => {
+    const run = RUNS.find((p) => p.id === id), k = ROADS.findIndex((p) => p.id === startsOn)
+    let top = run.r1
+    for (let r = run.r1; k >= 0 && r >= 414; r -= 0.25) {
+      const q = roadNear(...rl(r, run.lat(r)), q0)
+      if (q.i === k && roadMask(k, q.d) > 0.4) top = r - 0.25
+    }
+    return (r, lat) => (r >= 414 && r <= top ? Math.abs(lat - run.lat(r)) : Infinity)
+  }
   const routes = [
     // target: the tucked peak on the run's own snow (zone), build-ski change 16: green and blue hold "about" 14–16 and
     // 20–22 (within 1 m/s passes, saying by how much; once up to speed they stay there), the black peaks at least RUN
     // and never past hardMax. Snowberry's last 25 m are the Summit Run's snow (the road runs into it), so its peak to
     // the finish can be higher than the one on its own snow.
-    { name: 'Snowberry (green)', pts: ROUTE_PTS.snowberry(), fin: 404, zone: 'green', target: [14, 16], about: 1, holds: true, speed: 1 },
-    { name: 'Summit Run (blue)', pts: ROUTE_PTS.summit(), fin: 404, zone: 'blue', target: [20, 22], about: 1, holds: true, speed: 1 },
-    { name: 'Ibex Bumps (black)', pts: ROUTE_PTS.ibex(), fin: 400, zone: 'black', target: [RUN, SKI.hardMax], about: 0, speed: 3 },
+    { name: 'Snowberry (green)', pts: ROUTE_PTS.snowberry(), fin: 404, zone: 'green', target: [14, 16], about: 1, holds: true, speed: 1, off: onRoad, near: 2 },
+    { name: 'Summit Run (blue)', pts: ROUTE_PTS.summit(), fin: 404, zone: 'blue', target: [20, 22], about: 1, holds: true, speed: 1, off: onRun('summit-run'), near: 1 },
+    { name: 'Ibex Bumps (black)', pts: ROUTE_PTS.ibex(), fin: 400, zone: 'black', target: [RUN, SKI.hardMax], about: 0, speed: 3, off: onRun('ibex-moguls', 'ridge'), near: 6 },
   ]
   for (const R of routes) {
     for (const mode of ['tuck', 'upright']) {
@@ -382,17 +417,31 @@ if (want('runs')) {
       const g286 = band(tr, 286, 104)
       const ok = tr.crashes === 0
       const [t0, t1] = R.target
-      let own = 0, up = false, held = Infinity
+      let own = 0, up = false, held = Infinity, n = 0, wide = 0
+      const wrong = new Map() // zone id → [samples, highest r, lowest r] on its own snow
       for (const p of tr.trace) {
-        if (p[1] < R.fin || p[4] !== R.zone) continue
+        if (p[1] < R.fin) continue
+        const d = R.off(p[1], p[2])
+        if (d === Infinity) continue
+        if (d > R.near) {
+          wide++
+          continue
+        }
+        n++
+        if (p[4] !== R.zone) {
+          const w = wrong.get(p[4]) ?? [0, p[1], p[1]]
+          wrong.set(p[4], [w[0] + 1, Math.max(w[1], p[1]), Math.min(w[2], p[1])])
+        }
         own = Math.max(own, p[3])
         if (p[3] >= t0) up = true
         if (up) held = Math.min(held, p[3])
       }
+      const wrongs = [...wrong].map(([id, [k, a, b]]) => `${id} at r ${f1(a)}–${f1(b)} (${k})`).join(', ')
+      const snow = `${n} on its line${wide ? `, ${wide} off it` : ''}: ${wrongs ? `${wrongs} ${check(false, `${R.name} ${mode}: ${wrongs} on its own snow`)}` : `all ${R.zone}`} ${check(n > 300 && wide < n / 10, `${R.name} ${mode}: ${n} samples on its own snow, ${wide} more than ${R.near} m off its line`)}`
       const out = own < t0 ? own - t0 : own > t1 ? own - t1 : 0
       let pk = mode !== 'tuck' ? '—' : out === 0 ? 'ok' : Math.abs(out) <= R.about ? `about, ${out > 0 ? '+' : ''}${f1(out)}` : check(false, `${R.name} peak ${f1(own)} on its own snow, outside ${t0}–${t1}`)
       if (mode === 'tuck' && R.holds) pk += `; held ≥ ${f1(held)} ${check(held >= t0 - R.about, `${R.name} fell to ${f1(held)} on its own snow, more than ${R.about} under ${t0}`)}`
-      console.log(`${R.name.padEnd(20)} ${mode.padEnd(7)} peak ${f1(hi).padStart(4)}, own snow ${f1(own).padStart(4)} (target ${t0}–${t1} ${pk})  finish ${f1(tf)} s  clearing ${f1(t104)} s  glide r286→104 ${f1(g286[0])}–${f1(g286[1])}  stop r ${f1(tr.stopR)}  air ${tr.takeoffs}/${tr.rough} rough${tr.air.length ? ` (r ${tr.air.slice(0, 4).map((a) => `${f1(a.r)} ${(a.dt ?? 0).toFixed(2)} s`).join(', ')}${tr.air.length > 4 ? ', …' : ''})` : ''}  crashes ${tr.crashes} ${check(ok, `${R.name} ${mode} crashed`)}${crashNote(tr)}`)
+      console.log(`${R.name.padEnd(20)} ${mode.padEnd(7)} peak ${f1(hi).padStart(4)}, own snow ${f1(own).padStart(4)} (target ${t0}–${t1} ${pk}; ${snow})  finish ${f1(tf)} s  clearing ${f1(t104)} s  glide r286→104 ${f1(g286[0])}–${f1(g286[1])}  stop r ${f1(tr.stopR)}  air ${tr.takeoffs}/${tr.rough} rough${tr.air.length ? ` (r ${tr.air.slice(0, 4).map((a) => `${f1(a.r)} ${(a.dt ?? 0).toFixed(2)} s`).join(', ')}${tr.air.length > 4 ? ', …' : ''})` : ''}  crashes ${tr.crashes} ${check(ok, `${R.name} ${mode} crashed`)}${crashNote(tr)}`)
     }
   }
   console.log()
@@ -488,40 +537,49 @@ if (want('crossing')) {
 }
 
 if (want('park')) {
-  console.log('== Snow park kickers: straight down each jump line from 11 m above it (coasting; tucked at 12), then into its sides')
+  console.log('== Snow park kickers: straight down each jump line from 11 m above it (coasting at 8–16 m/s; tucked at 12), then into its sides')
   /**
-   * Skis from the kicker's local (u, w) heading `head` (0 down its line, ±π/2 across) at v; 4 s of 1/120 substeps.
-   * Take-offs and air count only on this kicker (|u| within its half, w along it), so the next kicker down the line
-   * doesn't; `through` counts grounded steps in over a side standing at least SKI.step over the snow beside it (its
-   * base is level, so up the slope the ramp's sides are partly buried).
+   * Skis from the kicker's local (u, w) heading `head` (0 down its line, ±π/2 across) at v; 4 s of 1/120 substeps,
+   * hopping (Space) on the first if `hop`. Take-offs and air count only on this kicker (|u| within its half, w along it),
+   * so the next kicker down the line doesn't. `through` counts substeps in over a side standing more than SKI.step over
+   * the feet (beyond their own climb that substep), on the snow, tumbling or in the air (its base is level, so up the
+   * slope the ramp's sides are partly buried); `rise` is the most the feet were lifted in a substep beyond their climb,
+   * and `still` the longest run of substeps a skier showing speed stood still (pinned).
    */
-  const kick = (k, u, w, head, v, throttle) => {
+  const kick = (k, u, w, head, v, throttle, hop = false) => {
     const s = createSki(k.x + u * k.c + w * k.s, k.z - u * k.s + w * k.c, k.yaw + Math.PI + head, v)
-    const inp = { steer: 0, throttle, pop: false, crouch: false }
-    const o = { crashes: 0, bumps: 0, takeoffs: 0, air: 0, rise: 0, through: 0 }
+    const inp = { steer: 0, throttle, pop: hop, crouch: false }
+    const o = { crashes: 0, bumps: 0, rough: 0, takeoffs: 0, air: 0, rise: 0, through: 0, still: 0, tumbling: 0, airborne: 0 }
     const local = () => {
       const dx = s.x - k.x, dz = s.z - k.z
       return [dx * k.c - dz * k.s, dx * k.s + dz * k.c]
     }
-    let prevY = s.y, wasGrounded = s.grounded, flying = false, [pu] = local()
+    let prevY = s.y, flying = false, [pu] = local(), run = 0
     for (let i = 0; i < 480; i++) {
+      const px = s.x, pz = s.z, vy0 = s.vy
       s.ev = 0
       stepSki(s, inp, 1 / 120, CAST)
+      inp.pop = false
+      if (s.tumble > 0) o.tumbling++
+      if (!s.grounded) o.airborne++
       const [lu, lw] = local()
-      if (s.grounded && wasGrounded && Math.abs(pu) > KICKER.half && Math.abs(lu) <= KICKER.half && lw >= KICKER.start && lw <= KICKER.end && k.y + kickerProfile(lw) - prevY >= SKI.step) o.through++
+      const climb = Math.max(0, vy0, s.vy) / 120
+      if (Math.abs(pu) > KICKER.half && Math.abs(lu) <= KICKER.half && lw >= KICKER.start && lw <= KICKER.end && k.y + kickerProfile(lw) - prevY > SKI.step + climb) o.through++
       pu = lu
+      if (Math.hypot(s.x - px, s.y - prevY, s.z - pz) < 1e-3 && s.speed > 0.3) o.still = Math.max(o.still, ++run)
+      else run = 0
       if (s.ev & EV.crash) o.crashes++
       if (s.ev & EV.bump) o.bumps++
+      if (s.ev & EV.rough) o.rough++
       if (s.ev & EV.takeoff) {
         flying = Math.abs(lu) <= KICKER.half + 0.5 && lw >= KICKER.start - 0.5 && lw <= KICKER.end + 0.5
         if (flying) o.takeoffs++
       }
       if (s.grounded) flying = false
       if (flying) o.air = Math.max(o.air, s.y - surfaceHeight(s.x, s.z))
-      // a grounded skier lifted more than a hand in one substep was snapped up onto something
-      if (s.grounded && wasGrounded) o.rise = Math.max(o.rise, s.y - prevY)
+      // feet lifted more than a hand beyond their own climb in one substep were snapped up onto something
+      o.rise = Math.max(o.rise, s.y - prevY - climb)
       prevY = s.y
-      wasGrounded = s.grounded
     }
     return o
   }
@@ -531,27 +589,53 @@ if (want('park')) {
     const line = []
     // one take-off each (the lip), two on the third kicker: its landing ends in a real 0.3 m drop to the snow
     const ups = n === 2 ? 2 : 1
-    for (const [v, th] of [[8, 0], [10, 0], [12, 0], [14, 0], [12, 1]]) {
+    for (const [v, th] of [[8, 0], [10, 0], [12, 0], [14, 0], [15, 0], [16, 0], [12, 1]]) {
       const o = kick(k, 0, -11, 0, v, th)
       const key = `${v}${th ? ' tuck' : ''}`
-      const ok = o.crashes === 0 && o.takeoffs >= (v >= 12 ? 1 : 0) && o.takeoffs <= ups && o.air >= (MIN_AIR[key] ?? 0)
-      line.push(`${key}: air ${o.air.toFixed(2)} m, take-offs ${o.takeoffs}, crashes ${o.crashes} ${check(ok, `kicker ${n + 1} at ${key}: air ${o.air.toFixed(2)} (at least ${MIN_AIR[key] ?? 0}), take-offs ${o.takeoffs} (at most ${ups}), crashes ${o.crashes}`)}`)
+      // past 14 m/s (faster than a jump line brings anyone: kicker 1 sees 8 m/s at most) a landing may crash: reported
+      const ok = (v > 14 || o.crashes === 0) && o.takeoffs >= (v >= 12 ? 1 : 0) && o.takeoffs <= ups && o.air >= (MIN_AIR[key] ?? 0)
+      line.push(`${key}: air ${o.air.toFixed(2)} m, take-offs ${o.takeoffs}, rough ${o.rough}, crashes ${o.crashes} ${check(ok, `kicker ${n + 1} at ${key}: air ${o.air.toFixed(2)} (at least ${MIN_AIR[key] ?? 0}), take-offs ${o.takeoffs} (at most ${ups}), crashes ${o.crashes}`)}`)
     }
-    // into each side all along it at 4–6 m/s: a wall at least SKI.step high turns them back (they bump, crash or slide
-    // along it), a lower edge they ride onto, and nowhere snaps a skier up more than SKI.step in one substep
-    let worst = 0, worstW = 0, leaks = 0, runs = 0, met = 0
+    // where its landings turn rough, and where they crash: the slowest coasting entry (8–18 m/s by 0.5) with one
+    let roughFrom = null, crashFrom = null
+    for (let v = 8; v <= 18 && crashFrom === null; v += 0.5) {
+      const o = kick(k, 0, -11, 0, v, 0)
+      if (roughFrom === null && (o.rough || o.crashes)) roughFrom = v
+      if (o.crashes) crashFrom = v
+    }
+    line.push(`landings rough from ${roughFrom ?? 'past 18'} m/s, crashing from ${crashFrom ?? 'past 18'} m/s`)
+    // into each side all along it: square at 4–6 m/s, then glancing (15–60° off its line, down it and up it) at 4–16
+    // m/s, coasting and hopping. A wall at least SKI.step high turns them back (they bump, crash or slide along it), a
+    // lower edge they ride onto; no substep, on the snow, tumbling or in the air, takes the feet in over a wall or snaps
+    // them up more than SKI.step; and nobody showing speed stands still against a side for more than a few substeps
+    // (the wall's normal from the kicker's own frame, the substep carried on along it)
+    let worst = 0, worstW = 0, leaks = 0, runs = 0, met = 0, pin = 0, pinAt = '', tumbling = 0, airborne = 0
+    const side = (o, w, what) => {
+      if (o.rise > worst) [worst, worstW] = [o.rise, w]
+      leaks += o.through
+      if (o.bumps + o.crashes > 0) met++
+      if (o.still > pin) [pin, pinAt] = [o.still, what]
+      tumbling += o.tumbling
+      airborne += o.airborne
+      runs++
+    }
     for (let w = -7.5; w <= 7.51; w += 0.5)
       for (const v of [4, 5, 6])
-        for (const d of [-1, 1]) {
-          const o = kick(k, 6 * d, w, (-d * Math.PI) / 2, v, 0)
-          if (o.rise > worst) [worst, worstW] = [o.rise, w]
-          leaks += o.through
-          if (o.bumps + o.crashes > 0) met++
-          runs++
-        }
-    const sideOk = worst < SKI.step && leaks === 0 && met > 0
+        for (const d of [-1, 1]) side(kick(k, 6 * d, w, (-d * Math.PI) / 2, v, 0), w, `the ${d > 0 ? '+' : '−'}u side square at w ${w}, ${v} m/s`)
+    for (let w = -7.5; w <= 7.51; w += 1)
+      for (const a of [15, 30, 45, 60])
+        for (const v of [4, 8, 12, 16])
+          for (const d of [-1, 1])
+            for (const along of [1, -1])
+              for (const hop of v >= 8 ? [false, true] : [false]) {
+                // 3 m back along a heading that meets the side (u = d·half) at w, a° off the line
+                const ar = (a * Math.PI) / 180, du = -d * Math.sin(ar), dw = along * Math.cos(ar)
+                const what = `the ${d > 0 ? '+' : '−'}u side ${a}° ${along > 0 ? 'down' : 'up'} the line at w ${w}, ${v} m/s${hop ? ', hopping' : ''}`
+                side(kick(k, d * KICKER.half - 3 * du, w - 3 * dw, Math.atan2(du, dw), v, 0, hop), w, what)
+              }
+    const sideOk = worst <= SKI.step && leaks === 0 && met > 0 && pin <= 4
     console.log(`kicker ${n + 1} (r ${f1(Math.hypot(k.x, k.z))}): ${line.join('; ')}`)
-    console.log(`  its sides, ${runs} runs at w −7.5..7.5: biggest snap ${(worst * 100).toFixed(0)} cm (w ${worstW}), ${met} bumped or crashed, ${leaks} through a wall ${check(sideOk, `kicker ${n + 1}'s sides: a ${(worst * 100).toFixed(0)} cm snap at w ${worstW}, ${leaks} through a wall`)}`)
+    console.log(`  its sides, ${runs} runs (${(tumbling / 120).toFixed(0)} s tumbling, ${(airborne / 120).toFixed(0)} s in the air): biggest snap ${(worst * 100).toFixed(0)} cm (w ${worstW}), ${met} bumped or crashed, ${leaks} through a wall, longest pin ${pin} substeps${pin ? ` (${pinAt})` : ''} ${check(sideOk, `kicker ${n + 1}'s sides: a ${(worst * 100).toFixed(0)} cm snap at w ${worstW}, ${leaks} through a wall, a ${pin}-substep pin (${pinAt})`)}`)
   }
   console.log()
 }
