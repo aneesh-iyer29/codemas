@@ -1,7 +1,9 @@
 /**
  * Dev only: `__codemas.castle` for shots and checks (build-castle.md's verification), and `?castle=pillars|peak`.
- * Loaded from the entry's boot in dev builds; the World attaches the physics world and the scene for the ray and shape
- * checks. Nothing here ships. Castle-local metres, heights above the hall's floor.
+ * Loaded from the entry's boot in dev builds. The World leaves its physics world and scene on `window.__castleDev` for
+ * the ray and shape checks: a global, not a call into this module, because after an edit Vite can load a second copy
+ * of it under another ?t=, and a handover would reach the wrong one. Nothing here ships. Castle-local metres, heights
+ * above the hall's floor.
  *
  * - `pillars()`: each pillar's collider (castle-local and world), and its step and gap from the last.
  * - `face()`: the pile: its yaw (and the yaw that faces P6), the slot's floor corners and the face's normal in world terms.
@@ -16,7 +18,9 @@
  *   the next one's middle; each landing, and the highest head against `ceiling()`.
  * - `walkOff({ touch, jump })`: from 'peak', walk (or jump) straight at the hole until the player rests; the path every
  *   50 ms (t, feet y, distance in front of the face, height up the face, across), the lowest point, where the feet
- *   crossed the face, where it came to rest, and `slotEmpty()`.
+ *   crossed the face, where it came to rest, `slotEmpty()`, and the soft landing: falls caught, puffs and toasts.
+ * - `soft({ hold, clear })`: `hold` freezes the next puff at that age (s) for a shot (0 lets it run out), `clear`
+ *   forgets this session's toast so the next caught fall shows it again. Returns what has been caught so far.
  * `?castle=pillars` or `?castle=peak` runs `go` once the world is ready.
  */
 import * as THREE from 'three'
@@ -29,10 +33,14 @@ import { CASTLE, castleToWorld, walkYaw } from './place'
 import { castle } from './state'
 
 type Rapier = ReturnType<typeof useRapier>
-let phys: Rapier | null = null
-let scene: THREE.Scene | null = null
+/** What the castle World left for these checks (null while it isn't mounted). */
+type Ctx = { rapier: Rapier; scene: THREE.Scene }
+const ctx = (): Ctx | null => (window as unknown as { __castleDev?: Ctx }).__castleDev ?? null
 
 const r2 = (v: number) => Math.round(v * 100) / 100
+/** The 'Soft landing' toasts shown since install (by id), and how many times install ran. */
+const softIds = new Set<number>()
+let installs = 0
 const r3 = (v: number) => Math.round(v * 1000) / 1000
 const w3 = (v: THREE.Vector3) => [r2(v.x), r2(v.y), r2(v.z)]
 const _v = new THREE.Vector3()
@@ -119,6 +127,7 @@ function local() {
 function upFrom(x: number, y: number, z: number) {
   const out: { collider: number | null; colliderName?: string; drawn: number | null; drawnName?: string } = { collider: null, drawn: null }
   const o = hallToWorld(x, y, z)
+  const phys = ctx()?.rapier
   if (phys) {
     const { world, rapier, colliderStates } = phys
     const ray = new rapier.Ray({ x: o.x, y: o.y, z: o.z }, { x: 0, y: 1, z: 0 })
@@ -130,7 +139,7 @@ function upFrom(x: number, y: number, z: number) {
       out.colliderName = ob?.name
     }
   }
-  const castleGroup = scene?.getObjectByName('ice-castle')
+  const castleGroup = ctx()?.scene.getObjectByName('ice-castle')
   if (castleGroup) {
     const rc = new THREE.Raycaster(o, new THREE.Vector3(0, 1, 0), 0, 40)
     const hits = rc.intersectObject(castleGroup, true).filter((h) => h.object.visible && !h.object.name.startsWith('air-'))
@@ -165,6 +174,7 @@ function ceiling() {
 
 /** The slot's volume (in front of the pocket's back, 1 cm in from each side, 0.3 m out past the face): colliders inside. */
 function slotEmpty() {
+  const phys = ctx()?.rapier
   if (!phys) return { error: 'no physics (the castle World is not mounted)' }
   const { world, rapier, colliderStates } = phys
   const { slot, ZF } = PILE
@@ -270,6 +280,7 @@ async function walkOff(o: { touch?: boolean; jump?: boolean; toward?: [number, n
   const path: number[][] = []
   let next = 0, lowest = Infinity, air = false, crossed: Record<string, number> | null = null, landed: Record<string, unknown> | null = null
   let still = 0, everInSlot = false, fall = 0
+  const c0 = castle.caught, p0 = castle.puffs, s0 = softIds.size
   scriptInput({ moveY: 1, touch: !!o.touch, primary: !!o.jump })
   const t = await run((dt, t) => {
     const f = feetLocal(), lp = castle.pile
@@ -295,14 +306,27 @@ async function walkOff(o: { touch?: boolean; jump?: boolean; toward?: [number, n
   }, o.max ?? 5)
   scriptInput(null)
   const f = feetLocal(), lp = castle.pile
-  return { touch: !!o.touch, jump: !!o.jump, t: r2(t), lowest: r2(lowest), crossed, landed, rest: { feet: f.map(r2), pile: [lp[0], lp[1], lp[2]].map(r2), inSlot: inSlot([lp[0], lp[1], lp[2]]) }, everInSlot, slot: slotEmpty(), path }
+  const soft = { caught: castle.caught - c0, puffs: castle.puffs - p0, toasts: softIds.size - s0, last: castle.last && { kind: castle.last.kind, drop: r2(castle.last.drop) } }
+  return { touch: !!o.touch, jump: !!o.jump, t: r2(t), lowest: r2(lowest), crossed, landed, rest: { feet: f.map(r2), pile: [lp[0], lp[1], lp[2]].map(r2), inSlot: inSlot([lp[0], lp[1], lp[2]]) }, everInSlot, slot: slotEmpty(), soft, path }
 }
 
-const api = { pillars, face, local, ceiling, slotEmpty, go, climb, walkOff }
+function soft(o: { hold?: number; clear?: boolean } = {}) {
+  if (o.hold !== undefined) castle.freeze = o.hold
+  if (o.clear) sessionStorage.removeItem('codemas:castle:soft-landing')
+  const puff = ctx()?.scene.getObjectByName('castle-puff') as THREE.InstancedMesh | undefined
+  const showing = useGame.getState().toasts.filter((t) => t.title === 'Soft landing').length
+  return { caught: castle.caught, puffs: castle.puffs, toasts: softIds.size, showing, installs, last: castle.last, hold: castle.freeze, live: puff?.count ?? null, toastSeen: sessionStorage.getItem('codemas:castle:soft-landing') }
+}
+
+const api = { pillars, face, local, ceiling, slotEmpty, go, climb, walkOff, soft }
 
 export function install() {
   const w = window as unknown as { __codemas?: Record<string, unknown> }
   w.__codemas = { ...w.__codemas, castle: api }
+  if (installs++) return
+  useGame.subscribe((st) => {
+    for (const t of st.toasts) if (t.title === 'Soft landing') softIds.add(t.id)
+  })
   const q = new URLSearchParams(location.search).get('castle')
   if (q !== 'pillars' && q !== 'peak') return
   const place = () => {
@@ -316,15 +340,5 @@ export function install() {
       off()
       place()
     })
-  }
-}
-
-/** The World hands over the physics world and the scene (for the ray and shape checks); returns the detach. */
-export function attach(p: Rapier, s: THREE.Scene): () => void {
-  phys = p
-  scene = s
-  return () => {
-    if (phys === p) phys = null
-    if (scene === s) scene = null
   }
 }

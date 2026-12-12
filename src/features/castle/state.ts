@@ -3,6 +3,7 @@
  * heights above the hall's floor (hall.ts).
  */
 import type { V3 } from '../../world/sectors/castle/hall'
+import type { Landing } from './landing'
 
 export const castle = {
   /** within 60 m of the hall: the frame hook does nothing farther out */
@@ -16,4 +17,10 @@ export const castle = {
   /** the fastest fall of this airborne stretch, m/s down (0 while grounded) */
   fall: 0,
   grounded: true,
+  /** soft landings caught so far, the last one, and the puffs shown (the 2 s gap skips some) */
+  caught: 0,
+  last: null as Landing | null,
+  puffs: 0,
+  /** dev: hold the puff at this age (s) for a shot; 0 lets it run out */
+  freeze: 0,
 }
