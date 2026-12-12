@@ -54,6 +54,10 @@ export type LibraryParts = {
   light: V3
   labels: Label[]
   cols: PCol[]
+  /** the secret door in the back bookcase (tesseract.md §4), drawn and swung by the tesseract feature's door */
+  secretDoor: SecretDoor
+  /** the collider that closes the secret door's gap while the door can't open (its feature off or failed) */
+  secretDoorFill: PCol
 }
 
 const box = (x: number, y: number, z: number, hx: number, hy: number, hz: number, ry = 0, rx = 0): PCol => ({ kind: 'box', x, y, z, hx, hy, hz, ry, rx })
@@ -116,6 +120,52 @@ const CHAIR = { x: -7.5, z: -11.2, yaw: 0.6 }
 const ISLAND = { x: 5.6, z: -9.42, w: 3.9, h: 2.0, d: 0.95 }
 const RETURN = { x: 3.4, z: 9.6 }
 const CHIMNEY_POT: V3 = [-5.45, 16.95, HALL.z0 - 0.68]
+
+/**
+ * The reading room's layout (POI-local), for the secret door's pocket, whose home cell copies the room
+ * (tesseract.md §4). interior() builds from these same numbers.
+ */
+export const READING_ROOM = {
+  /** the walls' inner faces: x ±IN.x, z from IN.z0 (the back wall) to IN.z1 (the front, with the doors) */
+  IN,
+  /** the floor boards' top, and the ceiling's underside */
+  floor: 0.06,
+  H: 8.2,
+  /** the hearth's opening, in the back wall */
+  FIRE,
+  /** the red armchair, and the green one across the hearth */
+  CHAIR,
+  GREEN_CHAIR: { x: -2.5, z: CHAIR.z, yaw: -CHAIR.yaw },
+  ISLAND,
+  /** the reading tables: centre x, z and width (1.1 deep, the top at 0.875) */
+  TABLES: [
+    [-2.2, -6.6, 3.2],
+    [6.2, -6.2, 3.0],
+  ] as [number, number, number][],
+  /** the circulation desk (2.8 × 0.8, the top at 1.125) */
+  DESK: { x: 3.9, z: -4.05 },
+  /** the card catalogue against the front wall (1.0 × 1.3 × 0.5) */
+  CATALOGUE: { x: -3.0, z: IN.z1 - 0.3 },
+  /** the big globe on its stand (the ball 0.48 round at 1.5 m) */
+  GLOBE: { x: -8.6, z: -4.3 },
+  /** the Christmas tree by the bay window */
+  TREE: { x: 8.5, z: -4.3, h: 3.4 },
+  /** the two iron chandeliers, their rings at 5.9 m */
+  CHANDELIERS: [
+    [-3.2, -7.6],
+    [4.8, -7.6],
+  ] as [number, number][],
+  /** the gallery: its deck's top, how far it reaches out from the back wall, its two runs (x) and the rail's top */
+  GALLERY: {
+    y: 4.6,
+    depth: 1.2,
+    runs: [
+      [-IN.x, -6.3],
+      [-3.7, IN.x],
+    ] as [number, number][],
+    rail: 5.45,
+  },
+}
 
 /** Where a day's gift can hide (POI-local; y is the base of the gift). */
 export const LIBRARY_SPOTS = {
@@ -436,6 +486,80 @@ function bookcase(p: Asm, w: number, h: number, d: number, levels: number[], bay
       }
     }
   })
+}
+
+// ---------------------------------------------------------------------------------------------------------
+// The secret door (tesseract.md §4): the middle 1.6 m of the back bookcase swings into the room on a hidden hinge
+
+/**
+ * The secret door's gap in the back bookcase (POI-local): x ±half, from the floor up to `h`, its front face (the
+ * room side) at z `front` and its back against the wall at z `back`. The fixed sections either side are `side` wide,
+ * and a fixed lintel section fills the bookcase above the gap.
+ */
+export const SECRET = { half: 0.8, h: 2.6, side: 2.3, front: IN.z0 + 0.5, back: IN.z0 }
+/** The leaf's shelves (its top board is at SECRET.h). */
+const LEAF_LEVELS = [0.1, 0.92, 1.74]
+/** The red lever book on the leaf's top shelf: its slot's left edge in the leaf's case (x from its centre) and size. */
+const LEVER = { x: -0.62, t: 0.075, h: 0.34, d: 0.27, color: '#a3262c', tilt: (12 * Math.PI) / 180 }
+
+export type SecretDoor = {
+  /**
+   * The leaf, built round its hinge (the right edge of its front face, at `hinge`): it opens by turning about y
+   * (+1.25 rad swings its free edge into the room).
+   */
+  leaf: Prop
+  /**
+   * The red lever book, built round its pivot (its bottom front edge), which sits at `at` in the leaf's frame. It rests
+   * tipped `tilt` (radians about x) out of the shelf; the door tips it further before the leaf swings.
+   */
+  lever: { geo: THREE.BufferGeometry; at: V3; tilt: number }
+  hinge: V3
+}
+
+/** The door leaf: the library's own bookcase, so it matches the sections round it, with the lever book's slot. */
+function secretDoorLeaf(): SecretDoor {
+  const p = new Pack()
+  const w = SECRET.half * 2, d = SECRET.front - SECRET.back
+  const ly = LEAF_LEVELS[2], gap = SECRET.h - ly - 0.07
+  // the leaf's frame: the hinge at the origin, the case's front face on z = 0, its body toward −x and −z
+  p.at([-SECRET.half, 0, -d / 2], 0, () => {
+    bookcase(p, w, SECRET.h, d, LEAF_LEVELS, 1, 114, [2, 0])
+    // the top shelf, filled as bookcase() fills one but round the lever book's slot
+    const r = rand(1140)
+    let x = -w / 2 + 0.045
+    const xe = w / 2 - 0.045
+    while (x < xe - 0.05) {
+      if (x + 0.05 > LEVER.x && x < LEVER.x + LEVER.t + 0.006) {
+        x = LEVER.x + LEVER.t + 0.006
+        continue
+      }
+      const t = 0.045 + r() * 0.06
+      if (x + t > xe) break
+      if (x + t > LEVER.x && x < LEVER.x) {
+        x = LEVER.x
+        continue
+      }
+      if (r() < 0.035) {
+        x += 0.08 + r() * 0.1
+        continue
+      }
+      const bh = Math.min(gap - 0.03, 0.2 + r() * 0.17 + 0.08)
+      const bd = Math.min(d - 0.06, 0.24 + r() * 0.06 + d * 0.25)
+      p.box(t, bh, bd, shade(BOOKS[Math.floor(r() * BOOKS.length)], 0.8 + r() * 0.45), [x + t / 2, ly + 0.03 + bh / 2, -d / 2 + 0.035 + bd / 2])
+      x += t + 0.004
+    }
+  })
+  // the lever book, round its bottom front edge: standing at the front of the shelf, spine to the room, gold bands
+  const b = new Asm()
+  b.box(LEVER.t, LEVER.h, LEVER.d, LEVER.color, [0, LEVER.h / 2, -LEVER.d / 2])
+  for (const y of [0.05, LEVER.h - 0.05]) b.box(LEVER.t + 0.004, 0.014, 0.004, '#c9a23a', [0, y, 0.002])
+  b.box(LEVER.t * 0.7, 0.05, 0.003, '#c9a23a', [0, LEVER.h * 0.62, 0.002])
+  const lever = folded(b.build()).solid!
+  return {
+    leaf: folded(p.pack()),
+    lever: { geo: lever, at: [-SECRET.half + LEVER.x + LEVER.t / 2, ly + 0.03, -0.025], tilt: LEVER.tilt },
+    hinge: [SECRET.half, 0, SECRET.front],
+  }
 }
 
 /** A wooden park bench on iron ends (frame origin at its foot, facing +z). */
@@ -1030,7 +1154,12 @@ function interior(q: Pack, cols: PCol[]) {
 
   // bookcases: under and above the gallery on the back wall, along the sides, low ones under the front windows
   q.at([-8.55, 0, Z0 + 0.25], 0, () => bookcase(q, 3.4, 4.3, 0.5, TALL, 2, 101))
-  q.at([0, 0, Z0 + 0.25], 0, () => bookcase(q, 6.2, 4.3, 0.5, TALL, 4, 102))
+  // the middle of the back wall: a fixed section either side of the secret door, and a lintel section over it (the
+  // door leaf itself is built on its own, round its hinge: secretDoorLeaf). Nothing stands behind the leaf but the wall.
+  const sx = SECRET.half + SECRET.side / 2
+  q.at([-sx, 0, Z0 + 0.25], 0, () => bookcase(q, SECRET.side, 4.3, 0.5, TALL, 2, 102))
+  q.at([sx, 0, Z0 + 0.25], 0, () => bookcase(q, SECRET.side, 4.3, 0.5, TALL, 2, 115))
+  q.at([0, SECRET.h, Z0 + 0.25], 0, () => bookcase(q, SECRET.half * 2, 4.3 - SECRET.h, 0.5, [0, TALL[4] - SECRET.h], 1, 116))
   q.at([7.55, 0, Z0 + 0.25], 0, () => bookcase(q, 5.3, 4.3, 0.5, TALL, 3, 103))
   q.at([-8.35, 4.6, Z0 + 0.25], 0, () => bookcase(q, 3.9, 3.0, 0.5, [0.02, 0.76, 1.5, 2.24], 2, 104))
   q.at([3.3, 4.6, Z0 + 0.25], 0, () => bookcase(q, 13.9, 3.0, 0.5, [0.02, 0.76, 1.5, 2.24], 7, 105))
@@ -1041,7 +1170,7 @@ function interior(q: Pack, cols: PCol[]) {
   q.at([X - 0.25, 0, -7.25], -Math.PI / 2, () => bookcase(q, 8.8, 4.3, 0.5, TALL, 6, 110))
   q.at([-6.0, 0, Z1 - 0.25], Math.PI, () => bookcase(q, 4.4, 1.22, 0.5, [0.1, 0.64], 3, 111))
   // the gallery: a deck on brackets with a railing, cut round the chimney breast
-  for (const [a, b] of [[-X, -6.3], [-3.7, X]]) {
+  for (const [a, b] of READING_ROOM.GALLERY.runs) {
     q.box(b - a, 0.2, 1.2, COL.timber, [(a + b) / 2, 4.5, Z0 + 0.6])
     q.box(b - a, 0.07, 0.07, COL.timber, [(a + b) / 2, 5.45, Z0 + 1.17])
     q.box(b - a, 0.05, 0.05, COL.timber, [(a + b) / 2, 4.75, Z0 + 1.17])
@@ -1069,8 +1198,8 @@ function interior(q: Pack, cols: PCol[]) {
   q.torus(0.27, 0.015, Math.PI, COL.brass, [ISLAND.x + 0.2, 2.47, ISLAND.z], [0, Math.PI / 2, 0.4], [3, 12])
   cols.push(box(ISLAND.x, 0.53, ISLAND.z, ISLAND.w / 2, 0.53, ISLAND.d / 2))
   // reading tables with banker's lamps and open books
-  for (const [cx, cz, w, seed] of [[-2.2, -6.6, 3.2, 1], [6.2, -6.2, 3.0, 2]] as [number, number, number, number][]) {
-    const d = 1.1
+  for (const [i, [cx, cz, w]] of READING_ROOM.TABLES.entries()) {
+    const d = 1.1, seed = i + 1
     q.box(w, 0.07, d, COL.timber, [cx, 0.84, cz])
     for (const sx of [-1, 1]) for (const sz of [-1, 1]) q.box(0.09, 0.78, 0.09, COL.timber, [cx + sx * (w / 2 - 0.12), 0.45, cz + sz * (d / 2 - 0.1)])
     const n = Math.round(w / 1.05)
@@ -1085,7 +1214,7 @@ function interior(q: Pack, cols: PCol[]) {
     cols.push(box(cx, 0.44, cz, w / 2, 0.44, d / 2))
   }
   // the circulation desk by the door: a brass bell, a lamp, returns waiting to be shelved
-  const dx = 3.9, dz = -4.05
+  const { x: dx, z: dz } = READING_ROOM.DESK
   q.box(2.8, 1.0, 0.8, COL.timber, [dx, 0.56, dz])
   q.box(2.95, 0.07, 0.95, '#6e4a30', [dx, 1.09, dz])
   for (let i = 0; i < 5; i++) q.box(0.46, 0.7, 0.03, shade(COL.timber, 1.2), [dx - 1.12 + i * 0.56, 0.56, dz + 0.41])
@@ -1096,21 +1225,22 @@ function interior(q: Pack, cols: PCol[]) {
   bookStack(q, [dx - 0.35, 1.125, dz - 0.1], 3, 32)
   cols.push(box(dx, 0.55, dz, 1.45, 0.55, 0.45))
   // the card catalogue and a big globe on a stand
-  q.box(1.0, 1.3, 0.5, COL.shelf, [-3.0, 0.71, Z1 - 0.3])
+  const cat = READING_ROOM.CATALOGUE, globe = READING_ROOM.GLOBE, tree = READING_ROOM.TREE
+  q.box(1.0, 1.3, 0.5, COL.shelf, [cat.x, 0.71, cat.z])
   for (let i = 0; i < 4; i++) for (let j = 0; j < 4; j++) {
-    q.box(0.2, 0.24, 0.03, '#7a5236', [-3.36 + j * 0.24, 0.3 + i * 0.29, Z1 - 0.56])
-    q.box(0.06, 0.02, 0.03, COL.brass, [-3.36 + j * 0.24, 0.3 + i * 0.29, Z1 - 0.58])
+    q.box(0.2, 0.24, 0.03, '#7a5236', [cat.x - 0.36 + j * 0.24, 0.3 + i * 0.29, cat.z - 0.26])
+    q.box(0.06, 0.02, 0.03, COL.brass, [cat.x - 0.36 + j * 0.24, 0.3 + i * 0.29, cat.z - 0.28])
   }
-  cols.push(box(-3.0, 0.65, Z1 - 0.3, 0.5, 0.65, 0.25))
-  q.cyl(0.05, 0.3, 0.9, COL.timber, [-8.6, 0.51, -4.3], 0, 8)
-  q.blob(0.48, '#3f6e8a', [-8.6, 1.5, -4.3], [0.4, 0.3, 0.2], 1)
-  q.torus(0.53, 0.025, Math.PI, COL.brass, [-8.6, 1.5, -4.3], [0, 0.4, 0.4], [3, 16])
-  cols.push(cyl(-8.6, 0.9, -4.3, 0.5, 0.9))
+  cols.push(box(cat.x, 0.65, cat.z, 0.5, 0.65, 0.25))
+  q.cyl(0.05, 0.3, 0.9, COL.timber, [globe.x, 0.51, globe.z], 0, 8)
+  q.blob(0.48, '#3f6e8a', [globe.x, 1.5, globe.z], [0.4, 0.3, 0.2], 1)
+  q.torus(0.53, 0.025, Math.PI, COL.brass, [globe.x, 1.5, globe.z], [0, 0.4, 0.4], [3, 16])
+  cols.push(cyl(globe.x, 0.9, globe.z, 0.5, 0.9))
   // the Christmas tree by the bay window
-  christmasTree(q, [8.5, 0.06, -4.3], 3.4, 7)
-  cols.push(cyl(8.5, 1.0, -4.3, 0.95, 1.0))
+  christmasTree(q, [tree.x, 0.06, tree.z], tree.h, 7)
+  cols.push(cyl(tree.x, 1.0, tree.z, 0.95, 1.0))
   // iron chandeliers with candles
-  for (const [cx, cz] of [[-3.2, -7.6], [4.8, -7.6]]) {
+  for (const [cx, cz] of READING_ROOM.CHANDELIERS) {
     q.at([cx, 5.9, cz], 0, () => {
       q.beam([0, 0.8, 0], [0, H - 5.9, 0], 0.025, PAL.iron, 4)
       q.torus(0.9, 0.04, TAU, PAL.iron, [0, 0, 0], [Math.PI / 2, 0, 0], [4, 20])
@@ -1123,9 +1253,12 @@ function interior(q: Pack, cols: PCol[]) {
       }
     })
   }
-  // the shelving runs along the walls are solid
+  // the shelving runs along the walls are solid, but for the secret door's gap in the back run (its own collider,
+  // secretDoorFill, closes the gap while the door can't open)
+  const run = (X - SECRET.half) / 2
   cols.push(
-    box(0, 1.2, Z0 + 0.25, X, 1.2, 0.25),
+    box(-(SECRET.half + run), 1.2, Z0 + 0.25, run, 1.2, 0.25),
+    box(SECRET.half + run, 1.2, Z0 + 0.25, run, 1.2, 0.25),
     box(-X + 0.25, 1.2, ZC, 0.25, 1.2, (Z1 - Z0) / 2),
     box(X - 0.25, 1.2, -7.25, 0.25, 1.2, 4.45),
     box(-6.0, 0.62, Z1 - 0.25, 2.2, 0.62, 0.25),
@@ -1825,6 +1958,8 @@ function build(): LibraryParts {
     light: [FIRE.x, 1.4, FIRE.z + 2.4],
     labels,
     cols,
+    secretDoor: secretDoorLeaf(),
+    secretDoorFill: box(0, SECRET.h / 2, (SECRET.front + SECRET.back) / 2, SECRET.half, SECRET.h / 2, (SECRET.front - SECRET.back) / 2),
   }
 }
 

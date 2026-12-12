@@ -5,7 +5,7 @@
  * The geometry is built once (sectors/library/poi.ts) into a handful of merged meshes; this draws them, lights
  * the hearth and animates the flames and the chimney smoke.
  */
-import { useMemo, useRef } from 'react'
+import { useMemo, useRef, useState } from 'react'
 import { useFrame } from '@react-three/fiber'
 import { Text } from '@react-three/drei'
 import * as THREE from 'three'
@@ -13,7 +13,9 @@ import { Detail, FONT_BODY, FONT_DISPLAY, type HidingSpot } from './kit'
 import { type ColliderDef, FixedColliders, glowMaterial, propMaterial, propMaterialBare } from '../sectors/scatter'
 import { canopyMaterial } from '../sectors/library/mats'
 import { lumpGeo } from '../sectors/library/asm'
-import { LIBRARY_SPOTS, libraryParts, type PCol } from '../sectors/library/poi'
+import { LIBRARY_SPOTS, libraryParts, type PCol, type SecretDoor } from '../sectors/library/poi'
+import { Safe } from '../Safe'
+import { TesseractDoor } from '../../features/tesseract/Door'
 
 const r3 = (v: number) => Math.round(v * 1000) / 1000
 const at = (id: string, label: string, p: [number, number, number]): HidingSpot => ({ id, label, x: r3(p[0]), y: r3(p[1]), z: r3(p[2]) })
@@ -50,6 +52,30 @@ function poiDef(s: PCol): ColliderDef {
 function Colliders({ shapes }: { shapes: PCol[] }) {
   const defs = useMemo(() => shapes.map(poiDef), [shapes])
   return <FixedColliders colliders={defs} />
+}
+
+/**
+ * The secret door in the back bookcase: the tesseract feature draws and swings it (and closes its gap while the
+ * feature is off). If that ever fails, the leaf stands shut here with its gap's collider in.
+ */
+function SecretDoorSlot({ door, fill }: { door: SecretDoor; fill: PCol }) {
+  const [failed, setFailed] = useState(false)
+  const fillDefs = useMemo(() => [poiDef(fill)], [fill])
+  if (failed)
+    return (
+      <group name="tesseract-door">
+        <group position={door.hinge}>
+          {door.leaf.solid && <mesh name="tesseract-door-leaf" geometry={door.leaf.solid} material={propMaterialBare()} receiveShadow />}
+          <mesh name="tesseract-door-lever" geometry={door.lever.geo} material={propMaterialBare()} position={door.lever.at} rotation-x={door.lever.tilt} receiveShadow />
+        </group>
+        <FixedColliders colliders={fillDefs} />
+      </group>
+    )
+  return (
+    <Safe name="tesseract door" onError={() => setFailed(true)}>
+      <TesseractDoor door={door} fill={fillDefs} />
+    </Safe>
+  )
 }
 
 export function Library() {
@@ -114,6 +140,8 @@ export function Library() {
         {P.near.prop.glow && <mesh name="library-detail~glow" geometry={P.near.prop.glow} material={glowMaterial()} />}
         {P.inside.solid && <mesh name="library-reading-room" geometry={P.inside.solid} material={propMaterialBare()} receiveShadow />}
         {P.inside.glow && <mesh name="library-reading-room~glow" geometry={P.inside.glow} material={glowMaterial()} />}
+        <SecretDoorSlot door={P.secretDoor} fill={P.secretDoorFill} />
+
         {P.fires.map((f, i) => (
           <mesh
             key={i}
