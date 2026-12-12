@@ -220,8 +220,12 @@ export function movingPush(x: number, z: number, r: number, push: { x: number; z
       any = true
       let ox = 0
       let oz = 0
-      if (px < pz) ox = Math.sign(lx || 1) * px
-      else oz = Math.sign(lz || 1) * pz
+      if (px < pz) {
+        // an end face: out along the length and as far again to the side, a 45° wedge, so a box running into a capsule
+        // standing in its width sheds it to the side within hz + r of travel instead of carrying it ahead
+        ox = Math.sign(lx || 1) * px
+        oz = Math.sign(lz || 1) * px
+      } else oz = Math.sign(lz || 1) * pz
       // back to the world frame
       push.x += ox * c + oz * s
       push.z += -ox * s + oz * c
