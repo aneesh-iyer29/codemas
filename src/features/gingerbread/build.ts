@@ -182,14 +182,14 @@ const buildModule: ActivityModule<BuildParams> = {
       useBuildUi.setState({ tab: 3 })
     }
     lastDetail = undefined
-    // the station prompts' wording next time (Build or Decorate) comes from this visit's read once it lands: until
-    // then the editor still holds what it had before
-    let reading = false
+    // the station prompts' wording next time (Build or Decorate) comes from this visit's read once it lands, and only
+    // for the player it was read for: until then the editor still holds what it had before
+    let reader: string | null = null
     const detail = () => {
       const s = ed.getState()
       const uid = kernel.userId()
-      if (s.loading) reading = true
-      else if (reading && uid && !s.failed) setHasHouse(uid, !!s.baked)
+      if (s.loading) reader = uid
+      else if (reader && reader === uid && !s.failed) setHasHouse(uid, !!s.baked)
       const d = statusWord(s.status, s.loading)
       if (d === lastDetail) return
       lastDetail = d

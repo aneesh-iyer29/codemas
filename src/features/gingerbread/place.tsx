@@ -5,7 +5,8 @@
  * - the tent's art (tent.ts `buildTent`): one solid draw and one glow draw, no shadows cast;
  * - the idle stations' wall kits: one instanced draw, a kit on each turntable but the one the player decorates at;
  * - the tent's colliders (poles, table, shelves, lectern, cake stand);
- * - the four stand spots' prompts, which start build mode (§7 "Prompts"); build mode's chunk loads on the way in.
+ * - the four stand spots' prompts, which start build mode (§7 "Prompts"); build mode's chunk loads on the way in;
+ * - Gingerbread Lane beside it (LaneWorld.tsx), which starts and unloads by the player's distance.
  * Everything here is built once and disposed on unmount.
  */
 import { useEffect, useMemo } from 'react'
@@ -15,6 +16,7 @@ import { player } from '../../lib/runtime'
 import { groundHeight } from '../../world/shape'
 import { glowMaterial, StaticColliders } from '../../world/sectors/scatter'
 import { plain } from '../../world/sectors/bakery/mats'
+import GingerbreadLane from './LaneWorld'
 import { POI_X, POI_YAW, POI_Z, STAND_X, STATIONS, TURNTABLE_TOP, poiToWorld } from './plots'
 import { hasHouse, onTableStation, tableStation } from './table'
 import { buildTent, buildWallKit, tentColliders } from './tent'
@@ -102,11 +104,14 @@ export default function GingerbreadWorld() {
     }
   }, [])
   return (
-    <group name="gingerbread-tent-frame" position={[POI_X, POI_Y, POI_Z]} rotation={[0, POI_YAW, 0]}>
-      <primitive object={art.solid} />
-      <primitive object={art.glow} />
-      <primitive object={art.kits} />
-      <StaticColliders shapes={art.shapes} tag="gingerbread-tent" />
-    </group>
+    <>
+      <group name="gingerbread-tent-frame" position={[POI_X, POI_Y, POI_Z]} rotation={[0, POI_YAW, 0]}>
+        <primitive object={art.solid} />
+        <primitive object={art.glow} />
+        <primitive object={art.kits} />
+        <StaticColliders shapes={art.shapes} tag="gingerbread-tent" />
+      </group>
+      <GingerbreadLane />
+    </>
   )
 }

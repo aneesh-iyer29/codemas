@@ -11,11 +11,13 @@
  *   the rules' answer.
  * - `undo()`, `redo()`, `bake(name)`: as the HUD does them (bake resolves to the editor's result).
  * - `seats()`: each station's turntable and stand spot (world), rounded.
+ * - `lane()`: what stands on each lane plot (PLOTS order; null: empty), with why, and whether the feed has loaded.
  */
 import { activeId } from '../../activity'
 import { loadHouse, redo, undo } from './buildActions'
 import { DEG, stationWorld, view } from './buildState'
 import { gameEditor } from './editor'
+import { laneFeed } from './laneGame'
 import { STATIONS } from './plots'
 import { serializeHouse, sugarOf, type HouseBody } from './format'
 
@@ -80,6 +82,11 @@ export function install() {
             yaw: r2(st.yaw),
           }
         }),
+      lane: () => {
+        const f = laneFeed()
+        const plots = f.rows().map((r) => (r ? { owner: r.owner, name: r.name, reason: r.reason, hearts: r.hearts, hearted: r.hearted } : null))
+        return { loaded: f.loaded(), plots }
+      },
     },
   }
 }

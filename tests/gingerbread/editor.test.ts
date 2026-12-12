@@ -661,6 +661,46 @@ test('Esc on the draft card keeps editing the draft; unanswered, the card lets n
   assert.equal(c.s().sheet, 'draft', 'next time the card asks again')
 })
 
+test('under the card an undo back to the baked house deletes no draft; the question goes with the card', async () => {
+  const a = rig()
+  await a.s().open(1)
+  a.s().setKind(K.gumdrop)
+  a.s().place(spots(a.s().house, K.gumdrop, S.board, grid(-3, 3), grid(-3, 3))[0])
+  a.s().close()
+  const baked = starter('chalet')
+  const again = () => {
+    const r = rig({ mine: row(baked, 3) })
+    for (const [key, v] of a.store) r.store.set(key, v)
+    return r
+  }
+  // with the card up, a piece placed and taken back leaves the baked house on the table: the draft must outlive the
+  // autosave and leaving (the delete that clears a draft equal to the baked house must not run under the card)
+  const b = again()
+  const stored = JSON.stringify(b.draft())
+  await b.s().open(1)
+  assert.equal(b.s().sheet, 'draft')
+  b.s().setKind(K.gumdrop)
+  b.s().place(spots(b.s().house, K.gumdrop, S.board, grid(-3, 3), grid(-3, 3))[1])
+  b.s().undoOp()
+  assert.equal(houseHash(b.s().house), houseHash(baked))
+  b.fire()
+  assert.equal(JSON.stringify(b.draft()), stored, 'the autosave deleted the draft under the card')
+  b.s().close()
+  assert.equal(JSON.stringify(b.draft()), stored, 'leaving deleted it')
+  // another sheet or a starter takes the card away: its question goes too, and the autosave writes again
+  for (const off of [(s: ReturnType<typeof b.s>) => s.setSheet('name'), (s: ReturnType<typeof b.s>) => s.applyStarter('cottage')]) {
+    const c = again()
+    await c.s().open(1)
+    assert.equal(c.s().sheet, 'draft')
+    off(c.s())
+    assert.equal(c.s().pending, null, 'the card went, its question stayed')
+    c.s().setKind(K.gumdrop)
+    c.s().place(spots(c.s().house, K.gumdrop, S.board, grid(-3, 3), grid(-3, 3))[2])
+    c.fire()
+    assert.equal(houseHash(parseHouse((c.draft() as { house: unknown }).house)!), houseHash(c.s().house), 'the autosave stayed off')
+  }
+})
+
 test('the draft card never forgets the draft of a player it was not opened for', async () => {
   const r = rig({ user: 'local-a', rows: [row(starter('chalet'), 3, 'Mint Nook', 'local-a')] })
   await r.s().open(1)

@@ -513,6 +513,8 @@ function colorAt(x: number, z: number, r: number, off: number, out: THREE.Color)
 function pinesAt(x: number, z: number, r: number, off: number) {
   const border = smoothstep(0.19, 0.245, Math.abs(off)) * smoothstep(150, 230, r)
   if (border <= 0) return 0
+  // Gingerbread Lane's strip along the path (features/gingerbread/plots.ts): no pines, whatever the border does
+  if (r > 240 && r < 300 && Math.abs(Math.sin(off) * r) < 14) return 0
   if (r > 600) return 0.05 * border
   if (riverAt(x, z) && RQ.d < RQ.w + 14) return 0
   if (Math.hypot(x - VILLAGE.x, z - VILLAGE.z) < VILLAGE.R + 12) return 0

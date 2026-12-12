@@ -20,6 +20,7 @@ import { create, type StoreApi, type UseBoundStore } from 'zustand'
 import { kernel, sendActivityEvent } from '../../activity'
 import type { LocalKV } from '../../lib/kv'
 import { gingerbreadApi } from './api'
+import { bakedHere } from './bakes'
 import {
   AUTOSAVE_MS,
   BAKE_COOLDOWN,
@@ -99,7 +100,10 @@ export interface EditorState {
   undo: Op[]
   redo: Op[]
   sheet: Sheet
-  /** The draft from last time while the draft card asks about it. */
+  /**
+   * The draft from last time while the draft card asks about it, and only then: any way off the card but its answers
+   * (another sheet, a starter) forgets the question, and the autosave resumes.
+   */
   pending: HouseBody | null
   /** open() is reading the player's house: the table on show is about to be replaced (the view drops a drag). */
   loading: boolean
@@ -384,7 +388,7 @@ export function createEditor(deps: EditorDeps): UseBoundStore<StoreApi<EditorSta
         set({ kind, extra: ex })
       },
       setSheet(sheet) {
-        set({ sheet })
+        set(sheet === 'draft' ? { sheet } : { sheet, pending: null })
       },
 
       preview(hit, fine = false, to) {
@@ -477,7 +481,7 @@ export function createEditor(deps: EditorDeps): UseBoundStore<StoreApi<EditorSta
         return { removed: r.removed.length }
       },
       applyStarter(kind) {
-        push({ t: 'replace', before: get().house, after: starter(kind) }, { selected: null, sheet: null })
+        push({ t: 'replace', before: get().house, after: starter(kind) }, { selected: null, sheet: null, pending: null })
       },
 
       keepDraft() {
@@ -582,7 +586,11 @@ export function gameEditor(): UseBoundStore<StoreApi<EditorState>> {
       return () => clearTimeout(t)
     },
     now: () => Date.now(),
-    event: sendActivityEvent,
+    event: (name, payload) => {
+      sendActivityEvent(name, payload)
+      // the lane in this tab reads again at once (other players hear the event)
+      if (name === 'gb') bakedHere()
+    },
     onUser: (cb) => kernel.onUser(cb),
   }))
 }

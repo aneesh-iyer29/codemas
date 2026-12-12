@@ -23,6 +23,7 @@ import * as LM from './bakery/landmarks'
 import { candy, choco, crystal, frost, plain, pour, pourMatte, pourTime, puff } from './bakery/mats'
 import { meshHeight, ribbon } from './bakery/ribbon'
 import { clearCorridor, clearSpans, pointsClear, propBox } from './bakery/corridor'
+import { clearLane, laneOn, type LaneCleared } from './bakery/laneClear'
 import { HOUR, makeLayout, type Layout } from './bakery/layout'
 
 export { HOUR }
@@ -295,7 +296,20 @@ export function placedParts(L: Layout) {
     shapes,
   )
   for (const e of fam) e.items = cleared.items[e.name]
-  return { fam, grotto, lamp, lamps: cleared.items.lamps, shapes: cleared.shapes, removed: cleared.removed }
+  // with the gingerbread feature on, Gingerbread Lane's plots and posts are cleared too (bakery/laneClear.ts); the lamps
+  // stay, framing the lane
+  let shapesKept = cleared.shapes
+  let lane: LaneCleared['removed'] | null = null
+  if (laneOn()) {
+    const c = clearLane(Object.fromEntries(fam.map((e) => [e.name, e.items])), Object.fromEntries(fam.map((e) => [e.name, propBox(e.prop)])), shapesKept)
+    for (const e of fam) e.items = c.items[e.name]
+    shapesKept = c.shapes
+    lane = c.removed
+  }
+  // a pinwheel's head spins apart from its stick (the critters): it goes where its stick went
+  const sticks = new Set((fam.find((e) => e.name === 'pinSticks')?.items ?? []).map((it) => `${it.x},${it.z}`))
+  const pinwheels = L.critters.pinwheels.filter((p) => sticks.has(`${p.x},${p.z}`))
+  return { fam, grotto, lamp, lamps: cleared.items.lamps, shapes: shapesKept, removed: cleared.removed, lane, pinwheels }
 }
 
 export function BakerySector() {
@@ -303,7 +317,7 @@ export function BakerySector() {
   useGroundGridCheck()
 
   const built = useMemo(() => {
-    const { fam, grotto, lamp, lamps, shapes } = placedParts(L)
+    const { fam, grotto, lamp, lamps, shapes, pinwheels } = placedParts(L)
     const cup = LM.giantCupcake()
     const gumball = LM.gumballMachine()
     // the plunge pool (world space): its streaks fan out from where the curtain meets it
@@ -314,6 +328,7 @@ export function BakerySector() {
       fam,
       shapes,
       lamps,
+      pinwheels,
       arch: LM.caneArch(),
       cup,
       grotto,
@@ -349,6 +364,7 @@ export function BakerySector() {
 
   // ---- critters ----------------------------------------------------------------------------------------------------
   const C = L.critters
+  const pinwheels = built.pinwheels
   const nMice = C.mice.reduce((a, g) => a + g.n, 0)
   const nFlies = C.flies.reduce((a, g) => a + g.n, 0)
   const nSwallows = C.flocks.reduce((a, g) => a + g.n, 0)
@@ -498,8 +514,8 @@ export function BakerySector() {
       const pw = pins.current
       if (pw) {
         let dirty = false
-        for (let i = 0; i < C.pinwheels.length; i++) {
-          const p = C.pinwheels[i]
+        for (let i = 0; i < pinwheels.length; i++) {
+          const p = pinwheels[i]
           if (!force && !near(cam, p.x, p.z, 200)) continue
           _o.position.set(p.x, p.y, p.z)
           _o.rotation.set(0, p.ry, t * (2.4 + (i % 3) * 0.8) * (i % 2 ? 1 : -1))
@@ -516,7 +532,7 @@ export function BakerySector() {
         fl.scale.set(w, 1 + Math.sin(t * 7.7) * 0.18 + Math.sin(t * 17) * 0.08, w)
       }
     }
-  }, [C])
+  }, [C, pinwheels])
 
   useLayoutEffect(() => {
     // per-instance colours (accent parts take them), then put every critter in place once
@@ -527,9 +543,9 @@ export function BakerySector() {
     }
     paint(flies.current, nFlies, (i) => PALETTE_FLY[(i * 7) % PALETTE_FLY.length])
     paint(birds.current, C.perches.length, (i) => C.perches[i].color)
-    paint(pins.current, C.pinwheels.length, (i) => C.pinwheels[i].color || PALETTE_PIN[i % PALETTE_PIN.length])
+    paint(pins.current, pinwheels.length, (i) => pinwheels[i].color || PALETTE_PIN[i % PALETTE_PIN.length])
     animate(0, _cam0, true)
-  }, [animate, C, nFlies])
+  }, [animate, C, nFlies, pinwheels])
 
   useFrame(({ clock, camera }) => {
     const t = clock.elapsedTime
@@ -618,7 +634,7 @@ export function BakerySector() {
       <instancedMesh ref={birds} name="air-songbirds" args={[bird.solid!, plain(), Math.max(1, C.perches.length)]} frustumCulled={false} />
       <instancedMesh ref={swallows} name="air-swallows" args={[swallow.solid!, plain(), Math.max(1, nSwallows)]} frustumCulled={false} />
       <instancedMesh ref={smoke} name="air-smoke" args={[PR.puffGeo(), puff(), Math.max(1, nSmoke)]} frustumCulled={false} />
-      <instancedMesh ref={pins} name="air-pinwheels" args={[pin.solid!, candy(), Math.max(1, C.pinwheels.length)]} frustumCulled={false} />
+      <instancedMesh ref={pins} name="air-pinwheels" args={[pin.solid!, candy(), Math.max(1, pinwheels.length)]} frustumCulled={false} />
     </group>
   )
 }
