@@ -16,7 +16,7 @@
 import * as THREE from 'three'
 import { Asm, type ColorFn, type V3 } from '../../world/sectors/library/asm'
 import { READING_ROOM } from '../../world/sectors/library/poi'
-import { BAND, BOARD_T, UPRIGHT_W, WALL_H } from './books'
+import { BAND, BOARD_T, GAP_GLOW, UPRIGHT_W, WALL_H } from './books'
 import { BAY, cellHash, GAP, HALF, O, PERIOD, ROWS, TIER_TOP, TILE, WALL_DEPTH } from './lattice'
 
 /** The room floor (the floor slab's top) in a cell's frame. */
@@ -235,6 +235,13 @@ function slabs(a: Asm) {
   a.box(5.6, 0.02, 2.8, bake(C.rug, INSIDE, 1.1), room(1.0, 0.04, -8.0))
 }
 
+/** The glow on the breast's back: the fire's colour at the floor, the far tier's gap amber at the lintel, dim at the top. */
+const HEARTH_BACK = {
+  hot: new THREE.Color('#ff9a48'),
+  warm: new THREE.Color(GAP_GLOW).multiplyScalar(0.8),
+  top: new THREE.Color(GAP_GLOW).multiplyScalar(0.3),
+}
+
 /** The hearth as the real one stands (poi.ts): stone piers and lintel, the breast to the ceiling, the mantel, embers. */
 function hearth(a: Asm) {
   const x = READING_ROOM.FIRE.x - O.x
@@ -250,6 +257,19 @@ function hearth(a: Asm) {
   for (const s of [-1, 1]) {
     a.cyl(0.05, 0.05, 0.28, bake(C.cream), [x + s * 1.6, FY + 2.11, backZ(0.75)], 0, 6)
     gem(a, [0.04, 0.07, 0.04], C.candle, [x + s * 1.6, FY + 2.31, backZ(0.75)], 3)
+  }
+  // from the corridor behind, the breast's back glows with the fire through the shelves (the design's arrival): two
+  // quads facing out just behind the boards, over the piers and lintel then the breast, hottest at the firebox
+  const top = 1.62 + 0.45 / 2
+  const warm: ColorFn = (p, _n, out) => {
+    const h = p.y - FY
+    if (h <= top) out.copy(HEARTH_BACK.hot).lerp(HEARTH_BACK.warm, h / top)
+    else out.copy(HEARTH_BACK.warm).lerp(HEARTH_BACK.top, (h - top) / (WALL_H - top))
+  }
+  const back: [number, number, number][] = [[3.2, 0, top], [2.6, top, WALL_H]]
+  for (const [w, y0, y1] of back) {
+    _gm.makeRotationY(Math.PI).setPosition(x, FY + (y0 + y1) / 2, backZ(0.012))
+    a.add(new THREE.PlaneGeometry(w, y1 - y0), warm, { glow: true, intensity: 1 }, _gm)
   }
 }
 

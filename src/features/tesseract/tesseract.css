@@ -15,6 +15,12 @@
 .tess-keys { display: inline-flex; gap: 3px; }
 .tess-keys kbd { min-width: 20px; height: 20px; padding: 0 5px; font-size: 11px; }
 
+/* a phone held sideways: the framework hangs the card under the capsule row, about 78 px above the hint (activity.css),
+   so the card keeps only its first row, the design's own touch line */
+@media (max-height: 560px) {
+  .act-shell[data-touch] .tess-rows li + li { display: none; }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .tess-card, .tess-card[data-leaving] { animation: none; }
 }
