@@ -1,0 +1,35 @@
+/* The visitors' book card (BookCard.tsx; springs.md §7.1): bottom centre, 144 px up, 320 px wide, a glass panel, the
+   same place the activity card host takes. Lives in the springs chunk with the feature's Hud. */
+
+.sp-book {
+  position: fixed; left: 50%; bottom: calc(144px + env(safe-area-inset-bottom, 0px)); translate: -50% 0;
+  width: min(320px, calc(100vw - 32px));
+  padding: 12px 14px 14px; color: var(--text); font: 400 13px/1.4 var(--font);
+  animation: sp-book-in 200ms var(--ease-panel) backwards;
+}
+@keyframes sp-book-in { from { opacity: 0; transform: translateY(6px); } }
+
+.sp-book-head { display: flex; align-items: center; gap: 8px; min-height: 30px; margin-bottom: 4px; }
+.sp-book-title { flex: 1 1 auto; min-width: 0; margin: 0; font-size: 17px; line-height: 1.25; }
+.sp-book-x {
+  flex: none; width: 30px; height: 30px; display: grid; place-items: center; border: 0; border-radius: 50%;
+  background: var(--fill); color: var(--text-2); cursor: pointer;
+  transition: background-color 120ms ease-out, color 120ms ease-out, transform 100ms ease-out;
+}
+.sp-book-x:hover { background: var(--fill-2); color: var(--text); }
+.sp-book-x:active { transform: scale(0.94); }
+.sp-book-line { margin: 0; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.sp-book-line + .sp-book-line { margin-top: 2px; }
+.sp-book-wait { color: var(--text-3); }
+
+/* touch: above the prompt, which sits at 200 px there, as the activity card host stands; a phone held sideways has no
+   room above it, so the card hangs under the menu button's row instead */
+html[data-touch-layer] .sp-book { bottom: calc(276px + env(safe-area-inset-bottom, 0px)); }
+html[data-touch-layer] .sp-book-x { width: 44px; height: 44px; margin: -7px -7px -7px 0; }
+@media (max-height: 560px) {
+  html[data-touch-layer] .sp-book { top: calc(16px + 48px + 10px + env(safe-area-inset-top, 0px)); bottom: auto; }
+}
+
+@media (prefers-reduced-motion: reduce) { .sp-book { animation: none; } }
+@media (prefers-contrast: more) { .sp-book-wait { color: var(--text); } }
+@media (forced-colors: active) { .sp-book-x { border: 1px solid ButtonText; } }
