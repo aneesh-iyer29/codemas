@@ -433,6 +433,37 @@ kbd, .key {
   box-shadow: inset 0 0 0 0.5px rgb(0 0 0 / 0.1), inset 0 1px 3px rgb(0 0 0 / 0.04);
   font: 400 16.5px/1.8 var(--font-mono); letter-spacing: 0.05em; white-space: pre-wrap; word-break: break-word; color: var(--text);
 }
+/* the question's words above its typing grid */
+.question-intro { margin: 0 0 12px; line-height: 1.55; text-wrap: pretty; white-space: pre-line; }
+/* The typing grid: the ciphertext on the same paper as .cipher, a box under each symbol. */
+.cgrid {
+  margin: 0 0 16px; padding: 16px 18px 12px; border-radius: 10px; background: rgb(255 255 255 / 0.74);
+  box-shadow: inset 0 0 0 0.5px rgb(0 0 0 / 0.1), inset 0 1px 3px rgb(0 0 0 / 0.04);
+}
+.cgrid-text { display: flex; flex-wrap: wrap; gap: 14px 18px; }
+.cgrid-hill .cgrid-text { gap: 14px 12px; }
+.cgrid-group { display: inline-flex; gap: 3px; }
+.cgrid-checkerboard .cgrid-group, .cgrid-nihilist .cgrid-group { gap: 6px; }
+.cgrid-cell { display: inline-flex; flex-direction: column; align-items: center; gap: 3px; min-width: 22px; }
+.cgrid-label { font: 600 15px/1 var(--font-mono); color: var(--text); letter-spacing: 0.04em; }
+.cgrid-cell.punct { justify-content: flex-start; min-width: 10px; }
+.cgrid-cell input, .cgrid-table input {
+  width: 22px; height: 26px; padding: 0; border: 0; border-bottom: 1.5px solid rgb(0 0 0 / 0.28); border-radius: 3px 3px 0 0;
+  background: rgb(0 0 0 / 0.035); text-align: center; font: 600 15px/1 var(--font-mono); color: var(--accent-strong);
+  text-transform: uppercase; caret-color: var(--accent-strong);
+}
+.cgrid-checkerboard .cgrid-cell input, .cgrid-nihilist .cgrid-cell input { width: 28px; }
+.cgrid-cell input:focus-visible, .cgrid-table input:focus-visible { outline: 2px solid var(--accent-strong); outline-offset: 1px; }
+.cgrid-cell.same input { background: color-mix(in srgb, var(--accent-strong) 14%, transparent); border-bottom-color: var(--accent-strong); }
+.cgrid-table-wrap { margin-top: 16px; overflow-x: auto; }
+.cgrid-table { border-collapse: collapse; font: 500 12.5px/1 var(--font-mono); }
+.cgrid-table th { padding: 4px 8px 4px 0; text-align: left; font: 500 12px/1 var(--font); color: var(--text-2); white-space: nowrap; }
+.cgrid-table td { width: 24px; min-width: 24px; padding: 3px 1px; text-align: center; color: var(--text); }
+.cgrid-table td.num { color: var(--text-2); font-variant-numeric: tabular-nums; }
+.cgrid-table input { width: 20px; height: 22px; font-size: 13px; }
+.cgrid-key { display: flex; align-items: center; gap: 10px; margin-top: 14px; font-size: 13px; color: var(--text-2); }
+.cgrid-key input { flex: 1; max-width: 340px; height: 30px; padding: 0 10px; border: 0; border-radius: 7px; background: rgb(0 0 0 / 0.05); font: 500 13.5px/1 var(--font-mono); color: var(--text); }
+.cgrid-hint { margin: 12px 0 0; font-size: 12.5px; color: var(--text-2); }
 .loading-line { color: var(--text-2); padding: 18px 0; }
 /* The note inside a present stays a sheet of paper. */
 .clue-card {

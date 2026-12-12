@@ -7,6 +7,7 @@ import { useGame, type Modal as WindowState } from '../lib/store'
 import type { LeaderRow, Question } from '../lib/types'
 import { CheckGlyph, CloseGlyph, DocGlyph, PrintGlyph, TrophyGlyph } from './icons'
 import { ProfileForm } from './ProfileForm'
+import { parsePrompt, QuestionBody } from './CipherGrid'
 import { usePresence } from './presence'
 
 const FOCUSABLE = 'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
@@ -118,7 +119,7 @@ function printQuestion(q: Question) {
 </style></head><body>
 <h1>${esc(q.title)}</h1>
 <p class="meta">Codemas, Day ${q.day}, released ${esc(dayDateLabel(q.day))}</p>
-<pre>${esc(q.prompt)}</pre>
+<pre>${esc(parsePrompt(q.prompt).text)}</pre>
 <div class="work">Work space</div>
 <script>window.onload = () => setTimeout(() => window.print(), 150)</script>
 </body></html>`)
@@ -172,6 +173,15 @@ function QuestionModal({ day }: { day: number }) {
   const [message, setMessage] = useState('')
   const [shake, setShake] = useState(0)
   const inputRef = useRef<HTMLInputElement>(null)
+  // the typing grid, where the question has one, writes into the answer box
+  const fromGrid = useCallback(
+    (t: string) => {
+      setGuess(t)
+      drafts.set(day, t)
+      setStatus((s) => (s === 'checking' ? s : 'idle'))
+    },
+    [day],
+  )
 
   useEffect(() => {
     backend
@@ -237,7 +247,7 @@ function QuestionModal({ day }: { day: number }) {
               <DocGlyph size={16} /> Reference sheet
             </a>
           </div>
-          <pre className="cipher">{question.prompt}</pre>
+          <QuestionBody day={day} prompt={question.prompt} onGridText={fromGrid} />
         </>
       ) : (
         !message && <div className="loading-line">Opening the envelope…</div>
@@ -260,7 +270,7 @@ function QuestionModal({ day }: { day: number }) {
                 drafts.set(day, e.target.value)
                 if (status !== 'checking') setStatus('idle')
               }}
-              placeholder="Type the plaintext"
+              placeholder={question && parsePrompt(question.prompt).grid?.keywords ? 'Type both keywords' : 'Type the plaintext'}
               autoComplete="off"
               spellCheck={false}
               aria-invalid={status === 'wrong'}
