@@ -9,6 +9,7 @@ import * as THREE from 'three'
 import { type Bag, bag, box, cone, cyl, octa, plane, sphere } from './geo'
 import type { Prop } from '../scatter'
 import { rng } from './util'
+import { FACE, faceOutline } from './hall'
 
 type V3 = [number, number, number]
 const col = (c: THREE.ColorRepresentation) => new THREE.Color(c)
@@ -360,21 +361,14 @@ function inside(poly: [number, number][], x: number, y: number) {
 }
 
 /**
- * The snow pile's face: a soft rounded slab (outline ~6.4 × 4.6 m, extruded with a bevel) with the child-shaped
- * hole punched through it (its feet `holeY` above the base), the hole's walls shaded blue, and a dark back plate
- * set `depth` m behind the face. Local frame: face toward +Z, base at y = 0.
+ * The snow pile's face: a soft rounded slab (hall.ts FACE: its outline 6.6 m across and FACE.H tall, extruded with a
+ * bevel) with the child-shaped hole punched through it (its feet `holeY` above the base), the hole's walls shaded blue,
+ * and a darker back plate set `depth` m behind the face. Local frame: face toward +Z, base at y = 0.
  */
 export const FACE_Z = 0.59
 export function pileFace(holeY = 0.9, depth = 1.35) {
-  const W = 3.3, H = 4.7
-  const outline: THREE.Vector2[] = []
-  for (let i = 0; i <= 28; i++) {
-    const t = Math.PI * (i / 28)
-    const c = Math.cos(t), s = Math.sin(t)
-    const x = Math.sign(c) * Math.pow(Math.abs(c), 0.7) * W * (1 + 0.04 * Math.sin(i * 1.7))
-    const y = Math.pow(s, 0.8) * H * (1 + 0.03 * Math.sin(i * 2.3))
-    outline.push(new THREE.Vector2(x, y))
-  }
+  const W = FACE.W, H = FACE.H
+  const outline = faceOutline(28).map(([x, y]) => new THREE.Vector2(x, y))
   const shape = new THREE.Shape(outline)
   const child = childOutline().map(([x, y]) => [x, y + holeY] as [number, number])
   shape.holes.push(new THREE.Path(child.map(([x, y]) => new THREE.Vector2(x, y))))
@@ -386,7 +380,8 @@ export function pileFace(holeY = 0.9, depth = 1.35) {
   g.computeVertexNormals()
   const p = g.attributes.position
   const c = new Float32Array(p.count * 3)
-  const lo = col(PAL2.snowShade), hi = col(PAL2.snow), hole = col('#8fb0dc'), tmp = new THREE.Color()
+  // a bright face round a deep blue hole, so the hole reads from the pillar tops
+  const lo = col('#d6e2f1'), hi = col('#f4f7fb'), hole = col('#7fa6d6'), tmp = new THREE.Color()
   // the hole's walls (and the rim just round it) take the blue of a deep shadow
   const near = child.map(([x, y]) => [x * 1.0, y] as [number, number])
   for (let i = 0; i < p.count; i++) {
@@ -405,7 +400,7 @@ export function pileFace(holeY = 0.9, depth = 1.35) {
   bk.translate(0, 0, FACE_Z - depth)
   bk.computeVertexNormals()
   const bc = new Float32Array(bk.attributes.position.count * 3)
-  const deep = col('#6f8fc4')
+  const deep = col('#6a92c8')
   for (let i = 0; i < bk.attributes.position.count; i++) {
     bc[i * 3] = deep.r
     bc[i * 3 + 1] = deep.g

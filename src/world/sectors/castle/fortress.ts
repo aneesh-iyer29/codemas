@@ -27,19 +27,26 @@ import { railBlocked } from '../../rail/route'
 import { railClear } from '../../rail/clear'
 import { crystalCrown, crystalWall, Facets, frozenShip, hipRoof, PAL2, pileFace, shaft, snowflake, snowPillar, spire } from './palace'
 import { crystalCore } from './landmarks'
+import { FACE, HALL, PILE, PILE_LUMPS, pilePieces, pileToCastle, pillarCol, PILLARS } from './hall'
+
+export { HALL, PILLARS } from './hall'
 
 type V3 = [number, number, number]
-export type Collider = { kind: 'box'; x: number; y: number; z: number; hx: number; hy: number; hz: number; rx?: number; ry?: number } | { kind: 'cyl'; x: number; y: number; z: number; r: number; hh: number }
+/**
+ * A collider for IceCastle.tsx (y is the centre): a box turns by ry about Y, then leans by rx about its own X (Euler
+ * order YXZ); a hull is its points (x y z flat) about (x, y, z), turned the same way, and a mesh its triangles.
+ */
+export type Collider =
+  | { kind: 'box'; x: number; y: number; z: number; hx: number; hy: number; hz: number; rx?: number; ry?: number }
+  | { kind: 'cyl'; x: number; y: number; z: number; r: number; hh: number }
+  | { kind: 'hull'; x: number; y: number; z: number; rx?: number; ry: number; points: Float32Array }
+  | { kind: 'mesh'; x: number; y: number; z: number; ry: number; points: Float32Array; index: Uint32Array }
 
 export const CASTLE = { WH: 7, T: 1.6, X: 15.7, ZF: 16, GATE: 2.3, TOWER_R: 2.4, TOWER_H: 12, GT_X: 5.2, GT_R: 2.2, GT_H: 11.5, MOAT0: 34, MOAT1: 38 }
-/** the great hall: inside x ±HX, z Z0…Z1, floor at F, walls T thick, the vault springs H above the floor */
-export const HALL = { HX: 15, Z0: -23.6, Z1: -4.6, T: 1.4, F: 1.8, H: 10.5, DOOR: 2.6, DOOR_H: 6.8, RISE: 3.4 }
 /** where the hiding spots are (IceCastle.SPOTS uses these) */
 export const ALCOVE = { x: 9.0, z: CASTLE.ZF + 0.42, sill: 0.5 }
 export const THRONE = { x: 12.9, z: -11, y: HALL.F + 0.6 }
 export const FOUNTAIN = { z: 9.0, water: 0.42, R: 2.78 }
-/** the snow pillars (crowns 1–6 m above the hall floor, 3.3 m apart: a 1 m step and a 1.3 m gap each) */
-export const PILLARS = [1, 2, 3, 4, 5, 6].map((h, i) => ({ x: -12.4 + i * 3.3, z: -20.2, h, r: 1.0 }))
 /** the hall's one light (castle-local) */
 export const HALL_LIGHT: V3 = [0, HALL.F + 8.0, -13.4]
 
@@ -452,48 +459,47 @@ export function buildFortress() {
     // the snow pillars: soft rounded columns of snow, 1 m to 6 m, each a jump from the last
     for (const [i, p] of PILLARS.entries()) {
       snow.add(snowPillar(p.h, p.r, i + 1), '#b9cff0', { pos: [p.x, F, p.z], rot: [0, i * 1.3, 0], top: '#ffffff' })
-      cols.push({ kind: 'cyl', x: p.x, y: F + (p.h - 0.14) / 2, z: p.z, r: p.r - 0.04, hh: (p.h - 0.14) / 2 })
+      const pc = pillarCol(i)
+      cols.push({ kind: 'cyl', x: p.x, y: F + pc.top / 2, z: p.z, r: pc.r, hh: pc.top / 2 })
       snow.add(dome(1, 10, 3), '#dfeaf8', { pos: [p.x + 0.5, F, p.z + 0.9], scale: [0.7, 0.12, 0.5], top: '#ffffff' })
     }
-    // the snow pile past the tallest, with a child-shaped hole punched into its face
+    // the snow pile past the tallest, with a child-shaped hole punched into its face, turned to face P6 and leaning back
+    // (hall.ts PILE: placed so a walk off P6's top goes into the hole and a jump off it lands on the pile)
     {
-      const P = { x: 7.5, z: -18.2 }, yaw = Math.atan2(-0.8, 0.6)
-      const holeY = 0.9
-      const pf = pileFace(holeY, 1.4)
-      const lp = (lx: number, lz: number): [number, number] => [P.x + lx * Math.cos(yaw) + lz * Math.sin(yaw), P.z - lx * Math.sin(yaw) + lz * Math.cos(yaw)]
-      _m.compose(_v.set(P.x, F, P.z), _q.setFromEuler(_e.set(-0.12, yaw, 0, 'YXZ')), _s.set(1, 1, 1))
+      const { slot, yaw, tilt, ZF } = PILE
+      const p3: V3 = [0, 0, 0]
+      // the slab stands SINK into the floor, so its front edge, leaning back, never lifts off it
+      const SINK = FACE.SINK
+      const pf = pileFace(PILE.holeY + SINK, slot.d)
+      pileToCastle(0, -SINK, 0, p3)
+      _m.compose(_v.set(p3[0], F + p3[1], p3[2]), _q.setFromEuler(_e.set(-tilt, yaw, 0, 'YXZ')), _s.set(1, 1, 1))
       snow.raw(pf.face, false, _m)
       snow.raw(pf.back, false, _m)
-      // the body round it: big soft lumps behind, beside and above the face (never in front of the hole)
-      for (const [lx, ly, lz, sx, sy, sz] of [
-        [0, 1.6, -3.5, 3.1, 2.6, 2.6], [-2.3, 1.0, -2.2, 2.0, 1.9, 2.2], [2.4, 0.9, -2.0, 2.0, 1.8, 2.2], [-3.0, 0.6, -0.5, 1.5, 1.6, 1.6],
-        [3.1, 0.5, -0.4, 1.5, 1.5, 1.5], [0, 4.0, -1.7, 2.3, 1.4, 1.8], [-1.6, 3.3, -2.2, 1.6, 1.3, 1.5], [1.7, 3.0, -2.1, 1.6, 1.3, 1.5], [0, 0.0, -5.2, 2.6, 1.2, 1.4],
-      ] as const) {
-        const [x, z] = lp(lx, lz)
-        snow.add(sphere(1, 16, 10), '#c6d8f2', { pos: [x, F + ly, z], scale: [sx, sy, sz], rot: [0, yaw, 0], top: '#ffffff' })
+      // the body round it: soft lumps behind, beside and above the face (never in front of the hole)
+      for (const [lx, ly, lz, sx, sy, sz] of PILE_LUMPS) {
+        pileToCastle(lx, 0, lz, p3, false)
+        snow.add(sphere(1, 16, 10), '#dbe7f5', { pos: [p3[0], F + ly, p3[2]], scale: [sx, sy, sz], rot: [0, yaw, 0], top: '#f6f9fd' })
       }
       // snow knocked out of the hole: chunks and a spill on the floor in front
       for (let i = 0; i < 14; i++) {
-        const [x, z] = lp((rand() - 0.5) * 3.6, 1.0 + rand() * 2.6)
+        pileToCastle((rand() - 0.5) * 3.6, 0, ZF + 0.3 + rand() * 2.2, p3, false)
         const r = 0.12 + rand() * 0.22
-        snow.add(sphere(1, 7, 5), '#e4eefa', { pos: [x, F + r * 0.4, z], scale: [r * 1.3, r, r], top: '#ffffff' })
+        snow.add(sphere(1, 7, 5), '#e4eefa', { pos: [p3[0], F + r * 0.4, p3[2]], scale: [r * 1.3, r, r], top: '#ffffff' })
       }
-      for (const [lx, lz, s] of [[0.0, 1.3, 1.0], [-1.2, 1.9, 0.6], [1.0, 2.3, 0.5]] as const) {
-        const [x, z] = lp(lx, lz)
-        snow.add(dome(1, 12, 4), '#dfeaf8', { pos: [x, F, z], scale: [1.3 * s, 0.32 * s, 0.9 * s], rot: [0, yaw, 0], top: '#ffffff' })
+      for (const [lx, lz, s] of [[0.0, 0.7, 1.0], [-1.2, 1.2, 0.6], [1.0, 1.5, 0.5]] as const) {
+        pileToCastle(lx, 0, ZF + lz, p3, false)
+        snow.add(dome(1, 12, 4), '#dfeaf8', { pos: [p3[0], F, p3[2]], scale: [1.3 * s, 0.32 * s, 0.9 * s], rot: [0, yaw, 0], top: '#ffffff' })
       }
-      // colliders round the hole (never inside it): below, left, right, above, and the body behind
-      const cbox = (lx: number, y0: number, y1: number, lz: number, hx: number, hz: number) => {
-        const [x, z] = lp(lx, lz)
-        boxCol(x, F + y0, F + y1, z, hx, hz, yaw)
-      }
-      cbox(0, 0, holeY, 0, 2.9, 0.6)
-      cbox(-1.95, holeY, 3.9, 0, 1.2, 0.6)
-      cbox(1.95, holeY, 3.9, 0, 1.2, 0.6)
-      cbox(0, holeY + 1.85, 4.2, 0, 0.76, 0.6)
-      for (const [lx, lz, r, h] of [[0, -3.3, 2.7, 4.8], [-3.0, -0.6, 1.3, 2.2], [3.1, -0.5, 1.3, 2.0]] as const) {
-        const [x, z] = lp(lx, lz)
-        cols.push({ kind: 'cyl', x, y: F + h / 2, z, r, hh: h / 2 })
+      // colliders round the slot (never inside it), each inside what's drawn: the face's parts leaning with it, and one
+      // mesh of the lumps (IceCastle turns them in Euler order YXZ)
+      for (const pc of pilePieces()) {
+        const rx = pc.lean ? -tilt : 0
+        if (pc.kind === 'hull') cols.push({ kind: 'hull', x: PILE.x, y: F, z: PILE.z, rx, ry: yaw, points: pc.points })
+        else if (pc.kind === 'mesh') cols.push({ kind: 'mesh', x: PILE.x, y: F, z: PILE.z, ry: yaw, points: pc.points, index: pc.index })
+        else {
+          pileToCastle(pc.c[0], pc.c[1], pc.c[2], p3, pc.lean)
+          cols.push({ kind: 'box', x: p3[0], y: F + p3[1], z: p3[2], hx: pc.h[0], hy: pc.h[1], hz: pc.h[2], rx, ry: yaw })
+        }
       }
     }
     // the ice throne on its dais against the east wall, facing the hall (a gift fits under its seat)

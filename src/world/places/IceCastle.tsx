@@ -15,9 +15,8 @@
 import { useLayoutEffect, useMemo, useRef } from 'react'
 import { useFrame } from '@react-three/fiber'
 import * as THREE from 'three'
-import { CuboidCollider, CylinderCollider, RigidBody } from '@react-three/rapier'
 import { Detail, NameSign, type HidingSpot } from './kit'
-import { glowMaterial, InstancedProps, type Item, propMaterial, propMaterialBare, type Prop } from '../sectors/scatter'
+import { type ColliderDef, FixedColliders, glowMaterial, InstancedProps, type Item, propMaterial, propMaterialBare, type Prop } from '../sectors/scatter'
 import { ALCOVE, buildFortress, FOUNTAIN, HALL_LIGHT, THRONE } from '../sectors/castle/fortress'
 import { flameMat, iceMat, palaceMat, pulseMat, sheetIceMat, shellMat } from '../sectors/castle/mats'
 import { crystalsA, crystalsC, drift, flame, flowers, lantern, shards3 } from '../sectors/castle/props'
@@ -31,6 +30,24 @@ export const SPOTS: HidingSpot[] = [
 
 let built: ReturnType<typeof buildFortress> | null = null
 const fortress = () => (built ??= buildFortress())
+
+let colliderDefs: ColliderDef[] | null = null
+/**
+ * Every collider of the castle, for its one fixed body (scatter.tsx FixedColliders), as collider props. A box turns
+ * about Y, then leans about its own X (Euler order YXZ): the snow pile's face turns to the tallest pillar and leans back.
+ * The pile's face is boxes and convex hulls; its body is one triangle mesh.
+ */
+const castleColliders = () =>
+  (colliderDefs ??= fortress().colliders.map(
+    (c): ColliderDef =>
+      c.kind === 'box'
+        ? { shape: 'cuboid', args: [c.hx, c.hy, c.hz], position: [c.x, c.y, c.z], rotation: [c.rx ?? 0, c.ry ?? 0, 0, 'YXZ'] }
+        : c.kind === 'cyl'
+          ? { shape: 'cylinder', args: [c.hh, c.r], position: [c.x, c.y, c.z] }
+          : c.kind === 'hull'
+            ? { shape: 'convexHull', args: [c.points], position: [c.x, c.y, c.z], rotation: [c.rx ?? 0, c.ry, 0, 'YXZ'] }
+            : { shape: 'trimesh', args: [c.points, c.index], position: [c.x, c.y, c.z], rotation: [0, c.ry, 0] },
+  ))
 
 let pennantGeo: THREE.BufferGeometry | null = null
 let pennantMat: THREE.Material | null = null
@@ -104,18 +121,11 @@ export function IceCastle() {
 
   return (
     <group name="ice-castle" ref={root}>
-      <RigidBody type="fixed" colliders={false}>
-        {F.colliders.map((c, i) =>
-          c.kind === 'box' ? (
-            <CuboidCollider key={i} args={[c.hx, c.hy, c.hz]} position={[c.x, c.y, c.z]} rotation={[c.rx ?? 0, c.ry ?? 0, 0]} />
-          ) : (
-            <CylinderCollider key={i} args={[c.hh, c.r]} position={[c.x, c.y, c.z]} />
-          ),
-        )}
+      <FixedColliders colliders={castleColliders()}>
         <group name="name-sign">
           <NameSign text="Ice Castle" position={[8.4, 0, 41.8]} width={4.2} />
         </group>
-      </RigidBody>
+      </FixedColliders>
 
       <Part prop={F.ice} name="castle-ice" mat={palaceMat()} shadow />
       <Part prop={F.cloth} name="castle-cloth" mat={propMaterialBare()} shadow />
