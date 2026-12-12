@@ -7,18 +7,22 @@
  * the world's env switches (no overworld, a walnut haze), the pocket mounts, the view moves to the arrival point and
  * every shader the frame needs is compiled. The veil lifts on the unfold: 1.6 s drifting back and up from just behind
  * the home room's back wall. Then you float (float.ts) through the lattice, which follows you a room at a time, with
- * the thread home in front of you. Esc, the ×, Leave, floating into the door gap or E at it step out behind a 0.35 s
- * veil, to stand 2 m in front of the open shelf; a forced exit (a teleport, a cinematic, signing out) leaves at once.
+ * the thread home in front of you. Aim at a book within reach and E (the action button, or a tap on it) pushes it
+ * into its room (push.ts). Esc, the ×, Leave, floating into the door gap or E at it step out behind a 0.35 s veil, to
+ * stand 2 m in front of the open shelf; a forced exit (a teleport, a cinematic, signing out) leaves at once.
  */
 import * as THREE from 'three'
-import { popEnv, prefersReducedMotion, pushEnv, registerInteractable, warmPrograms, wrapAngle } from '../../activity'
+import { popEnv, prefersReducedMotion, pushEnv, registerInteractable, touchLayerOn, warmPrograms, wrapAngle } from '../../activity'
 import type { ActPresence, ActivityCtx, ActivityInput, ActivityModule, CameraOut, ExitReason, PoseOut } from '../../activity'
 import { quality } from '../../lib/quality'
+import { AIM, aimBook, newAimTarget, tapDir, viewDir, type AimTarget } from './aim'
 import { ARRIVE, dirToWorld, ENV, EXIT, POCKET_DROP, toWorld, VEIL, yawToWorld } from './constants'
 import { newFloatState, stepFloat, type FloatWish } from './float'
 import { FloatHud } from './Hud'
 import { GAP, inGap } from './lattice'
 import { latticeFollow, latticeState } from './latticeScene'
+import { clearPushes, keyId, pool, pushBook, type BookKey, type PushResult } from './push'
+import { aimRim, drawPushes, pushSceneState } from './pushScene'
 import { dismissFloatHud, pocketMounted, showPocket } from './state'
 import type { FloatParams } from './entry'
 
@@ -33,8 +37,9 @@ const FOV = 72
 const PITCH_MAX = 1.45
 /** Metres floated before the controls card leaves. */
 const CARD_AFTER = 6
-/** The way out from inside: E within this reach of the door gap's mouth. */
+/** The way out from inside: E within this reach of the door gap's mouth (unless a book is aimed at). */
 const GAP_PROMPT = { r: 2.6, label: 'Step back into the library' }
+const PUSH_HINT = 'Push the book'
 
 type Phase = 'enter' | 'unfold' | 'float' | 'gone'
 /** One run at a time: the module's state. Positions are pocket-local; yaw is local (0 looks along −z). */
@@ -52,7 +57,19 @@ const run = {
   /** the walker's view as the run began (world), for the push into the light */
   cam: { ok: false, pos: new THREE.Vector3(), quat: new THREE.Quaternion(), fov: FOV, fwd: new THREE.Vector3() },
   offGap: null as (() => void) | null,
+  /** the book the view aims at this frame */
+  aimed: false,
+  target: newAimTarget(),
+  /** what the HUD's hint and the rim show now: the aimed book's id, and whether the hint is the touch one */
+  shownAim: null as string | null,
+  hintTouch: false,
 }
+const tapTarget: AimTarget = newAimTarget()
+const _dir = new THREE.Vector3()
+const now = () => performance.now() / 1000
+const sameKey = (a: BookKey, b: BookKey) =>
+  a.wall === b.wall && a.row === b.row && a.tile === b.tile && a.book === b.book && a.cell[0] === b.cell[0] && a.cell[1] === b.cell[1] && a.cell[2] === b.cell[2]
+const lastAim: BookKey = { cell: [0, 0, 0], wall: 0, row: -1, tile: 0, book: 0 }
 
 const wish: FloatWish = { moveX: 0, moveY: 0, rise: 0 }
 const _e = new THREE.Euler(0, 0, 0, 'YXZ')
@@ -86,11 +103,53 @@ async function arrive(reduced: boolean) {
   run.t = 0
 }
 
-/** Back to the world: no pocket, the world's own env. */
+/** Back to the world: no pocket, the world's own env, no books out. */
 function leave() {
+  aimRim(null, null)
+  clearPushes()
   showPocket(false)
   popEnv('tesseract')
   run.shown = false
+}
+
+/**
+ * The aim, once a frame while floating: the book the view points at (a 0.06 rad cone on touch), its rim, and the
+ * hint, sent only when what it says changes. E, the touch action button or a tap on a book pushes.
+ */
+function aimAndPush(ctx: ActivityCtx<FloatParams>, input: Readonly<ActivityInput>) {
+  const f = run.f, t = run.target
+  // touch words and the forgiving cone whenever the touch layer is up, as the framework's HUD decides (or the last
+  // input was a touch); the action button and a tap still count as touch only when they are one
+  const touch = touchLayerOn() || input.touch
+  run.aimed = aimBook(f.pos, viewDir(f.yaw, f.pitch, _dir), t, touch ? AIM.cone : 0)
+  if (run.aimed && (input.secondaryPressed || (input.touch && input.primaryPressed))) push(t.key)
+  // on touch, a tap on a book pushes it (a mouse holds the pointer lock here; the click that takes it back is no tap)
+  if (input.tap && input.touch) {
+    const el = document.querySelector('canvas')
+    if (el && aimBook(f.pos, tapDir(input.tap.x, input.tap.y, el.clientWidth, el.clientHeight, f.yaw, f.pitch, FOV, _dir), tapTarget, AIM.cone)) push(tapTarget.key)
+  }
+  // a push leaves a hole where the aim was: the next frame finds nothing there
+  const changed = run.aimed ? run.shownAim === null || !sameKey(t.key, lastAim) : run.shownAim !== null
+  if (changed) {
+    if (run.aimed) {
+      lastAim.wall = t.key.wall
+      lastAim.row = t.key.row
+      lastAim.tile = t.key.tile
+      lastAim.book = t.key.book
+      lastAim.cell[0] = t.key.cell[0]
+      lastAim.cell[1] = t.key.cell[1]
+      lastAim.cell[2] = t.key.cell[2]
+    }
+    run.shownAim = run.aimed ? keyId(t.key) : null
+    aimRim(run.aimed ? t : null, run.shownAim)
+  }
+  if (changed || (run.aimed && run.hintTouch !== touch)) {
+    run.hintTouch = touch
+    ctx.setHud({ hint: run.aimed ? (touch ? { text: PUSH_HINT } : { text: PUSH_HINT, key: 'E' }) : null })
+  }
+}
+function push(key: BookKey): PushResult {
+  return pushBook(key, now())
 }
 
 /** Mouse, drag or arrows turn the view (pitch kept off the poles). */
@@ -117,6 +176,9 @@ const floatModule: ActivityModule<FloatParams> = {
     run.cancelled = false
     run.cam.ok = false
     run.f.sixdof = ctx.params?.float === '6dof' || new URLSearchParams(location.search).get('float') === '6dof'
+    run.aimed = false
+    run.shownAim = null
+    clearPushes()
     dismissFloatHud(false)
     run.offGap?.()
     run.offGap = registerInteractable({
@@ -125,7 +187,7 @@ const floatModule: ActivityModule<FloatParams> = {
       radius: GAP_PROMPT.r,
       reach: 'sphere',
       modes: ['float'],
-      when: () => run.phase === 'float',
+      when: () => run.phase === 'float' && !run.aimed,
       label: () => GAP_PROMPT.label,
       action: () => run.ctx?.end('done'),
     })
@@ -155,7 +217,12 @@ const floatModule: ActivityModule<FloatParams> = {
     run.travel += Math.min(1, f.pos.distanceTo(_last))
     if (run.travel > CARD_AFTER) dismissFloatHud()
     latticeFollow(f.pos, f.yaw)
-    if (inGap(f.pos)) ctx.end('done')
+    if (inGap(f.pos)) {
+      ctx.end('done')
+      return
+    }
+    aimAndPush(ctx, input)
+    drawPushes(now())
   },
 
   pose(out: PoseOut) {
@@ -216,6 +283,12 @@ const floatModule: ActivityModule<FloatParams> = {
   exit(reason: ExitReason) {
     if (run.phase === 'gone') return
     run.phase = 'gone'
+    run.aimed = false
+    if (run.shownAim) {
+      run.shownAim = null
+      aimRim(null, null)
+      run.ctx?.setHud({ hint: null })
+    }
     run.cancelled = true
     run.offGap?.()
     run.offGap = null
@@ -260,5 +333,31 @@ export function devPlace(x: number, y: number, z: number, yaw: number, pitch: nu
 export function devState() {
   const r3 = (v: number) => Math.round(v * 1000) / 1000
   const f = run.f
-  return { phase: run.phase, eye: f.pos.toArray().map(r3), yaw: r3(f.yaw), pitch: r3(f.pitch), travel: r3(run.travel), lattice: latticeState() }
+  return {
+    phase: run.phase,
+    eye: f.pos.toArray().map(r3),
+    yaw: r3(f.yaw),
+    pitch: r3(f.pitch),
+    travel: r3(run.travel),
+    lattice: latticeState(),
+    aimed: run.aimed ? keyId(run.target.key) : null,
+    pushes: pool.flatMap((e) => (e ? [{ id: e.id, age: r3(now() - e.t0), rewindAt: r3(e.rewindAt) }] : [])),
+    scene: pushSceneState(),
+  }
+}
+/** Starts every book home now (for checking the rewind without waiting 40 s). */
+export function devRewind(): number {
+  const t = now()
+  let n = 0
+  for (const e of pool) if (e && t - e.t0 < e.rewindAt) {
+    e.rewindAt = t - e.t0
+    n++
+  }
+  return n
+}
+/** Pushes whatever the view aims at (as E would). */
+export function devPushAt(): { result: PushResult | 'nothing'; id: string | null } {
+  if (run.phase !== 'float' || !run.aimed) return { result: 'nothing', id: null }
+  const id = keyId(run.target.key)
+  return { result: push(run.target.key), id }
 }

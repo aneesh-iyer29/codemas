@@ -27,8 +27,8 @@ export const floatDef: ActivityDef<FloatParams> = {
   policy: { menu: 'pause', map: 'pause', modal: 'pause', hidden: 'pause', unlock: 'pause' },
   touch: 'stick',
   touchButtons: [
-    { id: 'up', label: 'Up', glyph: ArrowUpGlyph, hold: true },
-    { id: 'down', label: 'Down', glyph: ArrowDownGlyph, hold: true },
+    { id: 'up', label: 'Float up', glyph: ArrowUpGlyph, hold: true },
+    { id: 'down', label: 'Float down', glyph: ArrowDownGlyph, hold: true },
   ],
   crosshair: true,
   load: () => import('./Pocket'),
@@ -82,8 +82,12 @@ function devHooks() {
     goDoor: (dist = 3) => teleportPlayer(toWorld(0, ROOM.floor, DOOR.front + dist, new THREE.Vector3()), yawToWorld(0), { pitch: 0 }),
     /** While floating: put the eye at a pocket-local point, looking along a local yaw (π faces home) and pitch. */
     float: async (x: number, y: number, z: number, yaw = Math.PI, pitch = 0) => (await import('./Pocket')).devPlace(x, y, z, yaw, pitch),
-    /** The float's phase, eye (pocket-local), view and metres floated, and the lattice's cell. */
+    /** The float's phase, eye (pocket-local), view and metres floated, the lattice's cell, the aimed book, the pushes. */
     floating: async () => (await import('./Pocket')).devState(),
+    /** Pushes the book the view aims at, as E would. */
+    pushAt: async () => (await import('./Pocket')).devPushAt(),
+    /** Starts every pushed book home now (the rewind without the 40 s wait); returns how many. */
+    rewind: async () => (await import('./Pocket')).devRewind(),
   }
 }
 
