@@ -1,21 +1,24 @@
 /**
  * The springs feature's registry entry (FEATURES.md §2.14, build-springs.md): the `geyser` and `soak` activities; how
  * other riders and soakers look; the Great Geyser's countdown prompt and the pools' soaking prompts (prompts.ts); the
- * catch that opens your parasol when you fall in sector 7; and the activities' chunks prefetched as you walk up. The
- * launch itself, other players' parasols and towels, and the visiting monkeys are the World (World.tsx), mounted near
- * the geyser and the hot springs.
+ * catch that opens your parasol when you fall in sector 7; the visitors' book's prompt at the shrine by the pond, and
+ * its card (BookCard.tsx, the feature's Hud); and the activities' chunks prefetched as you walk up. The launch itself,
+ * other players' parasols and towels, the visiting monkeys and the book's walk-away and arrival are the World
+ * (World.tsx), mounted near the geyser and the hot springs.
  */
 import { lazy } from 'react'
 import * as THREE from 'three'
-import { activeId, featureOn, prefetchActivity, prefetchNear, registerFallHook, registerInteractable, startActivity, useActivity, worldSec } from '../../activity'
+import { activeId, featureOn, kernel, prefetchActivity, prefetchNear, registerFallHook, registerInteractable, startActivity, useActivity, worldSec } from '../../activity'
 import type { FeatureEntry, PromptLabel } from '../../activity'
 import { player } from '../../lib/runtime'
 import { POI_U, uvToXZ } from '../../world/sectors/biomes/springs'
 import { SECTOR_INNER, sectorOf } from '../../world/sectors/frame'
+import { groundHeight } from '../../world/shape'
+import { book } from './book'
 import { geyserDef, soakDef, type GeyserParams } from './defs'
 import { registerSpringsViews } from './presence'
 import { registerSoakPrompts } from './prompts'
-import { GREAT, onDisc } from './sites'
+import { BOOK_SITE, GREAT, onDisc } from './sites'
 import { blankGeyserState, geyserState, geyserT, GLIDE } from './tuning'
 
 const EYE = 1.6
@@ -78,6 +81,20 @@ function boot() {
       return true
     }),
   )
+  // the visitors' book (springs.md §7.2): E signs or reads it, and E again closes its card
+  offs.push(
+    registerInteractable({
+      id: 'springs-book',
+      pos: new THREE.Vector3(BOOK_SITE.x, groundHeight(BOOK_SITE.x, BOOK_SITE.z) + 0.3, BOOK_SITE.z),
+      radius: BOOK_SITE.reach,
+      priority: 0,
+      when: () => featureOn('springs'),
+      label: () => book.prompt(),
+      action: () => book.press(BOOK_SITE),
+    }),
+  )
+  // another player's signature, or an answer meant for the last one, is nobody's now
+  offs.push(kernel.onUser(() => book.reset()))
   // the chunk, before anyone needs it: within 60 m of the fence (a catch elsewhere in the sector: the World prefetches it)
   offs.push(prefetchNear([{ x: GREAT.x, z: GREAT.z }], GREAT.fence + 60, () => prefetchActivity('geyser')))
   if (import.meta.env.DEV) void import('./dev').then((m) => offs.push(m.installDev()))
@@ -89,6 +106,7 @@ export const entry: FeatureEntry = {
   activities: [geyserDef, soakDef],
   boot,
   World: lazy(() => import('./World')),
+  Hud: lazy(() => import('./BookCard')),
   near: [
     { x: GREAT.x, z: GREAT.z, r: 240 },
     { x: POI_X, z: POI_Z, r: 240 },

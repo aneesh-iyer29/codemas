@@ -7,7 +7,9 @@
  * - the countdown prompt's ring (entry.ts registers the prompt): it empties toward the burst while you wait on the vent;
  * - other riders' parasols (two instanced draws, open and furled) in their avatars' right hands, for every rider
  *   Players draws (their anchors visible);
- * - the visiting monkeys and the soakers' towels (Soakers.tsx).
+ * - the visiting monkeys and the soakers' towels (Soakers.tsx);
+ * - the visitors' book (book.ts): walking 3 m from where its card was opened closes it, and coming toward the shrine
+ *   reads it in the background, so the prompt already knows whether you signed.
  * It also measures the vent's floor once, hands the activity Rapier's world, and prefetches the activity's chunk.
  */
 import { useEffect, useMemo } from 'react'
@@ -17,10 +19,11 @@ import { activeId, featureOn, forEachRemote, prefetchActivity, remoteAnchor, set
 import { player } from '../../lib/runtime'
 import { propMaterialBare } from '../../world/sectors/scatter'
 import { parasolClosedProp, parasolOpenProp } from '../../world/sectors/springs/kit'
+import { book } from './book'
 import type { GeyserParams } from './defs'
 import { bindPhys } from './live'
 import Soakers from './Soakers'
-import { GREAT, onDisc } from './sites'
+import { BOOK_SITE, GREAT, onDisc } from './sites'
 import { blankGeyserState, geyserState, geyserT, GEYSER } from './tuning'
 
 /** Parasols drawn under other riders at most (Players draws 48 in full and 128 stand-ins). */
@@ -79,6 +82,21 @@ function launchFrame() {
   )
 }
 
+/** Came within BOOK_SITE.near of the book since last past BOOK_SITE.far. */
+let bookNear = false
+
+function bookFrame() {
+  const x = player.pos.x
+  const z = player.pos.z
+  book.away(x, z)
+  const d = Math.hypot(x - BOOK_SITE.x, z - BOOK_SITE.z)
+  if (d > BOOK_SITE.far) bookNear = false
+  else if (!bookNear && d < BOOK_SITE.near) {
+    bookNear = true
+    book.arrive()
+  }
+}
+
 function show(mesh: THREE.InstancedMesh, n: number) {
   mesh.count = n
   mesh.visible = n > 0
@@ -122,6 +140,7 @@ export default function SpringsWorld() {
 
   useFeatureFrame(() => {
     launchFrame()
+    bookFrame()
     let nOpen = 0
     let nClosed = 0
     forEachRemote((id, pose, r) => {

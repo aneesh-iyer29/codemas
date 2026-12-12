@@ -7,7 +7,7 @@
  * - It closes, too, once the player isn't on foot in the world: an activity, a window, the menu, the map or a cinematic
  *   (as lake's gift tag hides).
  * - Its lines are a polite live region, so a screen reader hears the counts when they come.
- * Unwired until the summit wiring lands: entry.ts gets `Hud: lazy(() => import('./BookCard'))`.
+ * entry.ts mounts it as the feature's `Hud`.
  */
 import { useEffect } from 'react'
 import { CloseGlyph, useActivity } from '../../activity'

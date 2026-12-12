@@ -13,17 +13,21 @@
  *   `seats()` lists them with who holds each; `soakState()` is the soak's state (async: its chunk loads on the first
  *   soak); `monkeys()` the soakers, the visiting monkeys and the ground heights the World measured (null while it
  *   isn't mounted).
+ * - `book()` is the visitors' book: where it lies, its prompt now and its card's state; `toBook(back?)` stands you
+ *   `back` m (default 1.2) in front of the shrine's plinth, facing it.
  */
 import * as THREE from 'three'
 import { endActivity, startActivity, teleportPlayer, worldNow, worldSec } from '../../activity'
 import type { ExitReason } from '../../activity'
 import { player } from '../../lib/runtime'
+import { groundHeight } from '../../world/shape'
 import { SOAK_SEATS } from '../../world/sectors/springs/seats'
 import type { GeyserParams, SoakParams } from './defs'
 import { FlightSim } from './flight'
+import { book } from './book'
 import { asks, live, soakDev, soakLive } from './live'
 import { remoteSitters, type Sitter } from './seating'
-import { GREAT } from './sites'
+import { BOOK_SITE, GREAT } from './sites'
 import { ascentY, geyserState, geyserT, GLIDE, PH, RIDE, rideHoldEnd, rideHoldEndAt } from './tuning'
 
 const r3 = (v: number) => Math.round(v * 1000) / 1000
@@ -78,6 +82,12 @@ export function installDev(): () => void {
     },
     soakState: async () => ({ ...soakLive, ...(soakLive.on ? (await import('./soak')).soakState() : {}) }),
     monkeys: () => soakDev.read?.() ?? null,
+    book: () => ({ site: { ...BOOK_SITE }, prompt: book.prompt(), ...book.use.getState() }),
+    toBook: (back = 1.2) => {
+      const x = BOOK_SITE.x + Math.sin(BOOK_SITE.yaw) * back
+      const z = BOOK_SITE.z + Math.cos(BOOK_SITE.yaw) * back
+      teleportPlayer(new THREE.Vector3(x, groundHeight(x, z), z), BOOK_SITE.yaw)
+    },
     simulate: (dt = 1 / 60, seconds = 25, s = 1, T0?: number) => {
       const sim = new FlightSim()
       const f = sim.f
