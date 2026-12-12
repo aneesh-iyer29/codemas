@@ -13,6 +13,7 @@ import { player } from '../../lib/runtime'
 import { useGame } from '../../lib/store'
 import { castleToPile, HALL, PILE } from '../../world/sectors/castle/hall'
 import { propMaterialBare } from '../../world/sectors/scatter'
+import { Extras } from './extras'
 import { type Landing, LandingWatch, MIN_DROP } from './landing'
 import { castleToWorld, HALL_Y, worldToCastle } from './place'
 import { Puff } from './puff'
@@ -97,16 +98,19 @@ export default function CastleWorld() {
   const scene = useThree((s) => s.scene)
   const puff = useMemo(() => new Puff(propMaterialBare()), [])
   useEffect(() => () => puff.dispose(), [puff])
+  // P1: the chimes, the frost hint and the peak moment (extras.ts): one more instanced draw, only while it shows
+  const extras = useMemo(() => new Extras(), [])
+  useEffect(() => () => extras.dispose(), [extras])
   useEffect(() => {
     // dev: the physics world and scene for __codemas.castle's ray and shape checks (dev.ts reads this global)
     if (!import.meta.env.DEV) return
     const w = window as unknown as { __castleDev?: unknown }
-    const ctx = { rapier: rapierCtx, scene }
+    const ctx = { rapier: rapierCtx, scene, extras }
     w.__castleDev = ctx
     return () => {
       if (w.__castleDev === ctx) w.__castleDev = undefined
     }
-  }, [rapierCtx, scene])
+  }, [rapierCtx, scene, extras])
 
   useFeatureFrame((_, dt) => {
     clock += dt
@@ -119,6 +123,7 @@ export default function CastleWorld() {
       castle.fall = 0
       lastY = NaN
       watch.reset()
+      extras.step(dt, null, false, p)
       return
     }
     const y = _v.y - HALL.F
@@ -134,7 +139,13 @@ export default function CastleWorld() {
     castle.fall = player.grounded ? 0 : Math.max(castle.fall, -castle.vy)
     const ev = watch.step(castle.feet, castle.pile, player.grounded)
     if (ev) caught(ev, puff)
+    extras.step(dt, castle.feet, player.grounded, p)
   })
 
-  return <primitive object={puff.mesh} />
+  return (
+    <>
+      <primitive object={puff.mesh} />
+      <primitive object={extras.sparkles.mesh} />
+    </>
+  )
 }
