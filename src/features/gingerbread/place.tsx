@@ -5,7 +5,8 @@
  * - the tent's art (tent.ts `buildTent`): one solid draw and one glow draw, no shadows cast;
  * - the idle stations' wall kits: one instanced draw, a kit on each turntable but the one the player decorates at;
  * - the tent's colliders (poles, table, shelves, lectern, cake stand);
- * - the four stand spots' prompts, which start build mode (§7 "Prompts"); build mode's chunk loads on the way in;
+ * - the four stand spots' prompts, which start build mode (§7 "Prompts"), and the lectern's, which opens the gallery;
+ *   both chunks load on the way in;
  * - Gingerbread Lane beside it (LaneWorld.tsx), which starts and unloads by the player's distance.
  * Everything here is built once and disposed on unmount.
  */
@@ -17,13 +18,15 @@ import { groundHeight } from '../../world/shape'
 import { glowMaterial, StaticColliders } from '../../world/sectors/scatter'
 import { plain } from '../../world/sectors/bakery/mats'
 import GingerbreadLane from './LaneWorld'
-import { POI_X, POI_YAW, POI_Z, STAND_X, STATIONS, TURNTABLE_TOP, poiToWorld } from './plots'
+import { LECTERN, POI_X, POI_YAW, POI_Z, STAND_X, STATIONS, TURNTABLE_TOP, poiToWorld } from './plots'
 import { hasHouse, onTableStation, tableStation } from './table'
 import { buildTent, buildWallKit, tentColliders } from './tent'
 
 const POI_Y = groundHeight(POI_X, POI_Z)
 /** The prompts' reach round each stand spot (§2 "Interactions"). */
 const STATION_R = 1.4
+/** The lectern prompt's reach (§2 "Interactions"). */
+const LECTERN_R = 1.6
 
 /** Each idle station's wall kit on its turntable; the one at the player's table (table.ts) goes. */
 function showKits(kits: THREE.InstancedMesh) {
@@ -35,7 +38,7 @@ function showKits(kits: THREE.InstancedMesh) {
   kits.instanceMatrix.needsUpdate = true
 }
 
-/** The stand spots' prompts: E (or a tap) starts build mode at that station. */
+/** The stand spots' prompts: E (or a tap) starts build mode at that station; the lectern's opens the gallery. */
 function registerPrompts(): () => void {
   // the station whose start is loading: its prompt says so meanwhile
   let opening = 0
@@ -59,6 +62,24 @@ function registerPrompts(): () => void {
       },
     })
   })
+  const [lx, lz] = poiToWorld(LECTERN.x, LECTERN.z)
+  offs.push(
+    registerInteractable({
+      id: 'gingerbread-gallery',
+      pos: new THREE.Vector3(lx, POI_Y + 1, lz),
+      radius: LECTERN_R,
+      when: () => player.grounded,
+      label: () => {
+        const cur = useActivity.getState().current
+        if (cur?.id === 'gallery' && cur.phase === 'loading') return { text: 'Opening the gallery…', pending: true }
+        return 'Browse everyone’s houses'
+      },
+      action: () => {
+        opening = 0
+        void startActivity('gallery', {})
+      },
+    }),
+  )
   return () => offs.forEach((off) => off())
 }
 
@@ -97,7 +118,10 @@ export default function GingerbreadWorld() {
   useEffect(() => {
     const off = registerPrompts()
     const [x, z] = poiToWorld(STAND_X, (STATIONS[0].z + STATIONS[STATIONS.length - 1].z) / 2)
-    const stop = prefetchNear([{ x, z }], 40, () => prefetchActivity('build'))
+    const stop = prefetchNear([{ x, z }], 40, () => {
+      void prefetchActivity('build')
+      void prefetchActivity('gallery')
+    })
     return () => {
       off()
       stop()

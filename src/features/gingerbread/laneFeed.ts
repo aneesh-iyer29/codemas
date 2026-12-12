@@ -67,6 +67,11 @@ export interface LaneFeed {
   takesHeart(slot: number): boolean
   /** A heart given or taken back elsewhere (the gallery) landed with this count: the house's plate follows. */
   noteHeart(owner: string, hearted: boolean, hearts: number): void
+  /**
+   * A house left the gallery (hidden by your report, or your own, removed): it leaves the visitor plot, and the lane
+   * reads again.
+   */
+  forget(owner: string): void
 }
 
 const settle = <T>(p: Promise<T>, dflt: T): Promise<{ ok: boolean; v: T }> =>
@@ -215,6 +220,10 @@ export function createLaneFeed(d: FeedDeps): LaneFeed {
       emit()
     },
     refresh,
+    forget(owner) {
+      if (visitor?.owner === owner) visitor = null
+      void refresh()
+    },
     show(row) {
       visitor = { ...row }
       const lane = rows.filter((r): r is GbLaneRow => !!r)

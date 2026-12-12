@@ -272,6 +272,11 @@ export const FLAT = { slab: 0.1, parapet: 0.35, wall: 0.12 } as const
 export const DUP_R = 0.12
 export const UNDO_MAX = 200
 export const AUTOSAVE_MS = 500
+/**
+ * Where this device keeps a player's unbaked draft: the editor autosaves there, and the gallery's Remove keeps the
+ * removed house there.
+ */
+export const draftKey = (uid: string) => `gb:draft:${uid}`
 /** The model on a turntable, and on the showcase stand (P1). */
 export const MODEL_SCALE = 1 / 12
 export const SHOWCASE_SCALE = 1 / 10

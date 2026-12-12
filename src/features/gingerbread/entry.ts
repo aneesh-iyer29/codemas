@@ -1,14 +1,16 @@
 import { lazy } from 'react'
-import { HouseGlyph, type ActivityDef } from '../../activity'
+import { BookGlyph, HouseGlyph, type ActivityDef } from '../../activity'
 import type { FeatureEntry } from '../types'
 import type { BuildParams } from './build'
+import type { GalleryParams } from './gallery'
 import { POI_X, POI_Z } from './plots'
 
 /**
  * The gingerbread feature's registry entry (FEATURES.md §2.14, build-gingerbread changes 2 and 5): the World (the
- * Decorating Tent at the bakery) mounts once the player comes within 450 m of the bakery, and the `build` activity
- * (decorating at one of the tent's four stations) loads on its first start. plots.ts imports nothing, so the entry
- * stays tiny. Dev builds add `__codemas.gingerbread` (dev.ts).
+ * Decorating Tent and Gingerbread Lane at the bakery) mounts once the player comes within 450 m of the bakery; the
+ * `build` activity (decorating at one of the tent's four stations) and the `gallery` (everyone's houses, at the tent's
+ * lectern) each load on their first start. plots.ts imports nothing, so the entry stays tiny. Dev builds add
+ * `__codemas.gingerbread` (dev.ts).
  */
 
 /**
@@ -57,9 +59,30 @@ export const buildDef: ActivityDef<BuildParams> = {
   load: () => import('./build'),
 }
 
+/**
+ * The gallery (gingerbread.md §1 "Seeing it", §2 "Gallery"): everyone's baked houses, read at the tent's lectern, with
+ * hearts, Report and "Show me on the lane". No params and no keys of its own; E, M and L do nothing meanwhile.
+ */
+export const galleryDef: ActivityDef<GalleryParams> = {
+  id: 'gallery',
+  feature: 'gingerbread',
+  title: 'Gingerbread houses',
+  exitLabel: 'Leave the gallery',
+  badge: 'Browsing houses',
+  glyph: BookGlyph,
+  movement: 'pose',
+  pointer: 'free',
+  presence: 'event',
+  touch: 'none',
+  // as at the decorating table: a modal or the map ends it; switching tabs or opening the menu leaves the player reading
+  policy: { hidden: 'continue', menu: 'continue' },
+  blockKeys: ['KeyE', 'KeyM', 'KeyL'],
+  load: () => import('./gallery'),
+}
+
 export const entry: FeatureEntry = {
   key: 'gingerbread',
-  activities: [buildDef],
+  activities: [buildDef, galleryDef],
   boot: () => {
     if (import.meta.env.DEV) void import('./dev').then((m) => m.install())
   },

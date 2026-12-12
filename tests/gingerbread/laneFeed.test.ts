@@ -1,7 +1,8 @@
 /**
  * The lane feed (laneFeed.ts; gingerbread.md §3.8 "When the lane refreshes", §3.9 "Hearts"): what each plot shows, and
  * when it reads again: on start, at each hour boundary, after another player's bake (once per 30 s), at once after
- * your own bake or a change of player; failed reads, stale reads, the visitor plot, optimistic hearts and the gallery's.
+ * your own bake or a change of player; failed reads, stale reads, the visitor plot (and forgetting a hidden house),
+ * optimistic hearts and the gallery's.
  */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
@@ -221,6 +222,32 @@ test('show on the lane: the visitor plot, kept through refreshes, gone after sto
   feed.start()
   await settle()
   assert.equal(feed.rows().some((r) => r?.reason === 'visitor'), false, 'stop forgets the visitor')
+})
+
+test('forget: a house your report hid leaves the visitor plot, and the lane reads again', async () => {
+  const { feed, state } = rig()
+  state.mine = row('me', 0, { mine: true })
+  state.lane = [lane(row('a', 4), 'loved'), lane(row('b'), 'new')]
+  feed.start()
+  await settle()
+  feed.show(row('v', 7))
+  const reads = state.reads
+  feed.forget('b')
+  await settle()
+  assert.equal(state.reads, reads + 1, 'the lane reads again')
+  assert.equal(feed.rows().some((r) => r?.owner === 'v'), true, 'another house keeps the visitor plot')
+  // the server hid it: the next read leaves it out
+  state.lane = [lane(row('a', 4), 'loved')]
+  feed.forget('v')
+  await settle()
+  assert.equal(state.reads, reads + 2)
+  assert.equal(feed.rows().some((r) => r?.owner === 'v'), false, 'the visitor plot lets it go')
+  assert.equal(feed.rows().some((r) => r?.owner === 'b'), false, "the server's lane rules")
+  assert.equal(feed.rows()[0]?.owner, 'me')
+  feed.stop()
+  feed.forget('a')
+  await settle()
+  assert.equal(state.reads, reads + 2, 'a stopped lane reads nothing')
 })
 
 test('hearts: optimistic, then the server count; rolled back on refusal; never on your own or a sample', async () => {

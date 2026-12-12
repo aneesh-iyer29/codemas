@@ -1,0 +1,120 @@
+/* The gallery panel (GalleryPanel.tsx), in the activity shell's right panel host (top 60, bottom 16, 360 px wide). It
+   shares the build HUD's sheets, segments and icon buttons (gingerbread.css). */
+
+.gb-gallery {
+  --gb-heart: #c8325c;
+  pointer-events: auto; display: flex; flex-direction: column; min-height: 0; max-height: 100%; box-sizing: border-box;
+  padding: 16px 16px 12px; animation: panel-grow 300ms var(--ease-panel) backwards, fade 120ms ease-out backwards;
+}
+.gb-gallery-head { display: flex; align-items: flex-start; gap: 10px; margin-bottom: 12px; color: var(--text); }
+.gb-gallery-head svg { flex: none; margin-top: 2px; }
+.gb-gallery-head h2 { margin: 0; font: 600 19px/1.25 var(--font-display); letter-spacing: -0.01em; }
+.gb-gallery-sub { margin: 2px 0 0; font: 400 13px/1.35 var(--font); color: var(--text-2); }
+.gb-gallery-seg { align-self: flex-start; margin-bottom: 10px; }
+
+.gb-gallery-search {
+  display: flex; align-items: center; gap: 8px; height: 36px; padding: 0 10px; margin-bottom: 10px; flex: none;
+  border-radius: var(--r-control); background: var(--solid); box-shadow: inset 0 0 0 0.5px rgb(0 0 0 / 0.18);
+  color: var(--text-2);
+}
+.gb-gallery-search:focus-within { outline: 2px solid var(--accent-strong); outline-offset: 1px; }
+.gb-gallery-search input {
+  flex: 1; min-width: 0; height: 100%; padding: 0; border: 0; background: transparent; outline: none;
+  font: 400 15px/1 var(--font); color: var(--text);
+}
+.gb-gallery-search input::placeholder { color: var(--text-3); }
+
+.gb-gallery-list { flex: 1; min-height: 0; overflow-y: auto; margin: 0 -6px; padding: 0 6px 2px; overscroll-behavior: contain; }
+.gb-gallery-list[aria-busy='true'] .gb-gcards { opacity: 0.55; transition: opacity 150ms ease-out; }
+.gb-gcards { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; }
+.gb-gcard { display: flex; align-items: center; gap: 4px; border-radius: 12px; background: var(--fill); }
+.gb-gcard-main {
+  flex: 1; min-width: 0; display: grid; gap: 2px; padding: 9px 4px 9px 12px; border: 0; border-radius: 12px;
+  background: transparent; text-align: start; color: var(--text); cursor: pointer;
+}
+.gb-gcard-main:hover { background: var(--fill); }
+.gb-gcard-name {
+  display: flex; align-items: center; gap: 6px; min-width: 0; font: 600 14.5px/1.3 var(--font);
+  overflow-wrap: anywhere;
+}
+.gb-gcard-by { font: 400 12.5px/1.3 var(--font); color: var(--text-2); overflow-wrap: anywhere; }
+.gb-badge {
+  flex: none; padding: 2px 7px; border-radius: 999px; background: var(--accent-strong); color: #fff;
+  font: 600 10.5px/1.3 var(--font); letter-spacing: 0.01em;
+}
+
+.gb-heart {
+  display: inline-flex; align-items: center; gap: 5px; flex: none; min-width: 44px; height: 36px; padding: 0 10px;
+  margin-right: 4px; border: 0; border-radius: var(--r-control); background: transparent; color: var(--text-2);
+  font: 600 13px/1 var(--font); font-variant-numeric: tabular-nums; cursor: pointer; box-sizing: border-box;
+}
+button.gb-heart:hover { background: var(--fill-2); color: var(--text); }
+.gb-heart[aria-pressed='true'], .gb-heart-big[aria-pressed='true'] { color: var(--gb-heart); }
+.gb-heart-static { cursor: default; }
+.gb-heart-big { display: inline-flex; align-items: center; gap: 6px; font-variant-numeric: tabular-nums; }
+.act-shell[data-touch] .gb-heart { height: 44px; }
+
+.gb-gallery-empty { margin: 18px 4px; font: 400 14px/1.45 var(--font); color: var(--text-2); text-wrap: pretty; }
+.gb-gallery-empty p { margin: 0 0 10px; }
+.gb-gallery-more { display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 10px 0 4px; }
+.gb-gallery-more .gb-error { margin: 0; text-align: center; }
+
+.gb-gdetail { display: flex; flex-direction: column; min-height: 0; overflow-y: auto; }
+.gb-gback {
+  align-self: flex-start; display: inline-flex; align-items: center; gap: 2px; height: 32px; padding: 0 10px 0 4px;
+  margin: -4px 0 8px -4px; border: 0; border-radius: var(--r-control); background: transparent;
+  font: 500 13.5px/1 var(--font); color: var(--accent-strong); cursor: pointer;
+}
+.gb-gback:hover { background: var(--fill); }
+.gb-gdetail-name {
+  display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin: 0; font: 600 20px/1.25 var(--font-display);
+  letter-spacing: -0.01em; overflow-wrap: anywhere;
+}
+.gb-gdetail-name:focus { outline: none; }
+.gb-gdetail-name:focus-visible { outline: 2px solid var(--accent-strong); outline-offset: 2px; border-radius: 4px; }
+.gb-gdetail-by, .gb-gdetail-hearts { margin: 4px 0 0; font: 400 14px/1.35 var(--font); color: var(--text-2); }
+.gb-gdetail-status {
+  align-self: flex-start; margin: 12px 0 0; padding: 4px 10px; border-radius: 999px; background: var(--fill);
+  font: 500 12.5px/1.3 var(--font); color: var(--text);
+}
+.gb-gdetail-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 16px; }
+.gb-gdetail-actions .btn.primary { display: inline-flex; align-items: center; gap: 6px; }
+.gb-gmenu-host { position: relative; }
+.gb-gmenu {
+  position: absolute; z-index: 2; top: calc(100% + 6px); right: 0; min-width: 160px; padding: 4px;
+  border-radius: 12px; box-sizing: border-box;
+}
+.gb-gmenu [role='menuitem'] {
+  display: flex; align-items: center; gap: 8px; width: 100%; height: 36px; padding: 0 10px; border: 0;
+  border-radius: 8px; background: transparent; font: 500 14px/1 var(--font); color: var(--text); text-align: start;
+  cursor: pointer;
+}
+.gb-gmenu [role='menuitem']:hover, .gb-gmenu [role='menuitem']:focus-visible { background: var(--fill-2); }
+.act-shell[data-touch] .gb-gmenu [role='menuitem'] { height: 44px; }
+.gb-gmenu [role='menuitem'].gb-danger { color: var(--danger); }
+
+/* Remove my house…'s confirm: a long name wraps; Remove is the danger colour */
+.gb-remove-title { overflow-wrap: anywhere; }
+.btn.primary.gb-danger { background: var(--danger); }
+.btn.primary.gb-danger:hover { background: color-mix(in oklab, var(--danger) 88%, black); }
+.btn.primary.gb-danger:disabled { background: var(--fill-2); }
+
+.gb-report-name { margin: -8px 0 12px; overflow-wrap: anywhere; }
+.gb-report-reasons { margin: 0; padding: 0; border: 0; display: grid; gap: 4px; }
+.gb-report-reason {
+  display: flex; align-items: center; gap: 10px; min-height: 40px; padding: 0 10px; border-radius: var(--r-control);
+  background: var(--fill); font: 400 14.5px/1.3 var(--font); color: var(--text); cursor: pointer;
+}
+.gb-report-reason:has(input:checked) { background: var(--fill-2); }
+.gb-report-reason input { margin: 0; accent-color: var(--accent-strong); }
+.act-shell[data-touch] .gb-report-reason { min-height: 48px; }
+
+.gb-sr {
+  position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0 0 0 0);
+  white-space: nowrap; border: 0;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .gb-gallery { animation: none; }
+  .gb-gallery-list[aria-busy='true'] .gb-gcards { transition: none; }
+}
