@@ -50,7 +50,10 @@ function boot() {
       },
     }),
   )
-  offs.push(prefetchNear([{ x: DOOR_AT.x, z: DOOR_AT.z }], 60, () => prefetchActivity('float')))
+  offs.push(
+    // the module's chunk and the scene's (the World host loads that one): a failure is logged, and loads on entry
+    prefetchNear([{ x: DOOR_AT.x, z: DOOR_AT.z }], 60, () => Promise.all([prefetchActivity('float'), import('./PocketScene')])),
+  )
   if (import.meta.env.DEV) devHooks()
   return () => offs.forEach((f) => f())
 }
@@ -77,6 +80,10 @@ function devHooks() {
     local: (drop = 0) => toLocal(player.pos.x, player.pos.y, player.pos.z, v, drop).toArray(),
     /** Stand in the reading room `dist` m in front of the door, facing it. */
     goDoor: (dist = 3) => teleportPlayer(toWorld(0, ROOM.floor, DOOR.front + dist, new THREE.Vector3()), yawToWorld(0), { pitch: 0 }),
+    /** While floating: put the eye at a pocket-local point, looking along a local yaw (π faces home) and pitch. */
+    float: async (x: number, y: number, z: number, yaw = Math.PI, pitch = 0) => (await import('./Pocket')).devPlace(x, y, z, yaw, pitch),
+    /** The float's phase, eye (pocket-local), view and metres floated, and the lattice's cell. */
+    floating: async () => (await import('./Pocket')).devState(),
   }
 }
 

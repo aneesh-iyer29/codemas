@@ -56,3 +56,20 @@ export function pocketMounted(ms: number): Promise<boolean> {
  * `__codemas.tesseract.door(open)` (null follows the walker).
  */
 export const door = { mounted: false, t: 0, open: false, force: null as boolean | null }
+
+// ---- the controls card --------------------------------------------------------------------------------------------
+/** Hud.tsx's card leaves early once the float says you've got the hang of it; each visit's card starts fresh. */
+let hudDismissed = false
+const hudListeners = new Set<() => void>()
+export function onFloatHud(f: () => void): () => void {
+  hudListeners.add(f)
+  return () => {
+    hudListeners.delete(f)
+  }
+}
+export const floatHudDismissed = () => hudDismissed
+export function dismissFloatHud(on = true): void {
+  if (hudDismissed === on) return
+  hudDismissed = on
+  hudListeners.forEach((f) => f())
+}

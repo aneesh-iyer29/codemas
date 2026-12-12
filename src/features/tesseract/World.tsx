@@ -12,7 +12,7 @@ import { activeId, endActivity } from '../../activity'
 import { Safe } from '../../world/Safe'
 import { onPocket, pocket } from './state'
 
-const PocketScene = lazy(() => import('./Pocket').then((m) => ({ default: m.PocketScene })))
+const PocketScene = lazy(() => import('./PocketScene'))
 
 const shownNow = () => pocket.shown
 

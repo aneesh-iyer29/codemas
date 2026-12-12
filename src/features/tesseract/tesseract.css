@@ -1,0 +1,20 @@
+/* The pocket's controls card (Hud.tsx) in the HUD's card slot: Liquid Glass, sentence case. Lives in the pocket's
+   own chunk. */
+
+.tess-card {
+  padding: 10px 14px; color: var(--text); font: 400 13px/1.4 var(--font);
+  animation: tess-in 240ms var(--ease-panel) backwards;
+}
+.tess-card[data-leaving] { animation: tess-out 400ms ease-in forwards; }
+@keyframes tess-in { from { opacity: 0; transform: translateY(6px); } }
+@keyframes tess-out { to { opacity: 0; transform: translateY(4px); } }
+
+.tess-rows { margin: 0; padding: 0; list-style: none; display: grid; gap: 6px; }
+.tess-rows li { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
+.tess-rows .tess-note { color: var(--text-2); }
+.tess-keys { display: inline-flex; gap: 3px; }
+.tess-keys kbd { min-width: 20px; height: 20px; padding: 0 5px; font-size: 11px; }
+
+@media (prefers-reduced-motion: reduce) {
+  .tess-card, .tess-card[data-leaving] { animation: none; }
+}

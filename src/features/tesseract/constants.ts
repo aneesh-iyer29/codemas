@@ -68,8 +68,6 @@ export const EXIT = { x: 0, y: READING_ROOM.floor, z: -10.9, yaw: Math.PI, pitch
 // ---- the pocket (pocket-local) ----------------------------------------------------------------------------------
 /** The arrival: the unfold drifts from `from` to `to` over s seconds, facing +z (the home room's back wall). */
 export const ARRIVE = { from: new THREE.Vector3(0, 1.6, -13.9), to: new THREE.Vector3(0, 2.0, -16.2), s: 1.6, yaw: Math.PI, pitch: 0 }
-/** The home cell's door gap, pocket side: floating into it steps out (tesseract.md §4). */
-export const GAP = { half: SECRET.half, y0: 0, y1: SECRET.h, z0: -13.6, z1: SECRET.front }
 
 /** The world's env while you float (build-tesseract.md change 2): no overworld, a warm walnut haze. */
 export const ENV = {
