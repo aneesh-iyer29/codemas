@@ -144,6 +144,11 @@ still the demo, the site URL (Authentication → URL configuration) points at th
 sign-in comes back to the site URL, not the page it started from, and only a Supabase-mode site can say what went
 wrong. At go-live it points at the public site.
 
+The beta is invite-only: its puzzles (clues, envelopes, questions, PDFs, answers) go only to the accounts listed in
+`public.testers` (`insert into public.testers (user_id) values ('<auth user id>')`). An edition with an empty list is
+open to everyone, which is how the real event stays: never add rows to `live.testers`
+(`0012_invite_only_editions.sql`). Anyone else who signs in on the beta is sent to the real site.
+
 `supabase/tests/editions.sql` checks that the editions stay apart and alike: every beta RPC has a live twin that matches
 it line for line and reaches nothing in `public` but the shared helpers, every table, view and sequence has a twin with
 the same columns, row policies and grants (the first tables' player reads are tighter in live), published and
