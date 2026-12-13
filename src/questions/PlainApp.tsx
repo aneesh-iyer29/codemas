@@ -7,7 +7,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { IS_LOCALHOST, backend, scoreFor } from '../lib/backend'
 import { formatCountdown, now, useClock } from '../lib/clock'
-import { DAYS, DATES_LABEL, REFERENCE_PDF, SCHOOL_TIP, SIGNIN_LINE, currentDay, dayDateLabel, nextRelease, releaseAt } from '../lib/config'
+import { DAYS, DATES_LABEL, EDITION, REFERENCE_PDF, SCHOOL_TIP, SIGNIN_LINE, currentDay, dayDateLabel, nextRelease, releaseAt } from '../lib/config'
 import type { AuthUser, Profile } from '../lib/types'
 import { parsePrompt, QuestionBody } from '../ui/CipherGrid'
 import { CheckGlyph, DocGlyph, GoogleG, PrintGlyph } from '../ui/icons'
@@ -18,6 +18,8 @@ import { SetupForm } from './SetupForm'
 
 /** Sign-in returns to the site's root (the address the auth server allows); index.html sends it back here. */
 const AFTER_SIGN_IN = 'codemas:after-sign-in'
+/** How long after a release the page keeps asking for the new day. */
+const RELEASE_WINDOW = 10 * 60_000
 
 type Tab = 'puzzles' | 'how' | 'leaderboard'
 type View = { tab: Tab; day: number | null }
@@ -119,8 +121,11 @@ export function PlainApp() {
   const date = useClock(1)
   const day = currentDay(date)
   const have = puzzles?.length ? puzzles[puzzles.length - 1].day : 0
-  // a day the clock says is out but the list doesn't have yet: ask again every few seconds until the server agrees
-  const waiting = puzzles !== null && day > have && day <= DAYS.length
+  // a day the clock says is out but the list doesn't have yet: ask again every few seconds until the server agrees,
+  // for the first minutes after its release only (a reader the edition keeps out, a beta outsider, never gets it)
+  const waiting = puzzles !== null && day > have && day <= DAYS.length && date.getTime() - releaseAt(day).getTime() < RELEASE_WINDOW
+  // the beta shows its puzzles to its testers only (0012): anyone else gets an empty list once days are out
+  const inviteOnly = EDITION === 'beta' && puzzles !== null && puzzles.length === 0 && day >= 1
   useEffect(() => {
     if (!waiting) return
     const t = setInterval(load, 5000)
@@ -194,6 +199,8 @@ export function PlainApp() {
             date={date}
             puzzles={puzzles}
             loadFailed={loadFailed}
+            waiting={waiting}
+            inviteOnly={inviteOnly}
             selected={selected}
             open={open}
             solves={solves}
@@ -233,6 +240,8 @@ function PuzzlesTab({
   date,
   puzzles,
   loadFailed,
+  waiting,
+  inviteOnly,
   selected,
   open,
   solves,
@@ -245,6 +254,8 @@ function PuzzlesTab({
   date: Date
   puzzles: Puzzle[] | null
   loadFailed: boolean
+  waiting: boolean
+  inviteOnly: boolean
   selected: number | null
   open: (d: number) => boolean
   solves: Record<number, number>
@@ -291,6 +302,14 @@ function PuzzlesTab({
         <p className="error">Couldn’t load the puzzles. Check your connection and reload the page.</p>
       ) : !puzzles ? (
         <div className="loading-line">Loading the puzzles…</div>
+      ) : inviteOnly ? (
+        <div className="plain-empty">
+          <h2 className="display plain-h2">This beta is invite-only</h2>
+          <p>
+            Its puzzles are for testers. {signedIn ? 'This account isn’t on the list.' : 'Sign in with a tester account to see them.'} Everyone
+            can play the real event at <a href="https://codemas.aneeshiyer.com/questions">codemas.aneeshiyer.com</a>.
+          </p>
+        </div>
       ) : selected === 12 && !open(12) && releaseAt(12) <= date ? (
         <div className="plain-empty">
           <h2 className="display plain-h2">Day 12</h2>
@@ -302,7 +321,11 @@ function PuzzlesTab({
       ) : puzzle ? (
         <Question key={puzzle.day} puzzle={puzzle} date={date} score={solves[puzzle.day]} canAnswer={canAnswer} onSolved={onSolved} />
       ) : selected && releaseAt(selected) <= date && selected < 12 ? (
-        <div className="loading-line">Opening Day {selected}…</div>
+        waiting ? (
+          <div className="loading-line">Opening Day {selected}…</div>
+        ) : (
+          <p className="error">Couldn’t open Day {selected}. Reload the page in a moment.</p>
+        )
       ) : selected && releaseAt(selected) > date ? (
         <div className="plain-empty">
           <h2 className="display plain-h2">Day {selected}</h2>
