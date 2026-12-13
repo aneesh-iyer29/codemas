@@ -9,6 +9,21 @@
     <meta property="og:site_name" content="Codemas" />
     <meta name="theme-color" content="#a9b0e0" />
     <title>Codemas · Twelve Days of Codebusters</title>
+    <script>
+      // Back from Google after signing in on the plain page (/questions): sign-in always returns to the site's root,
+      // the address the auth server allows. Strip the one-time ?code= before the game's own code can spend it, then
+      // hand it to /questions, which signs in with it. Only a marker under 15 minutes old, and only with a code or error.
+      try {
+        var after = JSON.parse(sessionStorage.getItem('codemas:after-sign-in') || 'null')
+        sessionStorage.removeItem('codemas:after-sign-in')
+        if (after && after.to === '/questions' && Date.now() - after.at < 900000 && /[?&](code|error)=/.test(location.search)) {
+          var back = '/questions' + location.search + location.hash
+          history.replaceState(null, '', '/')
+          document.documentElement.style.visibility = 'hidden'
+          location.replace(back)
+        }
+      } catch (e) {}
+    </script>
     <link rel="preload" as="image" href="/loading.jpg" />
     <!-- the owner's site fonts (aneesh-iyer29.github.io): Inter for UI text where SF isn't installed, Newsreader for titles -->
     <link rel="preconnect" href="https://fonts.googleapis.com" />

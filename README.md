@@ -149,6 +149,14 @@ The beta is invite-only: its puzzles (clues, envelopes, questions, PDFs, answers
 open to everyone, which is how the real event stays: never add rows to `live.testers`
 (`0012_invite_only_editions.sql`). Anyone else who signs in on the beta is sent to the real site.
 
+`/questions` is the plain version, for computers that can't run the 3D world (`questions.html`, `src/questions/`): the
+puzzles, answer box, leaderboard and how to play, with no 3D code. It is the same game on the same accounts and
+tables: answering there calls `find_question` then `submit_answer`, so a solve counts in both, and Day 12 waits for
+Days 1 to 11 as the tree top does. Its puzzles come from `released_questions()` (`0013_puzzles_page.sql`), so a day
+appears the moment the database releases it, signed in or not, and a released day's PDF is open to anyone the edition
+lets in. Google sign-in returns to the site's root, which hands the `?code=` back to `/questions` (the script at the top
+of `index.html`).
+
 `supabase/tests/editions.sql` checks that the editions stay apart and alike: every beta RPC has a live twin that matches
 it line for line and reaches nothing in `public` but the shared helpers, every table, view and sequence has a twin with
 the same columns, row policies and grants (the first tables' player reads are tighter in live), published and
