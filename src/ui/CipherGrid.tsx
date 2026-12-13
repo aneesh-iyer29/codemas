@@ -48,12 +48,15 @@ export function CipherGrid({
   cipher,
   keywords,
   onText,
+  answerBox = true,
 }: {
   day: number
   kind: GridKind
   cipher: string
   keywords: boolean
   onText: (text: string) => void
+  /** False where there's no answer box under the grid (the plain page, signed out): the hint then says so. */
+  answerBox?: boolean
 }) {
   const groups = useMemo(() => layout(kind, cipher), [kind, cipher])
   const [values, setValues] = useState<Record<string, string>>(() => drafts.get(day)?.values ?? {})
@@ -191,7 +194,9 @@ export function CipherGrid({
         </label>
       )}
       <p className="cgrid-hint">
-        {keywords
+        {!answerBox
+          ? 'The boxes are for your working.'
+          : keywords
           ? 'The boxes are for your working. Type both keywords in the answer box below.'
           : 'What you type here fills the answer box below. You can still edit it there before you submit.'}
       </p>
@@ -200,13 +205,23 @@ export function CipherGrid({
 }
 
 /** The question's words and ciphertext: a typing grid where the prompt asks for one, else the plain block. */
-export function QuestionBody({ day, prompt, onGridText }: { day: number; prompt: string; onGridText: (t: string) => void }) {
+export function QuestionBody({
+  day,
+  prompt,
+  onGridText,
+  answerBox = true,
+}: {
+  day: number
+  prompt: string
+  onGridText: (t: string) => void
+  answerBox?: boolean
+}) {
   const p = useMemo(() => parsePrompt(prompt), [prompt])
   if (!p.grid) return <pre className="cipher">{p.text}</pre>
   return (
     <Fragment>
       <p className="question-intro">{p.intro}</p>
-      <CipherGrid day={day} kind={p.grid.kind} cipher={p.cipher} keywords={p.grid.keywords} onText={onGridText} />
+      <CipherGrid day={day} kind={p.grid.kind} cipher={p.cipher} keywords={p.grid.keywords} onText={onGridText} answerBox={answerBox} />
     </Fragment>
   )
 }
