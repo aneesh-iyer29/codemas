@@ -559,6 +559,7 @@ kbd, .key {
 }
 .desktop-only { place-items: safe center; }
 .desktop-card p.body { margin: 0; font-size: 15px; line-height: 1.55; }
+.desktop-card .plain-link { height: 42px; padding: 0 22px; font-size: 14px; }
 .onboarding { position: fixed; inset: 0; z-index: 10; display: grid; place-items: center; padding: 32px; }
 /* the profile window's frame: its width, title and padding, so the same form looks the same in both places */
 .onboarding-card { width: min(760px, 100%); max-height: calc(100vh - 64px); display: flex; flex-direction: column; animation: pop 0.34s var(--ease-panel) backwards, fade 0.16s ease-out backwards; }

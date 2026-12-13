@@ -50,6 +50,13 @@ export function Loading() {
     if (gone) useGame.setState({ loaderGone: true })
   }, [gone])
 
+  // a computer still loading the world after a while is offered the plain page (/questions), the same game without 3D
+  const [slow, setSlow] = useState(false)
+  useEffect(() => {
+    const id = setTimeout(() => setSlow(true), 10_000)
+    return () => clearTimeout(id)
+  }, [])
+
   if (gone) return null
   return (
     <div className={`loading ${leaving ? 'leaving' : ''}`} onTransitionEnd={(e) => leaving && e.target === e.currentTarget && setGone(true)}>
@@ -66,6 +73,11 @@ export function Loading() {
       </div>
       <footer className="loading-about">
         <p>{ABOUT_LINE}</p>
+        {slow && !done && (
+          <p>
+            Taking a while? <a href="/questions">Play the plain version</a>, with the same puzzles and leaderboard.
+          </p>
+        )}
         {phase === 'signed-out' && <p>{backend.mode === 'local' ? PREVIEW_LINE : SIGNIN_LINE}</p>}
         <Legal />
       </footer>

@@ -114,6 +114,9 @@ export function Landing() {
         {!localLogin && (
           <p className="landing-legal">{backend.mode === 'local' ? PREVIEW_LINE : `${SIGNIN_LINE} ${SCHOOL_TIP}`}</p>
         )}
+        <p className="landing-legal">
+          Computer struggling with 3D? <a href="/questions">Play the plain version</a>, with the same puzzles and leaderboard.
+        </p>
         <Legal className="landing-legal" />
       </main>
     </div>
@@ -169,6 +172,10 @@ export function DesktopOnly({ tooNarrow = false, noWebGL = false }: { tooNarrow?
               ? 'This window is too narrow for Codemas. Make it wider or zoom out (⌘− or Ctrl−) to play.'
               : 'Codemas is a 3D world built for a keyboard and mouse. Open this page on a laptop or desktop to play.'}
         </p>
+        <p className="body">Or play the plain version: the same puzzles, answers and leaderboard, without the 3D world.</p>
+        <a className="btn primary plain-link" href="/questions">
+          Play without the 3D world
+        </a>
         <p className="landing-legal">{backend.mode === 'local' ? PREVIEW_LINE : SIGNIN_LINE}</p>
         <Legal className="landing-legal" />
       </main>
