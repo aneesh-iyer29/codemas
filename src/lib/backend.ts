@@ -3,13 +3,14 @@ import { now, setNow } from './clock'
 import { releaseAt, DAYS, EDITION } from './config'
 import { startSpawnLockClock } from './spawnLock'
 import type {
-  AuthUser, Avatar, Backend, HatStyle, HideSpot, LeaderRow, PlayerState, Profile, Progress, QuestionMeta, Solve,
+  AuthUser, Avatar, Backend, HatStyle, LeaderRow, PlayerState, Profile, Progress, QuestionMeta, Solve,
   SubmitResult, WorldLink,
 } from './types'
 import { DEFAULT_AVATAR } from './types'
 import type { ActPresence } from '../activity/types'
 import { isActivityId } from '../activity/registry'
 import { kv, type LocalKV } from './kv'
+import { DEMO_QUESTIONS } from './demoQuestions'
 
 const SUPABASE_URL = import.meta.env.VITE_SUPABASE_URL as string | undefined
 const SUPABASE_ANON_KEY = import.meta.env.VITE_SUPABASE_ANON_KEY as string | undefined
@@ -725,29 +726,6 @@ function supabaseBackend(sb: SupabaseClient): Backend {
 // Each tab is one player, captured at boot: ?as=name (kept in sessionStorage, so a reload stays that player), else this
 // tab's player from before a reload, else the last player signed in on this device.
 // ---------------------------------------------------------------------------------------------------------
-const DEMO_QUESTIONS: Record<number, { title: string; clue: string; hide: HideSpot; prompt: string; pdf?: string; answer: string }> = {
-  1: {
-    title: 'Day 1: First Light',
-    clue: 'Before you go anywhere, check in at town hall. Someone left a letter on the doorstep.',
-    hide: { poi: 'spawn', x: 16.6, y: 0, z: 25.5 }, // on the town hall's doorstep, 2 m out from the doors
-    prompt: 'Every Codebuster starts somewhere. Decode this Caesar shift to begin:\n\nPHUUB FRGHPDV',
-    answer: 'MERRY CODEMAS',
-  },
-  2: {
-    title: 'Day 2: Carved in Stone',
-    clue: 'Four faces keep watch at twelve o\'clock. Look around their feet.',
-    hide: { poi: 'rushmore', spot: 'plaque' },
-    prompt: 'Atbash, like the faces looking back at you:\n\nHMLDUOZPV',
-    answer: 'SNOWFLAKE',
-  },
-  3: {
-    title: 'Day 3: Bacon for Breakfast',
-    clue: 'Not every present is under the tree. Walk around it and look between the boxes.',
-    hide: { poi: 'tree', x: -7, y: 0, z: 11.5 },
-    prompt: 'Baconian, letters A and B:\n\nAABBB AABAA ABABA ABABA ABBAB',
-    answer: 'HELLO',
-  },
-}
 
 function localBackend(): Backend {
   // dev builds: ?asof pins the clock. Dev and demo builds pin Day 3 for the demo; ?demo=0 keeps the real date, as
