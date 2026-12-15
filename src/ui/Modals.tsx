@@ -1,5 +1,5 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react'
-import { backend, scoreFor } from '../lib/backend'
+import { FIRST_SOLVE_POINTS, backend, scoreFor } from '../lib/backend'
 import { chime } from '../lib/audio'
 import { formatCountdown, useClock } from '../lib/clock'
 import { DAYS, dayDateLabel, REFERENCE_PDF, releaseAt } from '../lib/config'
@@ -216,7 +216,11 @@ function QuestionModal({ day }: { day: number }) {
       if (r.correct) {
         drafts.delete(day)
         chime('solve')
-        toast({ title: `Day ${day} solved`, body: `+${(r.score ?? 0).toLocaleString()} points${day <= 11 ? ', and a branch is growing' : ''}`, tone: 'gold' })
+        toast({
+          title: r.first ? `First to solve Day ${day}!` : `Day ${day} solved`,
+          body: `+${(r.score ?? 0).toLocaleString()} points${r.first ? `, with ${FIRST_SOLVE_POINTS} for solving it first` : ''}${day <= 11 ? ', and a branch is growing' : ''}`,
+          tone: 'gold',
+        })
         recordSolve(day, r.score ?? 0)
         if (day > 11) setStatus('idle')
       } else {

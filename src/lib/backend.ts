@@ -43,12 +43,14 @@ const DEMO = import.meta.env.DEV || DEMO_BUILD ? query?.get('demo') !== '0' : qu
 /** Every solve earns the base; solving early adds a bonus that starts at BONUS_POINTS and drops 1 point a minute. */
 export const BASE_POINTS = 1000
 export const BONUS_POINTS = 1500
+/** The first player to solve a day gets this much more (codemas_first_bonus() in the migration). */
+export const FIRST_SOLVE_POINTS = 500
 
 /**
  * 1000 points for a solve, plus a speed bonus of 1500 at the noon release that drops 1 point a minute and runs
  * out after 25 hours: up to 2500 on the first day, 1000 after that. The same formula as codemas_score() in the
  * migration, which is what really scores a solve; this one runs the local demo and shows what a solve is worth
- * right now.
+ * right now. The server adds FIRST_SOLVE_POINTS to the day's first solve on top of this.
  */
 export function scoreFor(release: Date, solved: Date): number {
   const minutes = Math.floor(Math.max(0, solved.getTime() - release.getTime()) / 60_000)
@@ -886,9 +888,10 @@ function localBackend(): Backend {
       })
       const rows: LeaderRow[] = DEMO
         ? [
-            // solved 13, 38 and 55 minutes after release; 29 and 21; 80, a day late and 149; 194
-            fake('frostbyte', '#3b6fb6', [2487, 2462, 2445], 3, [1, 3]),
-            fake('vigenere_vibes', '#7a4fb0', [2471, 2479], 2, [2]),
+            // solved 13, 38 and 55 minutes after release; 29 and 21; 80, a day late and 149; 194. The first
+            // solves (frostbyte's days 1 and 3, vigenere_vibes' day 2) carry the 500 first-solve bonus
+            fake('frostbyte', '#3b6fb6', [2987, 2462, 2945], 3, [1, 3]),
+            fake('vigenere_vibes', '#7a4fb0', [2471, 2979], 2, [2]),
             fake('patristocrat', '#2f8f6f', [2420, 1000, 2351], 0, []),
             fake('mistletoe_hill', '#d0743c', [2306], 0, []),
           ]

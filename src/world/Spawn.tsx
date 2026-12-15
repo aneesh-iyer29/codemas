@@ -617,6 +617,7 @@ export function Spawn() {
             'Solve early for a bonus: 1,500 more',
             'at the noon ET release, 1 less each',
             'minute, gone after 25 hours.',
+            'First to solve a day: 500 more.',
             'Wrong guesses are free. Guess away.',
           ]}
         />

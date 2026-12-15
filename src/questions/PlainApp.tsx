@@ -5,7 +5,7 @@
  * finding the day's gift (there's no world to search), so the game's own find_question and submit_answer take it.
  */
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { IS_LOCALHOST, backend, scoreFor } from '../lib/backend'
+import { FIRST_SOLVE_POINTS, IS_LOCALHOST, backend, scoreFor } from '../lib/backend'
 import { formatCountdown, now, useClock } from '../lib/clock'
 import { DAYS, DATES_LABEL, EDITION, REFERENCE_PDF, SCHOOL_TIP, SIGNIN_LINE, currentDay, dayDateLabel, nextRelease, releaseAt } from '../lib/config'
 import type { AuthUser, Profile } from '../lib/types'
@@ -394,7 +394,11 @@ function Question({
       if (r.correct) {
         drafts.delete(day)
         setStatus('idle')
-        setMessage(`Solved! +${(r.score ?? 0).toLocaleString()} points.`)
+        setMessage(
+          r.first
+            ? `Solved, and you're the first! +${(r.score ?? 0).toLocaleString()} points, with ${FIRST_SOLVE_POINTS} for solving it first.`
+            : `Solved! +${(r.score ?? 0).toLocaleString()} points.`,
+        )
         onSolved(day, r.score ?? 0)
       } else {
         setStatus('wrong')

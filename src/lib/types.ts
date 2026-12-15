@@ -39,7 +39,8 @@ export type Question = { day: number; title: string; prompt: string; pdf: string
 
 export type Solve = { day: number; solved_at: string; score: number }
 
-export type SubmitResult = { correct: boolean; score?: number; already?: boolean }
+/** first: no one solved the day before this player, so score includes FIRST_SOLVE_POINTS. */
+export type SubmitResult = { correct: boolean; score?: number; already?: boolean; first?: boolean }
 
 export type LeaderRow = {
   /** Only on the caller's own row (the server fills no one else's); key rows by `user_id ?? username`. */

@@ -87,9 +87,10 @@ export function ScoringNote() {
     <>
       <p className="fine">
         Every solve is worth 1,000 points, plus a speed bonus: 1,500 at the noon release, a point less each minute, gone after 25 hours.
+        The first player to solve each day gets 500 more.
       </p>
       <ul className="legend" aria-label="Badges">
-        <li>⚡ First to solve a day</li>
+        <li>⚡ First to solve a day (+500)</li>
         <li>🌅 Solved within an hour</li>
         <li>🧭 Found every site</li>
         <li>🎄 Solved all 12 days</li>
