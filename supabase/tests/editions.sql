@@ -15,7 +15,7 @@ do $$
 declare
   shared constant text[] := array['server_time', 'profile_names',                     -- RPCs both editions call (SHARED_RPCS)
                                   'normalize_handle', 'enforce_clean_username',       -- the username check
-                                  'codemas_score', 'json_bytes', 'beta_puzzles_locked'];
+                                  'codemas_score', 'codemas_first_bonus', 'json_bytes', 'beta_puzzles_locked'];
   f text;
   pub text;
   liv text;
@@ -40,7 +40,7 @@ begin
   select string_agg(distinct p.proname || ' -> public.' || m[1], ', ') into bad
   from pg_proc p, regexp_matches(p.prosrc, '\mpublic\.([A-Za-z_]+)', 'g') m
   where p.pronamespace = 'live'::regnamespace
-    and m[1] not in ('profiles', 'codemas_score', 'json_bytes', 'normalize_handle', 'banned_terms');
+    and m[1] not in ('profiles', 'codemas_score', 'codemas_first_bonus', 'json_bytes', 'normalize_handle', 'banned_terms');
   if bad is not null then raise exception 'live functions reach into public beyond the shared helpers: %', bad; end if;
 
   -- (beta_puzzles_locked names live only in its message, which says where real puzzles go)

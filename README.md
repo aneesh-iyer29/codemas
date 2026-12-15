@@ -234,7 +234,8 @@ button returns with it).
 
 `codemas_score()` in the migration is the single place the formula lives: a solve is worth 1000 points, plus
 a speed bonus of 1500 at the noon release that drops 1 point a minute and runs out after 25 hours (so up to 2500
-on the first day, and 1000 for any later solve).
+on the first day, and 1000 for any later solve). The first player to solve a day gets 500 more
+(`codemas_first_bonus()`): whoever holds that day's ⚡ badge, worked out from the solve times like the rest.
 `scoreFor()` in `src/lib/backend.ts` mirrors it for the local demo and for the "worth N points now" line in the
 question window. Scores are calculated from timestamps, never stored, so changing the function recalculates the
 whole leaderboard.
